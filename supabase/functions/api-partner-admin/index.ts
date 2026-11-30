@@ -809,7 +809,10 @@ async function syncPartner(
       extra_fee_amount: location.extra_fee_amount ?? null,
       return_fee_amount: location.return_fee_amount ?? null,
       contact_required: location.contact_required === true,
-      active: location.active !== false,
+      // KayFleet points are staged, never published before partner activation.
+      active: partner.api_provider === "kayfleet"
+        ? (partner.api_enabled === true && location.active !== false)
+        : location.active !== false,
     }));
 
     const groupRows = groups.map((group) => ({
@@ -838,7 +841,9 @@ async function syncPartner(
       deposit_amount: partner.api_provider === 'kayfleet' ? 0 : (group.deposit_amount ?? null),
       ...(partner.api_provider === 'kayfleet' ? {min_driver_age: 25} : {}),
       driver_included: group.driver_included === true,
-      active: group.active !== false,
+      active: partner.api_provider === "kayfleet"
+        ? (partner.api_enabled === true && group.active !== false)
+        : group.active !== false,
     }));
 
     // Validate ownership of the entire batch before the first write.

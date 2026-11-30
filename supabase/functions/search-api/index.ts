@@ -19,6 +19,7 @@ import {
   type ApiVehicleGroup,
 } from "../_shared/partner-api.ts";
 import { searchProvider } from "../_shared/provider-adapters.ts";
+import { sharedCyprusAirportCriteria } from "../_shared/provider-normalization.mjs";
 import { apiPriceTotals, apiQuoteContext, assertApiPricingCompatible } from "../_shared/api-quote-contract.mjs";
 
 type AdminClient = ReturnType<typeof serviceClient>;
@@ -771,6 +772,10 @@ async function searchPartner(
       api_pickup_external_id: pickupLocation.external_id || null,
       api_dropoff_external_id: dropoffLocation.external_id || null,
       noCreditCard: true,
+      ...(partner.api_provider === "kayfleet"
+        ? { kayfleet_customer_total_cents: Math.round(finalTotal * 100),
+            kayfleet_partner_total_cents: Math.round(partnerNetTotal * 100) }
+        : {}),
       // AVIA has explicitly waived all holds; other aggregator providers must
       // independently declare noCardHold before the UI may state this.
       noCardHold: partner.api_provider === "renteon_aggregator"
@@ -972,8 +977,11 @@ serve(async (req) => {
     const body = await readJsonObject(req) as SearchBody;
     const pickupDate = parseIsoDate(body.pickupDate);
     const returnDate = parseIsoDate(body.returnDate);
-    const pickupCriteria = criteriaFromBody(body, "pickup");
-    const dropoffCriteria = criteriaFromBody(body, "dropoff");
+    // A selected Laima airport UUID is a *public point* identity, not a
+    // restriction to Laima's partner. Fast Rent uses the same canonical public
+    // LCA/PFO names and its own external KayFleet location IDs.
+    const pickupCriteria = sharedCyprusAirportCriteria(criteriaFromBody(body, "pickup"));
+    const dropoffCriteria = sharedCyprusAirportCriteria(criteriaFromBody(body, "dropoff"));
     if (!hasLocationCriteria(pickupCriteria)) {
       throw new Error("Brak lokalizacji");
     }
