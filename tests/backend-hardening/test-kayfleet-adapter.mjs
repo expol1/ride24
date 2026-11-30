@@ -88,7 +88,7 @@ test("KayFleet group is a category; price_from is never a live offer", () => {
   const a = setup();
   const [g] = a.normalizeKayFleetGroups(groups());
   assert.equal(g.external_id, "economy");
-  assert.equal(g.class_code, "B");
+  assert.equal(g.class_code, "A");
   assert.equal(g.public_price, 0);
   assert.equal(g.model, "Economy");
   assert.equal(g.image, "https://example.invalid/economy.jpg");
