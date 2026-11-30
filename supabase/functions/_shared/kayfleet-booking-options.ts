@@ -7,7 +7,7 @@ import { customerPricing } from "./booking-items.mjs";
 import { exchangeRate } from "./booking-exchange-rate.ts";
 import { loadPartnerCredentials } from "./partner-api.ts";
 import { kayfleetQuoteWithExtras } from "./kayfleet-adapter.ts";
-import { KAYFLEET_EXTRA_CATALOG, kayfleetCounts, kayfleetCatalog, kayfleetSnapshot, kayfleetAssertQuote } from "./kayfleet-pricing.mjs";
+import { KAYFLEET_EXTRA_CATALOG, kayfleetCounts, kayfleetCatalog, kayfleetSnapshot, kayfleetAssertQuote, kayfleetLocationBreakdown } from "./kayfleet-pricing.mjs";
 
 const code = (error: unknown): string => error instanceof Error ? error.message : "";
 const priceError = (): never => {
@@ -119,6 +119,16 @@ export async function makeKayfleetBookingOptions(
     },
   }).select("id").single();
   if(saveError||!saved?.id)throw new Error("PRICING_UNAVAILABLE");
+  // Optional display metadata only: no mutation to accepted snapshot/fingerprint.
+  let location_breakdown: ReturnType<typeof kayfleetLocationBreakdown>=null;
+  try {
+    const {data:locations,error:locationError}=await admin.from("partner_locations")
+      .select("external_id,extra_fee_amount,return_fee_amount")
+      .eq("partner_id",car.partner_id).eq("active",true).eq("is_api_managed",true)
+      .in("external_id",[...new Set([context.pickup_location_id,context.dropoff_location_id])]);
+    if(!locationError)location_breakdown=kayfleetLocationBreakdown(snapshot,locations,
+      context.pickup_location_id,context.dropoff_location_id);
+  } catch { /* combined delivery line remains accurate */ }
   return {enabled:true,api_quote_id:saved.id,
-    pricing:customerPricing(snapshot),catalog,fingerprint};
+    pricing:customerPricing(snapshot),catalog,fingerprint,location_breakdown};
 }

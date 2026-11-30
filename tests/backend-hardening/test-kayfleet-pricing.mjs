@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  kayfleetCounts,kayfleetAssertQuote,kayfleetSnapshot,kayfleetCatalog,
+  kayfleetCounts,kayfleetAssertQuote,kayfleetSnapshot,kayfleetCatalog,kayfleetLocationBreakdown,
   KAYFLEET_EXTRA_CATALOG,
 } from "../../supabase/functions/_shared/kayfleet-pricing.mjs";
 const q=(extras={car_seat_qty:0,booster_seat_qty:0,additional_drivers:0},alter={})=>({
@@ -73,4 +73,17 @@ test("KayFleet catalog supplier-unit quote prices never use local extras tariffs
   assert.deepEqual(catalog.map(x=>x.unit_customer_cents),[1875,1250,375]);
   assert.deepEqual(catalog.map(x=>x.code),["child_seat","booster_seat","additional_driver"]);
   assert.throws(()=>kayfleetCatalog(base,{...quoted,car_seat_qty:{...quoted.car_seat_qty,insurance_fee:150}},25),/KAYFLEET_/);
+});
+
+test("FAST delivery allocation reconciles quote, never invents night fee or changes snapshot",()=>{
+ const raw=q(undefined,{pickup_location:"Limassol",dropoff_location:"Limassol",rental_total:90,insurance_fee:45,delivery_fee:40});
+ const s=kayfleetSnapshot(raw,{marginPercent:4,loyaltyPercent:0,exchangeRate:4.473});
+ const saved=JSON.stringify(s);
+ const locations=[{external_id:"Limassol",extra_fee_amount:"20",return_fee_amount:"20.00"}];
+ assert.deepEqual(kayfleetLocationBreakdown(s,locations,"Limassol","Limassol"),{pickup_cents:2080,dropoff_cents:2080});
+ assert.equal(s.total_cents,18200);
+ assert.equal(JSON.stringify(s),saved);
+ assert.equal(kayfleetLocationBreakdown(s,[{...locations[0],return_fee_amount:25}],"Limassol","Limassol"),null);
+ assert.equal(kayfleetLocationBreakdown(s,locations,"Paphos Airport","Limassol"),null);
+ assert.equal(kayfleetLocationBreakdown(s,[...locations,...locations],"Limassol","Limassol"),null);
 });

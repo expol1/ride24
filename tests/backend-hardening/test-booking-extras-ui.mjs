@@ -390,7 +390,7 @@ test('Arvent extras catalogue tile is visible; other partners keep their normal 
   assert.equal(win.document.querySelectorAll('.r24-extras-callout').length,1);
 });
 
-test('KayFleet groups mandatory insurance and delivery in search rental price; driver only in main selection',async()=>{
+test('KayFleet groups mandatory insurance in rental price; driver only in main selection',async()=>{
  const {ui,ctx}=setup();
  const driverRow=document.createElement('div');driverRow.id='additionalDriverRow';document.body.append(driverRow);
  const catalog=[{id:'kayfleet:additional_drivers',code:'additional_driver',name_pl:'Dodatkowy kierowca',name_en:'Additional driver',unit_customer_cents:312,billing:'rental',max_quantity:1},{id:'kayfleet:car_seat_qty',code:'child_seat',name_pl:'Fotelik',name_en:'Child seat',unit_customer_cents:936,billing:'rental',max_quantity:2}];
@@ -430,4 +430,29 @@ test('non-KayFleet driver catalog and separate insurance display stay unchanged'
  await ui.start();
  assert.match(document.getElementById('bookingExtrasPicker').textContent,/Additional driver/);
  assert.match(document.getElementById('bookingPriceBreakdown').textContent,/Full insurance/);
+});
+
+test('KayFleet location fees separated only with reconciled server split; total and payment unchanged',async()=>{
+ const {ui}=setup();
+ const pricing={currency:'EUR',items:[
+ {id:'kayfleet:rental',kind:'rental',customer_cents:9360,name_pl:'Wynajem samochodu',name_en:'Car rental'},
+ {id:'kayfleet:insurance',kind:'time_fee',customer_cents:4680,name_pl:'Pełne ubezpieczenie',name_en:'Full insurance'},
+ {id:'kayfleet:delivery',kind:'pickup',customer_cents:4160,name_pl:'Dostawa i odbiór',name_en:'Delivery and collection'}
+ ],total_cents:18200,online_pln_cents:3131,pickup_payment_cents:17500,loyalty_discount_cents:0};
+ let split={pickup_cents:2080,dropoff_cents:2080};
+ globalThis.fetch=async()=>response({...baseQuote,pricing,location_breakdown:split});
+ await ui.start();
+ const box=document.getElementById('bookingPriceBreakdown');
+ const rows=()=>[...box.querySelectorAll('.booking-price-row')].map(r=>r.textContent);
+ assert.ok(rows().includes('Car rental€140.40'));
+ assert.ok(rows().includes('Pickup location fee€20.80'));
+ assert.ok(rows().includes('Return location fee€20.80'));
+ assert.match(box.textContent,/€182.00/);
+ assert.match(box.textContent,/31.31/);
+ assert.match(box.textContent,/€175.00/);
+ assert.match(box.textContent,/Online payment when booking/);
+ split={pickup_cents:2080,dropoff_cents:1000};await ui.refresh();
+ assert.ok(rows().includes('Pickup and return fee€41.60'));
+ assert.ok(!rows().some(r=>r.includes('Pickup location fee')));
+ assert.match(box.textContent,/€182.00/);
 });

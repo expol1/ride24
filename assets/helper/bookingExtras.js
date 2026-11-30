@@ -210,7 +210,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         // Group display rows only; retain the immutable server snapshot and fingerprint.
         const isKayfleet = p.items.some(item => item.id === 'kayfleet:rental') &&
             p.items.some(item => item.id === 'kayfleet:insurance');
-        const baseIds = ['kayfleet:rental','kayfleet:insurance','kayfleet:delivery'];
+        const baseIds = ['kayfleet:rental','kayfleet:insurance'];
         const displayItems = isKayfleet ? p.items.filter(item => !baseIds.includes(item.id)) : p.items;
         if (isKayfleet) {
             const base = p.items.filter(item => baseIds.includes(item.id))
@@ -227,6 +227,18 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             }
         }
         for (const item of displayItems) {
+            if(isKayfleet && item.id==='kayfleet:delivery'){
+                const split=quote.location_breakdown;
+                if(split && Number.isSafeInteger(split.pickup_cents) && split.pickup_cents>=0 &&
+                    Number.isSafeInteger(split.dropoff_cents) && split.dropoff_cents>=0 &&
+                    split.pickup_cents+split.dropoff_cents===item.customer_cents){
+                    if(split.pickup_cents>0)row(box,label('Dopłata za miejsce odbioru','Pickup location fee'),money(split.pickup_cents,p.currency));
+                    if(split.dropoff_cents>0)row(box,label('Dopłata za miejsce zwrotu','Return location fee'),money(split.dropoff_cents,p.currency));
+                }else{
+                    row(box,label('Dopłata za odbiór i zwrot','Pickup and return fee'),money(item.customer_cents,p.currency));
+                }
+                continue;
+            }
             let name = isEn() ? item.name_en : item.name_pl;
             if (item.location_name) name += ' — ' + item.location_name;
             if (item.kind === 'extra' || (item.kind === 'time_fee' && item.quantity > 1)) name += ` × ${item.quantity}` + (item.billing === 'day' ? ` × ${item.days} ${label('dni', 'days')}` : '');
@@ -234,7 +246,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         }
         if (p.loyalty_discount_cents) row(box, label('Rabat lojalnościowy', 'Loyalty discount'), '−' + money(p.loyalty_discount_cents, p.currency));
         row(box, label('Łącznie', 'Total'), money(p.total_cents, p.currency), true);
-        row(box, label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
+        row(box, isKayfleet ? label('Płatność online przy rezerwacji','Online payment when booking') : label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
         row(box, label('Do zapłaty partnerowi', 'Payable to the partner'), money(p.pickup_payment_cents, p.currency));
         box.append(node('small', label('Płatność online w PLN według kursu podanego w wycenie. Dodatki potwierdza partner wraz z rezerwacją.', 'Online payment in PLN at the quoted exchange rate. The partner confirms extras with the booking.')));
         const visibleCatalog = isKayfleet ? quote.catalog.filter(extra => extra.id !== 'kayfleet:additional_drivers') : quote.catalog;
