@@ -120,7 +120,7 @@ export async function makeKayfleetBookingOptions(
   }).select("id").single();
   if(saveError||!saved?.id)throw new Error("PRICING_UNAVAILABLE");
   // Optional display metadata only: no mutation to accepted snapshot/fingerprint.
-  let location_breakdown=null;
+  let location_breakdown: ReturnType<typeof kayfleetLocationBreakdown>=null;
   try {
     const {data:locations,error:locationError}=await admin.from("partner_locations")
       .select("external_id,extra_fee_amount,return_fee_amount")
