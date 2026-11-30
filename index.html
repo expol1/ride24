@@ -2476,7 +2476,8 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsvectormap/dist/css/jsvectormap.min.css">
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/js/jsvectormap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/maps/world.js"></script>
-    <script src="assets/helper/turnstileWidget.js?v=20261130c" defer></script>
+    <script src="assets/helper/clientTurnstileWidget.js?v=20261130d" defer></script>
+    <script src="assets/helper/turnstileWidget.js?v=20261130d" defer></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://npmcdn.com/flatpickr/dist/l10n/pl.js"></script>
@@ -4813,7 +4814,7 @@ window.closeLegal = function() {
             </div>
             
    
-            <div class="ride24-turnstile" data-ride24-turnstile></div>
+            <div class="ride24-turnstile" data-ride24-turnstile data-ride24-client-turnstile></div>
             
             <button onclick="handleAuth()" id="mainAuthBtn" style="width:100%; padding:14px; background:var(--green); color:white; border:none; border-radius:12px; font-weight:800; font-size:16px; cursor:pointer; transition: transform 0.2s, background 0.2s; box-shadow: 0 4px 15px rgba(115, 215, 0, 0.3);" data-pl="Zaloguj się" data-en="Log in">
                 Zaloguj się
@@ -4877,7 +4878,6 @@ function mountLoginVerification(modalId) {
 function openAuth() { 
     document.getElementById("authModal").style.display = "flex"; 
     document.body.style.overflow = "hidden"; 
-    mountLoginVerification("authModal");
 }
 
 function closeAuth() { 
@@ -4963,9 +4963,9 @@ async function handleAuth() {
     const lang = localStorage.getItem("lang") || "pl";
     const db = window.supabaseClient;
 
-    const token = window.Ride24Turnstile?.token(document.querySelector('#authModal [data-ride24-turnstile]'));
+    const token = window.Ride24ClientTurnstile?.token(document.querySelector('#authModal [data-ride24-turnstile]'));
     if (!token) {
-        window.Ride24Turnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
+        window.Ride24ClientTurnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
         return window.showToast(lang === 'pl' ? "Potwierdź, że nie jesteś robotem" : "Confirm you are human", "error");
     }
 
@@ -5018,7 +5018,7 @@ async function handleAuth() {
         btn.disabled = false;
         btn.innerText = mode === "login" ? (lang === 'pl' ? "Zaloguj się" : "Log in") : (lang === 'pl' ? "Zarejestruj się" : "Sign up");
     } finally {
-        window.Ride24Turnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
+        window.Ride24ClientTurnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
     }
 }
 
