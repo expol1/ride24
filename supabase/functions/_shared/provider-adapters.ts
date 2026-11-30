@@ -960,10 +960,24 @@ async function providerRequest<T>(
   return await partnerApiRequest<T>(credentials, path, options);
 }
 
+const PREMTIMI_ID = "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
+
+async function premtimiClient(credentials: PartnerApiCredentials) {
+  if (credentials.api_url.replace(/\/$/, "") !== "https://sandbox.rentacarpremtimi.com/api/partner/v1")
+    throw Error("PREMTIMI_SANDBOX_URL_REQUIRED");
+  const { premtimiSandbox } = await import("./premtimi-sandbox.mjs");
+  return premtimiSandbox(Deno.env.get("PREMTIMI_SANDBOX_API_KEY"));
+}
+
 export async function testProviderConnection(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<void> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const result = await (await premtimiClient(credentials)).ping();
+    if (result.data.partner !== "ride24") throw Error("PREMTIMI_PARTNER_MISMATCH");
+    return;
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventTestConnection(credentials);
   if (provider === "renteon_aggregator") {
@@ -988,6 +1002,10 @@ export async function fetchProviderLocations(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<ApiLocation[]> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const { domesticLocations } = await import("./premtimi-catalog.mjs");
+    return domesticLocations((await (await premtimiClient(credentials)).locations()).data);
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventFetchLocations(credentials);
   if (provider === "renteon_aggregator") {
@@ -1019,6 +1037,10 @@ export async function fetchProviderGroups(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<ApiVehicleGroup[]> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const { modelGroups } = await import("./premtimi-catalog.mjs");
+    return modelGroups((await (await premtimiClient(credentials)).vehicles()).data);
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventFetchGroups(credentials);
   if (provider === "renteon_aggregator") {
@@ -1050,6 +1072,18 @@ export async function searchProvider(
   credentials: PartnerApiCredentials,
   input: ProviderSearchInput,
 ): Promise<ApiVehicleGroup[]> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const client = await premtimiClient(credentials);
+    const { domesticLocations, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
+    const locations = domesticLocations((await client.locations()).data);
+    if (![input.pickup_location_id,input.dropoff_location_id].every(id =>
+      locations.some((row: ApiLocation) => row.external_id === id))) return [];
+    const query = {pickup_at:shopTime(input.pickup_date,input.pickup_time),
+      return_at:shopTime(input.return_date,input.return_time),pickup_location:Number(input.pickup_location_id),
+      return_location:Number(input.dropoff_location_id),border:"none"};
+    const [catalogue, quote] = await Promise.all([client.vehicles(),client.offers(query)]);
+    return modelGroups(catalogue.data,quote.data);
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventSearch(credentials, input);
   if (provider === "renteon_aggregator") {
@@ -1146,6 +1180,9 @@ export async function createProviderBooking(
   credentials: PartnerApiCredentials,
   input: ProviderBookingInput,
 ): Promise<Record<string, unknown>> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") {
     const {pickup_location_id,dropoff_location_id}=input;
@@ -1355,6 +1392,9 @@ export async function getProviderBookingStatus(
   credentials: PartnerApiCredentials,
   externalReference: string,
 ): Promise<Record<string, unknown>> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventBookingStatus(credentials, externalReference);
   if (provider === "renteon_aggregator") {
@@ -1398,6 +1438,9 @@ export async function cancelProviderBooking(
   // (search/booking use the Caravel adapters). Checked before safeProvider on purpose.
   if (String(providerValue || "").trim().toLowerCase() === "caravel")
     return await cancelCaravelBooking(credentials, externalReference, body);
+  if (credentials.partner_id === PREMTIMI_ID) {
+    throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
+  }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventCancelBooking(credentials, externalReference, body);
   if (provider === "renteon_aggregator") {

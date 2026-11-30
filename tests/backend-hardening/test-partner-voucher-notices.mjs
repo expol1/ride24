@@ -104,3 +104,12 @@ test('generate-voucher wires the notice after pricing pages and before saving',a
   assert.ok(pricingAt>0&&noticeAt>pricingAt&&saveAt>noticeAt);
   assert.doesNotMatch(src,/country[^\n]*Oman|Oman[^\n]*country/i,'never keyed by country');
 });
+
+test('Premtimi voucher renders both languages after the price summary',async()=>{
+  const {pdfDoc,before,drawn}=await render('510e5ce5-60e7-4c51-82d5-0308bcf9b446',{withPricing:true});
+  const text=pageText(drawn,before).join(' ');
+  assert.match(text,/Tyres and interior damage are excluded/);
+  assert.match(text,/Ochrona nie obejmuje opon i wnętrza pojazdu/);
+  assert.match(text,/18–67/);
+  assert.ok((await pdfDoc.save()).length>0);
+});

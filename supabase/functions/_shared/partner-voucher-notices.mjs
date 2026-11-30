@@ -7,6 +7,16 @@ import { wrapVoucherText } from "./voucher-booking-items.mjs";
 export const GORIDE_OMAN_PARTNER_ID = "a2a18fc8-7d80-434c-893e-fb16c3e111f6";
 
 const NOTICES = Object.freeze({
+  "510e5ce5-60e7-4c51-82d5-0308bcf9b446": Object.freeze({
+    en: Object.freeze({
+      title: "PREMTIMI RENTAL TERMS",
+      body: "Pay at pick-up in cash or by debit or credit card. No deposit, bank guarantee or credit card is required. Mileage is unlimited. Kasko is included with zero excess for covered exterior damage. Tyres and interior damage are excluded. Cancellation is free before pick-up. Drivers must be aged 18–67 at pick-up and have held a licence for at least 12 months.",
+    }),
+    pl: Object.freeze({
+      title: "WARUNKI WYNAJMU PREMTIMI",
+      body: "Za wynajem zapłacisz przy odbiorze gotówką, kartą debetową lub kredytową. Wypożyczalnia nie wymaga kaucji, gwarancji bankowej ani karty kredytowej. Kilometry są bez limitu. Cena obejmuje Kasko z zerowym udziałem własnym w objętych ochroną szkodach zewnętrznych. Ochrona nie obejmuje opon i wnętrza pojazdu. Anulowanie przed odbiorem jest bezpłatne. W dniu odbioru kierowca musi mieć 18–67 lat i posiadać prawo jazdy od co najmniej 12 miesięcy.",
+    }),
+  }),
   [GORIDE_OMAN_PARTNER_ID]: Object.freeze({
     en: Object.freeze({
       title: "IMPORTANT – INSURANCE CONDITIONS",

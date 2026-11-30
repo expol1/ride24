@@ -1,0 +1,82 @@
+import { supplierTotal } from './premtimi-sandbox.mjs';
+const classes = {economy:'A',compact:'B',standard:'C',suv:'D',luxury:'E',van:'F'};
+export function modelGroups(models, quote = null) {
+  const offers = new Map(quote?.offers?.map(o => [o.model,o]));
+  return models.flatMap(model => {
+    const classCode = classes[model.category];
+    if (!classCode || !model.code || !model.name) return [];
+    const offer = offers.get(model.code);
+    if (quote && (!offer?.available || offer.currency !== 'EUR' || !Number.isFinite(offer.total) ||
+        offer.total <= 0 || !Number.isInteger(offer.days) || offer.days < 1)) return [];
+    // Stock photos require adjacent credit. Until both clients render it,
+    // use only supplier-owned pictures. Keep original credit in the catalogue.
+    const image = model.photos?.find(p => p.credit === null && /^https:\/\//i.test(p.url))?.url ?? null;
+    return [{external_id:model.code, class_code:classCode, example_model:model.name,
+      transmission:{manual:'Manual',automatic:'Automatic'}[model.transmission] ?? null,
+      fuel_type:model.fuel,seats:model.seats,image,deposit_amount:0,active:true,currency:'EUR',
+      features:{doors:model.doors, category_name:model.category,noCreditCard:true,noCardHold:true},
+      public_price:offer ? offer.total / offer.days : 0,
+      ...(offer ? {price_is_total:true,public_price_total:offer.total,provider_quote_data:{
+        model:model.code,days:offer.days,border:quote.border,total:offer.total,extras:offer.extras ?? []
+      }} : {})}];
+  });
+}
+
+export function domesticLocations(rows) {
+  return rows.filter(row=>row.country === 'XK' && Number.isSafeInteger(row.id) && row.name)
+    .map(row=>({external_id:String(row.id),country:'Kosovo',city:row.city,region:row.city || 'Kosovo',
+      location_name:row.name,type:row.airport?'airport':'office',active:true,
+      // Place fees are already in the supplier quote.
+      extra_fee:false,extra_fee_amount:0,return_fee_amount:0}));
+}
+
+// Resolve a local shop clock to an instant. Ambiguous/nonexistent local times
+// need an explicit offset instead of guessing across the DST transition.
+export function shopTime(date,time) {
+  const local = date+'T'+String(time ?? '').slice(0,5)+':00';
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:00$/.test(local)) throw Error('INVALID_SHOP_TIME');
+  const clock = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Belgrade',year:'numeric',month:'2-digit',
+    day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  const matches = ['+01:00','+02:00'].map(offset=>local+offset).filter(value=>{
+    const ms=Date.parse(value);
+    return Number.isFinite(ms) && clock.format(ms).replace(' ','T') === local;
+  });
+  if(matches.length!==1) throw Error('AMBIGUOUS_OR_INVALID_SHOP_TIME');
+  return matches[0];
+}
+
+export function bookingRequest({query, offer, partnerReference, driver, extras = [],children = [],
+  additionalDriver = null,language = 'en',acceptedTotal}) {
+  const shopDate = query.pickup_at.slice(0,10);
+  function validDate(date) {
+    return typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) &&
+      Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10) === date;
+  }
+  function years(date) {
+    if (!validDate(date) || !validDate(shopDate)) throw Error('INVALID_DRIVER_DATE');
+    return Number(shopDate.slice(0,4)) - Number(date.slice(0,4)) - Number(shopDate.slice(5) < date.slice(5));
+  }
+  function checkAge(date) {
+    const age=years(date);
+    if (age<18 || age>67) throw Error('DRIVER_AGE_OUT_OF_RANGE');
+  }
+  checkAge(driver.date_of_birth);
+  if (driver.licence_first_issued_on && years(driver.licence_first_issued_on)<1) throw Error('LICENCE_TOO_RECENT');
+  if (![driver.first_name,driver.last_name,driver.email].every(x=>typeof x==='string' && x.trim()) ||
+      !/^\+[1-9]\d{6,14}$/.test(String(driver.phone).replace(/[ ()-]/g,''))) throw Error('DRIVER_DETAILS_REQUIRED');
+  const seats=extras.find(e=>e.code==='child_seat')?.quantity ?? 0;
+  if (!Array.isArray(children) || (children.length && children.length!==seats)) throw Error('CHILD_SEAT_COUNT');
+  const second=extras.find(e=>e.code==='additional_driver')?.quantity ?? 0;
+  if (!!second !== !!additionalDriver || (second && !additionalDriver.name?.trim())) throw Error('ADDITIONAL_DRIVER_REQUIRED');
+  if (additionalDriver?.date_of_birth) checkAge(additionalDriver.date_of_birth);
+  const total=supplierTotal(offer,extras);
+  if (total!==acceptedTotal) throw Error('PRICE_ACCEPTANCE_REQUIRED');
+  return {pickup_at:query.pickup_at,return_at:query.return_at,pickup_location:query.pickup_location,
+    return_location:query.return_location,border:query.border,model:offer.model,partner_reference:partnerReference,
+    driver:{first_name:driver.first_name,last_name:driver.last_name,email:driver.email,phone:driver.phone,
+      date_of_birth:driver.date_of_birth,licence_first_issued_on:driver.licence_first_issued_on},
+    extras:extras.map(({code,quantity})=>({code,quantity})),
+    children:children.map(({age_months,weight_kg})=>({age_months,weight_kg})),
+    additional_driver:additionalDriver?{name:additionalDriver.name,date_of_birth:additionalDriver.date_of_birth}:null,
+    language,total};
+}
