@@ -999,6 +999,21 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
   }
   await assertApiPricingCompatible(admin, partner.id, partner.api_provider || "custom");
 
+  if (partner.api_provider === "kayfleet") {
+    // All six physical supplier pickup links and nine categories must be
+    // synchronized before publication. Shared Laima canonical names are NOT
+    // separate operator-owned records.
+    const [points, classes] = await Promise.all([
+      admin.from("partner_locations").select("id,external_id,location_name,active")
+        .eq("partner_id",partner.id).eq("is_api_managed",true),
+      admin.from("car_classes").select("id,external_id,class_code,active")
+        .eq("partner_id",partner.id).eq("is_api_managed",true),
+    ]);
+    if (points.error || classes.error || points.data?.length !== 6 || classes.data?.length !== 9) {
+      throw new Error("KayFleet: aktywacja wymaga dokładnie 6 zsynchronizowanych lokalizacji i 9 klas");
+    }
+  }
+
   const { error } = await admin.from("partners").update({
     api_enabled: true,
     api_status: "active",
@@ -1008,6 +1023,25 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
       ...(partner.api_provider === "kayfleet" ? { kayfleet_certified: true } : {}) },
   }).eq("id", partner.id);
   if (error) throw new Error("Nie udało się aktywować partnera API");
+  if (partner.api_provider === "kayfleet") {
+    // Staged points/groups were intentionally inactive until the release.
+    // Publish only after the same production gate has approved the partner.
+    const l=await admin.from("partner_locations").update({active:true})
+      .eq("partner_id",partner.id).eq("is_api_managed",true);
+    const c=await admin.from("car_classes").update({active:true})
+      .eq("partner_id",partner.id).eq("is_api_managed",true);
+    if(l.error || c.error){
+      await Promise.allSettled([
+        admin.from("partners").update({api_enabled:false,api_status:"disabled"})
+          .eq("id",partner.id),
+        admin.from("partner_locations").update({active:false})
+          .eq("partner_id",partner.id).eq("is_api_managed",true),
+        admin.from("car_classes").update({active:false})
+          .eq("partner_id",partner.id).eq("is_api_managed",true),
+      ]);
+      throw new Error("KayFleet: publikacja floty nieudana, integracja została wyłączona");
+    }
+  }
 }
 
 async function deactivatePartner(admin: AdminClient, partnerId: string): Promise<void> {
@@ -1018,6 +1052,15 @@ async function deactivatePartner(admin: AdminClient, partnerId: string): Promise
     api_settings: { configured: true, status: "disabled" },
   }).eq("id", partnerId);
   if (error) throw new Error("Nie udało się wyłączyć partnera API");
+  if (partnerId === "776e8e67-0d41-4349-801c-f48fecfdc1d5") {
+    // The global autocomplete looks at active partner_locations, not only
+    // api_enabled. Hide all Fast Rent points and classes on deactivation.
+    const l=await admin.from("partner_locations").update({active:false})
+      .eq("partner_id",partnerId).eq("is_api_managed",true);
+    const c=await admin.from("car_classes").update({active:false})
+      .eq("partner_id",partnerId).eq("is_api_managed",true);
+    if(l.error || c.error) throw new Error("KayFleet: wymagana ponowna próba ukrycia lokalizacji i klas");
+  }
 }
 
 serve(async (req) => {
