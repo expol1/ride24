@@ -211,7 +211,7 @@ test('Arvent-only details improvements leave AVIA and local booking pricing unch
  assert.equal(rental.lastElementChild.textContent,'103.39 EUR');
  assert.doesNotMatch(el.textContent,/Opłata rezerwacyjna Ride24/);
 });
-test('Arvent: neutral server summary and no online extras; booking may continue',async()=>{
+test('Arvent: neutral server summary, only selectable extras shown; booking may continue',async()=>{
   const {ui}=setup();
   globalThis.fetch=async()=>response({enabled:false,arvent:{api_quote_id:'q',currency:'EUR',billed_days:3,start_date:'2026-12-10',end_date:'2026-12-13',
     pickup_time:'10:00',return_time:'10:00',pickup_location:'Antalya Airport (AYT)',return_location:'Antalya Airport (AYT)',
@@ -222,14 +222,14 @@ test('Arvent: neutral server summary and no online extras; booking may continue'
   assert.equal(box.hidden,false);
   const picker=document.getElementById('bookingExtrasPicker');
   assert.equal(picker.hidden,false);
-  assert.match(picker.textContent,/Additional driverUnavailable online for this offer/);
+  // Only really selectable extras are shown: the unpriced supplier catalogue
+  // and uncertified offer items stay hidden (AVIA standard wording instead).
+  assert.equal(picker.textContent,'This partner has no extras available to book online.');
   assert.equal(picker.querySelectorAll('button,input,select').length,0);
-  for (const name of ['GPS navigation','IMM insurance','Infant seat']) assert.ok(picker.textContent.includes(name));
-  assert.equal(picker.textContent.match(/Additional driver/g).length,1);
-  assert.doesNotMatch(picker.textContent,/Supplier service|Unknown|23|43/);
-  assert.equal(picker.querySelectorAll('ul li').length,3);
-  assert.equal(document.getElementById('arventAdditionalDriverNote').hidden,false);
-  assert.equal(document.getElementById('arventAdditionalDriverStatus').textContent,'Unavailable online for this offer.');
+  assert.doesNotMatch(picker.textContent,/GPS|IMM|Infant seat|Additional driver|Unknown|23|43/);
+  assert.equal(picker.querySelectorAll('ul li').length,0);
+  assert.equal(document.getElementById('arventAdditionalDriverNote').hidden,true);
+  assert.equal(document.getElementById('arventAdditionalDriverStatus').textContent,'');
   const text=box.textContent;
   for(const part of ['Price summary','Car rental','Total','Online payment','€88.14','€84.75','PLN','Payable to partner'])assert.ok(text.includes(part),part);
   assert.deepEqual([...box.querySelectorAll('.booking-price-row')].map(r=>r.firstElementChild.textContent),
@@ -286,7 +286,7 @@ test('Arvent mobile modal uses only financial lines, translates extras into sele
    assert.match(summary,english?/Payable to partner/:/Do zapłaty partnerowi/);
  }
 });
-test('Arvent empty offer shows the unavailable driver without selecting or charging it',async()=>{
+test('Arvent empty offer shows no unavailable extras and charges nothing',async()=>{
  const {ui}=setup();
  globalThis.fetch=async()=>response({enabled:false,arvent:{
   api_quote_id:'vehicle-quote',currency:'EUR',billed_days:3,
@@ -300,7 +300,7 @@ test('Arvent empty offer shows the unavailable driver without selecting or charg
  await ui.start();
  const picker=document.getElementById('bookingExtrasPicker');
  assert.equal(picker.hidden,false);
-  assert.match(picker.textContent,/Additional driverUnavailable online for this offer/);
+  assert.equal(picker.textContent,'This partner has no extras available to book online.');
  assert.equal(picker.querySelectorAll('input,select').length,0);
  assert.equal(document.getElementById('bookingExtrasTotal').hidden,false);
  assert.deepEqual(ui.payload(),{});
