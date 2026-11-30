@@ -15,52 +15,46 @@
   function lang() {
     try { return localStorage.getItem("lang") === "en" ? "en" : "pl"; } catch (_) { return "pl"; }
   }
+  // One loader for both forms. Cloudflare's documented explicit onload
+  // callback works with async scripts; calling ready() in this mode throws.
+  var loadedApi = null;
+  var attempts = 0;
   function loadApi() {
     if (loading) return loading;
-    // The global can expose render before Cloudflare has finished initializing.
-    // Always use ready(), including the already-loaded API path.
-    if (window.turnstile && window.turnstile.render) {
-      var readyAttempt = new Promise(function (resolve, reject) {
-        var ts = window.turnstile;
-        if (typeof ts.ready !== "function") { resolve(ts); return; }
-        var timer = setTimeout(function () { reject(new Error("TURNSTILE_READY_TIMEOUT")); }, 15000);
-        try {
-          ts.ready(function () { clearTimeout(timer); resolve(ts); });
-        } catch (err) { clearTimeout(timer); reject(err); }
-      });
-      loading = readyAttempt.then(function (ts) { loading = null; return ts; }, function (err) { loading = null; throw err; });
-      return loading;
+    if (loadedApi) return Promise.resolve(loadedApi);
+    if (!attempts && window.turnstile && typeof window.turnstile.render === "function") {
+      loadedApi = window.turnstile;
+      return Promise.resolve(loadedApi);
     }
     var attempt = new Promise(function (resolve, reject) {
-      var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
-      var script = existing || document.createElement("script");
+      var script = document.createElement("script");
+      var callbackName = "ride24TurnstileLoaded" + (++attempts);
       var settled = false;
       var timer;
       function finish(error) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        script.removeEventListener("load", loaded);
         script.removeEventListener("error", failed);
+        // Ignore a late callback from an expired download.
+        window[callbackName] = function () {};
         if (error) {
-          // A failed script cannot fire another load event; discard it before retry.
           if (script.parentNode) script.parentNode.removeChild(script);
           reject(new Error(error));
-        } else resolve(window.turnstile);
-      }
-      function done() {
-        finish(window.turnstile && window.turnstile.render ? null : "TURNSTILE_UNAVAILABLE");
-      }
-      function loaded() {
-        if (window.turnstile && window.turnstile.ready) window.turnstile.ready(done);
-        else done();
+        } else {
+          loadedApi = window.turnstile;
+          resolve(loadedApi);
+        }
       }
       function failed() { finish("TURNSTILE_LOAD_FAILED"); }
-      script.addEventListener("load", loaded);
+      window[callbackName] = function () {
+        finish(window.turnstile && typeof window.turnstile.render === "function" ? null : "TURNSTILE_UNAVAILABLE");
+      };
       script.addEventListener("error", failed);
+      script.src = SRC + "&onload=" + callbackName;
+      script.async = true;
       timer = setTimeout(function () { finish("TURNSTILE_LOAD_TIMEOUT"); }, 15000);
-      if (!existing && !settled) { script.src = SRC; script.async = true; document.head.appendChild(script); }
-      else if (window.turnstile) loaded();
+      document.head.appendChild(script);
     });
     loading = attempt.then(function (ts) { loading = null; return ts; }, function (err) {
       loading = null;
