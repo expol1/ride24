@@ -1,3 +1,4 @@
+import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "./kayfleet-contract.mjs";
 // KayFleet uses the exact same Ride24 booking-options v2 UX, quote binding,
 // loyalty/NBP conversion and Stripe-only booking fee as existing API partners.
 import { BookingOptionsError, priceFingerprint, quoteChanged } from "./booking-options.mjs";
@@ -25,6 +26,8 @@ export async function makeKayfleetBookingOptions(
   if(error||!quote||quote.currency!=="EUR"||Number(quote.partner_discount_percent)!==0)
     throw quoteChanged();
   assertApiQuoteContext(quote.raw_response,body);
+  if(!kayfleetLeadTimeAllowed(quote.start_date,body.pickup_time))
+    throw new BookingOptionsError("KAYFLEET_MIN_LEAD_TIME",KAYFLEET_MIN_LEAD_MESSAGE.pl,KAYFLEET_MIN_LEAD_MESSAGE.en,400);
   const old=quote.raw_response?.provider_quote_data;
   if(old?.kayfleet!==true || !old.quote || old.quote.group_id!==quote.external_group_id
     ||old.pickup_location!==quote.pickup_location_external_id
