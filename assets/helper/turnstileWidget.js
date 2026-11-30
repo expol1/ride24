@@ -99,7 +99,7 @@
     return s;
   }
   function mount(el) {
-    if (!el) return Promise.resolve(null);
+    if (!el || el.hasAttribute("data-ride24-client-turnstile")) return Promise.resolve(null);
     var s = state(el);
     if (s.id !== null || s.rendering) return Promise.resolve(s.id);
     s.rendering = true;
@@ -171,7 +171,7 @@
     } catch (_) { return null; }
   }
   function watch(root) {
-    var nodes = (root || document).querySelectorAll("[data-ride24-turnstile]");
+    var nodes = (root || document).querySelectorAll("[data-ride24-turnstile]:not([data-ride24-client-turnstile])");
     Array.prototype.forEach.call(nodes, function (el) {
       if (el.__ride24Watch) return;
       el.__ride24Watch = true;

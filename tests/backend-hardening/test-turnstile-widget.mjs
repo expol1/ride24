@@ -91,3 +91,26 @@ test('already loaded API waits for ready before rendering',async()=>{
  assert.equal(renders,1);
  w.close();
 });
+
+test('client uses the original independent widget and partner retries cannot touch it',async()=>{
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ const clientSource=readFileSync(new URL('../../assets/helper/clientTurnstileWidget.js',import.meta.url),'utf8');
+ const dom=new JSDOM(html,{url:'https://ride24.pl/',runScripts:'outside-only'});
+ const w=dom.window;
+ const seen=[],renders=[];
+ w.IntersectionObserver=class {observe(el){seen.push(el);}};
+ w.turnstile={ready(fn){fn();},render(el){renders.push(el);return 'w'+renders.length;},reset(){},getResponse(){return null;}};
+ w.eval(clientSource);w.eval(source);
+ w.Ride24ClientTurnstile.watch();w.Ride24Turnstile.watch();
+ const client=w.document.querySelector('#authModal [data-ride24-turnstile]');
+ const partner=w.document.querySelector('#partnerModal [data-ride24-turnstile]');
+ assert.equal(seen.filter(el=>el===client).length,1);
+ assert.equal(seen.filter(el=>el===partner).length,1);
+ assert.equal(await w.Ride24Turnstile.mount(client),null);
+ await w.Ride24ClientTurnstile.mount(client);
+ await w.Ride24Turnstile.mount(partner);
+ assert.deepEqual(renders,[client,partner]);
+ assert.match(html,/Ride24ClientTurnstile\?\.token\(document\.querySelector\('#authModal/);
+ assert.doesNotMatch(html,/mountLoginVerification\("authModal"\)/);
+ w.close();
+});
