@@ -283,3 +283,16 @@ test("FAST results notice preserves the search and offers an explicit date adjus
   assert.match(w.document.getElementById("kayfleet-minimum-notice").textContent,/3 full rental days/);
   dom.window.close();
 });
+
+test("FAST lead-time warning does not hide other partner offers",()=>{
+ const dom=new JSDOM('<div id="cars"><p>Other supplier offer</p></div>');
+ const container=dom.window.document.getElementById("cars");
+ const code=results.slice(results.indexOf('document.getElementById("kayfleet-lead-notice")?.remove();'),results.indexOf("// A short rental is a restriction"));
+ const render=new Function("document","apiUnavailable","initialLang","container",code);
+ render(dom.window.document,[{provider:"kayfleet",reasons:["min_lead_time"]}],"pl",container);
+ assert.match(dom.window.document.getElementById("kayfleet-lead-notice").textContent,/48-godzinnym/);
+ assert.match(container.textContent,/Other supplier offer/);
+ render(dom.window.document,[{provider:"arvent_kolaycar",reasons:["min_lead_time"]}],"en",container);
+ assert.equal(dom.window.document.getElementById("kayfleet-lead-notice"),null);
+ dom.window.close();
+});
