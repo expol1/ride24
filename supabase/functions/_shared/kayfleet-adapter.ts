@@ -69,6 +69,21 @@ const kayfleetGroupClasses: Record<string, {code:string;pl:string;en:string}> = 
   "passenger-van": {code:"F",pl:"Van osobowy",en:"Passenger van"},
   van: {code:"F",pl:"Van",en:"Van"},
 };
+// Public fleet photos and published capacities: https://www.fastrentcarcy.com/
+// /api/partner/vehicle-groups omits these metadata fields. These are illustrative
+// models, never vehicle guarantees. The two unpublished photos use Ride24's
+// existing example images, not a purported supplier vehicle photo.
+const fleetPresentation: Record<string, {example:string;image:string;seats?:number;bags?:number;sourceConfirmed?:boolean}> = {
+  mini: {example:"Suzuki Alto",image:"https://zwyerdeuvyzgkgwglowr.supabase.co/storage/v1/object/public/vehicle-images/b3cc022f-e116-4a3a-9778-18916a93b71f/1793197870994-Alto.jpg"},
+  economy: {example:"Toyota Yaris",image:"https://www.fastrentcarcy.com/Economy.webp",seats:5,bags:2,sourceConfirmed:true},
+  "compact-hybrid": {example:"Nissan Note e-POWER",image:"https://www.fastrentcarcy.com/Compact.webp",seats:5,bags:3},
+  midsize: {example:"Toyota Corolla",image:"https://www.fastrentcarcy.com/Midsize.webp",seats:5,bags:3},
+  "standard-suv": {example:"Nissan Qashqai",image:"https://www.fastrentcarcy.com/Standard-SUV.webp",seats:5,bags:3},
+  "full-size-suv": {example:"Toyota RAV4",image:"https://www.fastrentcarcy.com/Fullsize-SUV.webp",seats:5,bags:4},
+  luxury: {example:"Mercedes-Benz E-Class",image:"https://www.fastrentcarcy.com/Luxury.webp",seats:5,bags:3,sourceConfirmed:true},
+  "passenger-van": {example:"Toyota Noah",image:"https://www.fastrentcarcy.com/Passenger-Van.webp",seats:7,bags:6},
+  van: {example:"Hyundai Staria",image:"https://zwyerdeuvyzgkgwglowr.supabase.co/storage/v1/object/public/vehicle-images/b3cc022f-e116-4a3a-9778-18916a93b71f/1793198155360-staria.jpg"},
+};
 function groupCode(id: string): string {
   const match=kayfleetGroupClasses[id.toLowerCase()];
   if (!match) throw new Error("PARTNER_API_ERROR:KAYFLEET_GROUP_UNMAPPED");
@@ -153,15 +168,19 @@ export function normalizeKayFleetGroups(payload: unknown): ApiVehicleGroup[] {
     }
     // Metadata's daily_price_from is not a live offer; only quote is authoritative.
     const priceFrom = money(x.daily_price_from, "PRICE_FROM");
+    const classCode = groupCode(id);
+    const presentation = fleetPresentation[id.toLowerCase()];
     return {
-      external_id: id, class_code: groupCode(id), public_price: 0,
-      currency: "EUR", model: name, example_model: name,
-      description: name, seats: Number.isInteger(x.seats) ? Number(x.seats) : null,
-      bags: Number.isInteger(x.bags) ? Number(x.bags) : null,
-      image: imageUrl(x.image_url), deposit_amount: null,
+      external_id: id, class_code: classCode, public_price: 0,
+      currency: "EUR", model: presentation.example, example_model: presentation.example,
+      description: presentation.example, seats: Number.isInteger(x.seats) ? Number(x.seats) : presentation.seats ?? null,
+      bags: Number.isInteger(x.bags) ? Number(x.bags) : presentation.bags ?? null,
+      transmission: "automatic",
+      image: imageUrl(x.image_url) || presentation.image, deposit_amount: null,
       mileage_limit: null, active: true,
       features: {
         is_category:true,category_not_model:true,category_name:name,
+        kayfleet_example_illustrative:!presentation.sourceConfirmed,
         kayfleet_group_id:id,kayfleet_category_name_pl:kayfleetGroupClasses[id.toLowerCase()].pl,
         kayfleet_category_name_en:kayfleetGroupClasses[id.toLowerCase()].en,
         kayfleet_price_from_eur:priceFrom,minimum_driver_age:25,
