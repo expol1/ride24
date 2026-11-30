@@ -1,3 +1,4 @@
+import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_HOURS,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {isCaravelBooking} from "../_shared/caravel-production-hold.mjs";
 import {loadCaravelRelease, type CaravelRelease} from "../_shared/caravel-release.ts";
@@ -1065,6 +1066,18 @@ serve(async (req) => {
     const quoteBudget: QuoteBudget = { remaining: MAX_RESULTS_PER_SEARCH };
     const providerErrors: Array<{ partner_id: string; code: string }> = [];
     const unavailableNotices: Record<string, unknown>[] = [];
+    // FAST requires at least 48 actual hours before pickup, in Cyprus time.
+    for (const [partnerId,location] of uniquePartners) {
+      if(location.partners.api_provider!=="kayfleet" || kayfleetLeadTimeAllowed(pickupDate.text,pickupTime))continue;
+      uniquePartners.delete(partnerId);
+      try {
+        const dropoff=await resolveDropoffLocation(admin,partnerId,location,pickupCriteria,dropoffCriteria);
+        if(dropoff?.external_id&&location.external_id) unavailableNotices.push({
+          partner_id:partnerId,provider:"kayfleet",reasons:["min_lead_time"],
+          min_lead_hours:KAYFLEET_MIN_LEAD_HOURS,message_pl:KAYFLEET_MIN_LEAD_MESSAGE.pl,message_en:KAYFLEET_MIN_LEAD_MESSAGE.en,
+        });
+      } catch(error) {providerErrors.push({partner_id:partnerId,code:providerErrorCode(error)});}
+    }
     // Avoid generating external API quotes below the partner's minimum.
     // Fast Rent can explain the minimum even if another provider has offers.
     for (const [partnerId, location] of uniquePartners) {
