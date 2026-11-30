@@ -1184,7 +1184,7 @@ const displayTotal = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-US', {
                     const imageLoading = index < 2 ? "eager" : "lazy";
                     const safeCarCode = escapeHtmlValue(car.class_code || classLetter);
                     const kayfleetTitle = car.partners?.api_provider === "kayfleet"
-                        ? (lang === "pl" ? car.features?.kayfleet_category_name_pl : car.features?.kayfleet_category_name_en)
+                        ? (car.example_model || car.model || (lang === "pl" ? car.features?.kayfleet_category_name_pl : car.features?.kayfleet_category_name_en))
                         : null;
                     const safeCarTitle = escapeHtmlValue(
                         (typeof kayfleetTitle === "string" && kayfleetTitle.length < 90 ? kayfleetTitle : null)
@@ -1205,7 +1205,9 @@ const displayTotal = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-US', {
 <div class="car-details-box">
     <h2 class="car-title">
     ${safeCarTitle}
-    <span>${lang === 'pl' ? 'lub podobny' : 'or similar'}</span>
+    <span>${car.partners?.api_provider === "kayfleet" && car.features?.kayfleet_example_illustrative === true
+        ? (lang === 'pl' ? 'przykład klasy · zdjęcie poglądowe' : 'class example · illustrative image')
+        : (lang === 'pl' ? 'lub podobny' : 'or similar')}</span>
     ${driverBadge}
 </h2>
 
