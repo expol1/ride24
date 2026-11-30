@@ -1,3 +1,4 @@
+import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
 // Ride24 — bezpieczny zamiennik istniejącej funkcji create_checkout_session.
 // Kompatybilny z web i Android: przyjmuje booking_id oraz opcjonalne amount,
 // ale wiążącą kwotę zawsze pobiera z bazy po weryfikacji właściciela rezerwacji.
@@ -112,6 +113,8 @@ serve(async (req) => {
           .select('*').eq('id',booking.api_quote_id).eq('booking_id',booking.id).maybeSingle();
         if(cartError||quoteError||!cart||!accepted||!(Date.parse(accepted.expires_at)>Date.now()))
           return new Response(JSON.stringify({error:'KAYFLEET_QUOTE_EXPIRED'}),{status:409,headers:cors(req)});
+        if(!kayfleetLeadTimeAllowed(cart.start_date,cart.pickup_time))
+          return new Response(JSON.stringify({error:"KAYFLEET_MIN_LEAD_TIME",error_pl:KAYFLEET_MIN_LEAD_MESSAGE.pl,error_en:KAYFLEET_MIN_LEAD_MESSAGE.en}),{status:409,headers:cors(req)});
         try {
           const credentials=await loadPartnerCredentials(admin,cart.partner_id);
           await revalidatePaidProvider(credentials,cart,accepted);

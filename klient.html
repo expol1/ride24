@@ -2985,6 +2985,10 @@ const res = await fetch(supabaseUrl + "/functions/v1/create_checkout_session", {
     console.error("❌ BRAK URL:", data);
     window.ride24PaymentRedirect?.(false);
     const offerChanged = data?.error === "ARVENT_QUOTE_UNVERIFIED" || data?.error === "QUOTE_EXPIRED";
+    if (data?.error === "KAYFLEET_MIN_LEAD_TIME") {
+      alert(isEn ? "Fast Rent requires at least 48 hours' advance notice. Choose a later pickup." : "Fast Rent wymaga rezerwacji co najmniej 48 godzin przed odbiorem. Wybierz późniejszy termin.");
+      return false;
+    }
     if (data?.reason === "ARVENT_MIN_LEAD_TIME") {
       alert(isEn ? "Arvent reservations are available no later than 47 hours before the planned pickup. Please choose a later date."
                  : "Rezerwacje Arvent są dostępne najpóźniej 47 godzin przed planowanym odbiorem samochodu. Wybierz późniejszy termin.");
@@ -4028,10 +4032,11 @@ if (badge) {
                     // Arvent-only presentation (other partners keep their existing statuses).
                     const isArvent = booking.car_classes?.partners?.api_provider === 'arvent_kolaycar'
                         || booking.partner_id === 'bf29a373-c464-4cec-87a7-c3218ea1ea51';
-                    const arventDispatching = isArvent && booking.status === 'pending' && booking.api_status === 'payment_paid';
-                    const arventWaiting = isArvent && booking.status === 'pending' && booking.api_status === 'payment_provider_pending';
-                    const arventReview = isArvent && booking.status === 'pending' && booking.api_status === 'payment_unknown';
-                    const arventRefund = isArvent && ['rejected', 'expired'].includes(booking.status)
+                    const isFast = booking.car_classes?.partners?.api_provider === 'kayfleet' || booking.partner_id === '776e8e67-0d41-4349-801c-f48fecfdc1d5';
+                    const arventDispatching = (isArvent || isFast) && booking.status === 'pending' && booking.api_status === 'payment_paid';
+                    const arventWaiting = (isArvent || isFast) && booking.status === 'pending' && booking.api_status === 'payment_provider_pending';
+                    const arventReview = (isArvent || isFast) && booking.status === 'pending' && booking.api_status === 'payment_unknown';
+                    const arventRefund = (isArvent || isFast) && ['rejected', 'expired'].includes(booking.status)
                         && ['pending', 'completed', 'failed'].includes(booking.refund_status);
 
                     // 🔥 FIX 4: Zmienne ładujące dane prosto z zagnieżdżonych relacji
@@ -4106,7 +4111,7 @@ else if (arventReview) {
         : 'Wyjaśniamy status tej rezerwacji z wypożyczalnią. Twoja płatność jest bezpieczna – Ride24 skontaktuje się z Tobą.'}</span>`;
 }
 else if (arventRefund) {
-    const reason = booking.refund_reason === 'ARVENT_APPROVAL_TIMEOUT'
+    const reason = ['ARVENT_APPROVAL_TIMEOUT','KAYFLEET_APPROVAL_TIMEOUT'].includes(booking.refund_reason)
         ? (isEn ? 'The rental company did not confirm the booking within 24 hours.' : 'Wypożyczalnia nie potwierdziła rezerwacji w ciągu 24 godzin.')
         : (isEn ? 'The rental company could not provide the booking.' : 'Wypożyczalnia nie mogła zrealizować rezerwacji.');
     const refund = booking.refund_status === 'completed'
@@ -5759,11 +5764,12 @@ window.r24OpenPaymentBookingCard = async function(bookingId, trigger = null) {
         const status = booking.status || "";
         const refund = booking.refund_status || "";
         const isArvent = booking.car_classes?.partners?.api_provider === "arvent_kolaycar";
+        const isFast = booking.car_classes?.partners?.api_provider === "kayfleet" || booking.partner_id === "776e8e67-0d41-4349-801c-f48fecfdc1d5";
         const supplierPending = status === "pending" && ["payment_provider_pending","payment_unknown"].includes(booking.api_status);
         let statusText = translateStatus(status, isEn ? "en" : "pl");
-        if (isArvent && status === "pending" && booking.api_status === "payment_provider_pending") {
+        if ((isArvent || isFast) && status === "pending" && booking.api_status === "payment_provider_pending") {
             statusText = isEn ? "Awaiting partner confirmation" : "Oczekuje na potwierdzenie partnera";
-        } else if (isArvent && status === "pending" && booking.api_status === "payment_unknown") {
+        } else if ((isArvent || isFast) && status === "pending" && booking.api_status === "payment_unknown") {
             statusText = isEn ? "Under review" : "Wymaga weryfikacji";
         } else if (supplierPending) {
             statusText = isEn ? "Paid – awaiting confirmation" : "Opłacona – czeka na potwierdzenie";

@@ -144,6 +144,7 @@ function requirePaidResponse(payload:any,prepared:any) {
     verifyKayfleetBookingSnapshot(payload,prepared.expected,{allowPending:true});
     return {booking_reference:reference,reference,
       status:payload.status==="confirmed"?"confirmed":"pending",
+      supplier_received_at:typeof payload.created_at==="string"?payload.created_at:null,
       provider_payload:sanitizePartnerPayload(payload,12000)};
   } catch {
     return {booking_reference:reference,reference,status:"pending",
