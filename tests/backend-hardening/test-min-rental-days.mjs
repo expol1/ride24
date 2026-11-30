@@ -245,3 +245,41 @@ test("June minimum stays at 3 days when partner sets a lower seasonal number",as
  assert.match(s.w.document.querySelector("#r24-minimum-overlay").textContent,/3 dni/);
  s.dom.window.close();
 });
+
+test("FAST minimum restriction is returned without requesting quotes, only on a supported route", () => {
+  const block = apiSearch.slice(apiSearch.indexOf("// Avoid generating external API quotes below"), apiSearch.indexOf("// Arvent sells only"));
+  assert.match(block, /!meetsMinimumRental\(duration, location\.partners\.min_rental_days\)/);
+  assert.match(block, /uniquePartners\.delete\(partnerId\)/);
+  assert.match(block, /api_provider === "kayfleet"/);
+  assert.match(block, /resolveDropoffLocation\(/);
+  assert.match(block, /dropoff\?\.external_id && location\.external_id/);
+  assert.match(block, /reasons: \["min_rental_days"\]/);
+  assert.match(block, /min_rental_days: Number\(location\.partners\.min_rental_days\)/);
+});
+test("FAST results notice preserves the search and offers an explicit date adjustment", () => {
+  const dom = new JSDOM('<div id="cars"><p>Other supplier offer</p></div>', {url:"https://ride24.pl/results.html",runScripts:"outside-only"});
+  const w = dom.window;
+  w.eval(durationScript);
+  const filters = {pickup_date:"2027-02-16",drop_date:"2027-02-17",pickup_time:"10:00",drop_time:"09:00",pickup_location:{id:"LCA"},drop_location:{id:"PFO"}};
+  const duration = w.Ride24RentalDuration.calculate(filters.pickup_date,filters.drop_date,filters.pickup_time,filters.drop_time);
+  const code = results.slice(results.indexOf("// A short rental is a restriction"),results.indexOf("// --- 🚀 KROK 4: ANALITYKA ---"));
+  let reloads = 0;
+  const render = new Function("document","window","localStorage","apiUnavailable","duration","filters","initialLang","container",code);
+  const container = w.document.getElementById("cars");
+  const browser = {Ride24RentalDuration:w.Ride24RentalDuration,location:{reload(){reloads++;}}};
+  const notices = [{provider:"kayfleet",reasons:["min_rental_days"],min_rental_days:3}];
+  render(w.document,browser,w.localStorage,notices,duration,filters,"pl",container);
+  const notice = w.document.getElementById("kayfleet-minimum-notice");
+  assert.match(notice.textContent,/3 pełnych dób/);
+  assert.match(notice.textContent,/2027-02-20/);
+  assert.match(container.textContent,/Other supplier offer/);
+  assert.equal(w.localStorage.getItem("searchParams"),null);
+  notice.querySelector("button").click();
+  assert.deepEqual(JSON.parse(w.localStorage.getItem("searchParams")),{...filters,drop_date:"2027-02-20"});
+  assert.equal(reloads,1);
+  render(w.document,browser,w.localStorage,notices,{fullDays:3},filters,"en",container);
+  assert.equal(w.document.getElementById("kayfleet-minimum-notice"),null);
+  render(w.document,browser,w.localStorage,notices,duration,filters,"en",container);
+  assert.match(w.document.getElementById("kayfleet-minimum-notice").textContent,/3 full rental days/);
+  dom.window.close();
+});
