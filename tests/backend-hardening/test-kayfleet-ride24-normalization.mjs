@@ -76,10 +76,12 @@ test("All nine KayFleet categories match Ride24 A Economy B Compact C Sedan D SU
  for(let i=0;i<normalized.length;i++) {
    assert.equal(normalized[i].external_id,supplierGroups[i][0]);
    assert.equal(normalized[i].features.kayfleet_category_name_pl,supplierGroups[i][3]);
-   assert.equal(normalized[i].model,supplierGroups[i][1]);
+   assert.notEqual(normalized[i].model,supplierGroups[i][1]);
+   assert.ok(normalized[i].image?.startsWith("https://"));
+   assert.equal(normalized[i].transmission,"automatic");
    assert.equal(normalized[i].public_price,0,"supplier price_from must never be treated as a live offer");
-   assert.equal(normalized[i].seats,null,"unconfirmed seats must not be invented");
-   assert.equal(normalized[i].bags,null,"unconfirmed luggage must not be invented");
+   assert.equal(normalized[i].seats,[null,5,5,5,5,5,5,7,null][i],"use published capacity only");
+   assert.equal(normalized[i].bags,[null,2,3,3,3,4,3,6,null][i],"use published luggage capacity only");
  }
  assert.throws(()=>normalizeKayFleetGroups({vehicle_groups:[{
    group_id:"new-unmapped",name:"New",currency:"EUR",daily_price_from:60,
@@ -102,6 +104,8 @@ test("Ride24 result prices do not double-charge KayFleet location fees or guess 
    "Fast Rent placeholder 0 EUR category rows must never be sold as local listings");
  assert.match(source,/car\.partners\?\.api_provider === "kayfleet" \? "—" : fallbackFeat\.seats/);
  const search=await read("supabase/functions/search-api/index.ts");
+ assert.match(search,/partner\.api_provider === "kayfleet" \? \{ api_provider: "kayfleet" \}/);
+ assert.match(source,/car\.example_model \|\| car\.model/);
  assert.match(search,/sharedCyprusAirportCriteria\(criteriaFromBody\(body, "pickup"\)\)/);
  assert.match(search,/sharedCyprusAirportCriteria\(criteriaFromBody\(body, "dropoff"\)\)/);
 });
