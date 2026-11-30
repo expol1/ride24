@@ -90,13 +90,14 @@ test("KayFleet group is a category; price_from is never a live offer", () => {
   assert.equal(g.external_id, "economy");
   assert.equal(g.class_code, "A");
   assert.equal(g.public_price, 0);
-  assert.equal(g.model, "Economy");
+  assert.equal(g.model, "Toyota Yaris");
+  assert.equal(g.transmission, "automatic");
   assert.equal(g.image, "https://example.invalid/economy.jpg");
   assert.equal(g.deposit_amount, null);
   const [unsafe] = a.normalizeKayFleetGroups({
     vehicle_groups: [{ ...groups().vehicle_groups[0], image_url: "http://example.invalid/a.jpg" }],
   });
-  assert.equal(unsafe.image, null);
+  assert.equal(unsafe.image, "https://www.fastrentcarcy.com/Economy.webp");
 });
 test("KayFleet quote includes full insurance and fees in exactly one partner total", () => {
   const a = setup();
