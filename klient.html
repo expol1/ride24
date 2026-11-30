@@ -2986,7 +2986,7 @@ const res = await fetch(supabaseUrl + "/functions/v1/create_checkout_session", {
     window.ride24PaymentRedirect?.(false);
     const offerChanged = data?.error === "ARVENT_QUOTE_UNVERIFIED" || data?.error === "QUOTE_EXPIRED";
     if (data?.error === "KAYFLEET_MIN_LEAD_TIME") {
-      alert(isEn ? "Fast Rent requires at least 48 hours' advance notice. Choose a later pickup." : "Fast Rent wymaga rezerwacji co najmniej 48 godzin przed odbiorem. Wybierz późniejszy termin.");
+      alert(isEn ? "The selected offer requires at least 48 hours' advance notice. Choose a later pickup." : "Wybrana oferta wymaga rezerwacji co najmniej 48 godzin przed odbiorem. Wybierz późniejszy termin.");
       return false;
     }
     if (data?.reason === "ARVENT_MIN_LEAD_TIME") {

@@ -841,7 +841,7 @@ let query = db
                     const notice=document.createElement("div");
                     notice.id="kayfleet-lead-notice";notice.setAttribute("role","status");
                     notice.style.cssText="padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
-                    notice.textContent=initialLang==="en"? "Fast Rent requires at least 48 hours' advance notice. Choose a later pickup date and time.":"Fast Rent wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.";
+                    notice.textContent=initialLang==="en"? "Some offers require at least 48 hours' advance notice. Choose a later pickup date and time.":"Część ofert wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.";
                     const link=document.createElement("a");link.href="index.html";
                     link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
                 }
@@ -864,8 +864,8 @@ let query = db
                     notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
                     const description = document.createElement("p");
                     description.textContent = initialLang === "en"
-                        ? "Fast Rent requires at least " + minimum + " full rental days. Extend your rental to check its offers. New return date: " + newReturnDate
-                        : "Fast Rent wymaga minimum " + minimum + " pełnych dób wynajmu. Wydłuż okres, aby sprawdzić jego oferty. Nowa data zwrotu: " + newReturnDate;
+                        ? "Some offers require at least " + minimum + " full rental days. Extend your rental to check them. New return date: " + newReturnDate
+                        : "Część ofert wymaga minimum " + minimum + " pełnych dób wynajmu. Wydłuż okres, aby je sprawdzić. Nowa data zwrotu: " + newReturnDate;
                     const adjust = document.createElement("button");
                     adjust.type = "button";
                     adjust.textContent = initialLang === "en" ? "Adjust date and search" : "Dostosuj datę i wyszukaj";
