@@ -823,6 +823,7 @@ async function searchPartner(
         active: true,
         account_status: "active",
         provider_type: "api",
+        ...(partner.api_provider === "kayfleet" ? { api_provider: "kayfleet" } : {}),
         api_enabled: true,
         currency: partnerCurrency,
         min_driver_age: partner.min_driver_age,
