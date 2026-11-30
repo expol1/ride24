@@ -358,8 +358,38 @@ export async function loadPartnerCredentials(
 
   const safeUrl = assertSafeApiUrl(data.api_url);
   const { data: partner, error: partnerError } = await admin
-    .from("partners").select("api_provider").eq("id", normalizedPartnerId).maybeSingle();
+    .from("partners").select("api_provider,api_enabled,api_settings").eq("id", normalizedPartnerId).maybeSingle();
   if (partnerError || !partner) throw new Error("API_NOT_CONFIGURED");
+  if (partner.api_provider === "kayfleet" && partner.api_enabled === true) {
+    // All *live* Fast Rent traffic uses the Supabase Edge secret. The TEST key
+    // remains in partner_api_credentials for isolated pre-launch certification.
+    // Fail closed: never fall back to TEST or use this LIVE secret for another
+    // partner, another host, an uncertified account or a different auth scheme.
+    const expectedPartner = "776e8e67-0d41-4349-801c-f48fecfdc1d5";
+    if (normalizedPartnerId !== expectedPartner
+      || safeUrl !== "https://kayfleet.fastrentcarcy.com"
+      || partner.api_settings?.kayfleet_certified !== true) {
+      throw new Error("PARTNER_API_ERROR:KAYFLEET_LIVE_SCOPE_INVALID");
+    }
+    const liveKey = Deno.env.get("KAYFLEET_LIVE_API_KEY")?.trim();
+    if (!liveKey || !/^kf_live_[A-Za-z0-9_-]{20,200}$/.test(liveKey)) {
+      throw new Error("PARTNER_API_ERROR:KAYFLEET_LIVE_KEY_UNAVAILABLE");
+    }
+    return {
+      ...data,
+      api_url: safeUrl,
+      api_key: liveKey,
+      auth_type: "custom_headers",
+      api_secret: null,
+      username: null,
+      password: null,
+      bearer_token: null,
+      runtime_access_token: null,
+      runtime_refresh_token: null,
+      extra_headers: {},
+      endpoints: {},
+    } as PartnerApiCredentials;
+  }
   if (partner.api_provider === "renteon_aggregator") {
     // NEVER send global aggregator credentials to the browser or partner account.
     if (safeUrl !== "https://aggregator.renteon.com") {
