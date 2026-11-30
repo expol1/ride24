@@ -14,11 +14,12 @@ const booking = read("supabase/functions/create-booking-request/index.ts");
 const apiSearch = read("supabase/functions/search-api/index.ts");
 
 function setup(partners, carPartnerIds, opts = {}) {
-  const html = '<button id="searchBtn">Search</button><input id="drop-date" value="2026-10-26"><input id="smart-search-drop" value="Airport">';
+  const html = '<button id="searchBtn">Search</button><input id="pickup-date" value="2026-10-25"><input id="pickup-time" value="10:00"><input id="drop-time" value="10:00"><input id="drop-date" value="2026-10-26"><input id="smart-search-drop" value="Airport">';
   const dom = new JSDOM(html, {url:"https://ride24.pl/", runScripts:"outside-only"});
   const {window:w} = dom;
   w.localStorage.setItem("lang", "pl");
-  const location = {location_name:"Airport",country:"Poland",city:"Wroclaw"};
+  if(opts.now)w.Date.now=()=>Date.parse(opts.now);
+  const location = opts.location || {location_name:"Airport",country:"Poland",city:"Wroclaw"};
   const search = {pickup_location:location,drop_location:location,pickup_date:"2026-10-25",drop_date:"2026-10-26",pickup_time:"10:00",drop_time:"10:00"};
   let searchCalls = 0, calendarCalls = [];
   w.collectSearchData = () => ({...search});
@@ -295,4 +296,52 @@ test("FAST lead-time warning does not hide other partner offers",()=>{
  render(dom.window.document,[{provider:"arvent_kolaycar",reasons:["min_lead_time"]}],"en",container);
  assert.equal(dom.window.document.getElementById("kayfleet-lead-notice"),null);
  dom.window.close();
+});
+
+const fastId="776e8e67-0d41-4349-801c-f48fecfdc1d5";
+const cyprusLocation={location_name:"Airport",country:"Cyprus",city:"Larnaca"};
+const fastRow={...row(fastId,3,true),...cyprusLocation};
+function advanceSetup(partners,ids){
+ const s=setup(partners,ids,{now:"2026-11-30T21:18:00Z",location:cyprusLocation});
+ Object.assign(s.search,{pickup_date:"2026-12-01",drop_date:"2026-12-04",pickup_time:"10:00",drop_time:"10:00"});
+ return s;
+}
+test("exclusive FAST route proposes earliest Cyprus half-hour slot before search, without partner name",async()=>{
+ const s=advanceSetup([fastRow],[]);
+ s.w.document.querySelector("#searchBtn").click();await tick();
+ const overlay=s.w.document.querySelector("#r24-minimum-overlay");
+ assert.equal(s.searchCalls,0);
+ assert.match(overlay.textContent,/48 godzin/);
+ assert.match(overlay.textContent,/2026-12-02 23:30/);
+ assert.match(overlay.textContent,/2026-12-05 23:30/);
+ assert.doesNotMatch(overlay.textContent,/fast rent|kayfleet/i);
+ overlay.querySelector("#r24-minimum-accept").click();
+ assert.equal(s.searchCalls,1);
+ assert.equal(s.w.document.querySelector("#pickup-date").value,"2026-12-02");
+ assert.equal(s.w.document.querySelector("#pickup-time").value,"23:30");
+ assert.equal(s.w.document.querySelector("#drop-date").value,"2026-12-05");
+ assert.equal(s.w.document.querySelector("#drop-time").value,"23:30");
+ assert.deepEqual(Array.from(s.calendarCalls[0].dates),["2026-12-02","2026-12-05"]);
+ s.dom.window.close();
+});
+test("another eligible supplier prevents forcing the FAST lead time",async()=>{
+ const s=advanceSetup([fastRow,{...row("local",1),...cyprusLocation}],["local"]);
+ s.w.document.querySelector("#searchBtn").click();await tick();
+ assert.equal(s.searchCalls,1);assert.equal(s.w.document.querySelector("#r24-minimum-overlay"),null);
+ s.dom.window.close();
+});
+test("lead-time dialog cancellation preserves original dates",async()=>{
+ const s=advanceSetup([fastRow],[]);
+ s.w.document.querySelector("#searchBtn").click();await tick();
+ s.w.document.querySelector("#r24-minimum-cancel").click();
+ assert.equal(s.searchCalls,0);
+ assert.equal(s.w.document.querySelector("#pickup-date").value,"2026-10-25");
+ s.dom.window.close();
+});
+test("advance notice also extends a too-short rental to full minimum",async()=>{
+ const s=advanceSetup([fastRow],[]);
+ s.search.drop_date="2026-12-02";
+ s.w.document.querySelector("#searchBtn").click();await tick();
+ assert.match(s.w.document.querySelector("#r24-minimum-dates").textContent,/2026-12-05 23:30/);
+ s.dom.window.close();
 });
