@@ -7,30 +7,15 @@
 (function () {
   "use strict";
   var SITEKEY = "0x4AAAAAACu2gUuoR8cE8lAv";
-  var SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
   var MAX_AUTO_RETRIES = 3;
-  var loading = null;
   var states = new WeakMap();
 
   function lang() {
     try { return localStorage.getItem("lang") === "en" ? "en" : "pl"; } catch (_) { return "pl"; }
   }
   function loadApi() {
-    if (window.turnstile && window.turnstile.render) return Promise.resolve(window.turnstile);
-    if (loading) return loading;
-    loading = new Promise(function (resolve, reject) {
-      var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
-      var script = existing || document.createElement("script");
-      var done = function () {
-        if (window.turnstile && window.turnstile.render) resolve(window.turnstile);
-        else { loading = null; reject(new Error("TURNSTILE_UNAVAILABLE")); }
-      };
-      script.addEventListener("load", function () { window.turnstile && window.turnstile.ready ? window.turnstile.ready(done) : done(); });
-      script.addEventListener("error", function () { loading = null; reject(new Error("TURNSTILE_LOAD_FAILED")); });
-      if (!existing) { script.src = SRC; script.async = true; document.head.appendChild(script); }
-      else if (window.turnstile) done();
-    });
-    return loading;
+    // Share only the script loading promise; each form keeps its own widget.
+    return window.Ride24Turnstile.preload();
   }
   function state(el) {
     var s = states.get(el);
@@ -68,11 +53,12 @@
         }
       });
       return s.id;
-    }).catch(function () { return null; }).then(function (id) { s.rendering = false; return id; });
+    }).catch(function (err) { el.setAttribute("data-error", String(err && err.message || "TURNSTILE_RENDER_FAILED")); return null; }).then(function (id) { s.rendering = false; return id; });
   }
   function reset(el) {
     var s = el && states.get(el);
-    if (!s || s.id === null || !window.turnstile) return;
+    if (!el) return;
+    if (!s || s.id === null || !window.turnstile) { mount(el); return; }
     s.token = null; s.errors = 0;
     try { window.turnstile.reset(s.id); } catch (_) {}
   }
@@ -80,9 +66,12 @@
   function token(el) {
     var s = el && states.get(el);
     if (!s || s.id === null || !window.turnstile) return null;
-    var t = null;
-    try { t = window.turnstile.isExpired && window.turnstile.isExpired(s.id) ? null : window.turnstile.getResponse(s.id); } catch (_) {}
-    return t || s.token || null;
+    if (!s.token) return null;
+    try {
+      if (window.turnstile.isExpired && window.turnstile.isExpired(s.id)) { s.token = null; return null; }
+      var t = window.turnstile.getResponse(s.id);
+      return t === s.token ? t : null;
+    } catch (_) { return null; }
   }
   function watch(root) {
     var nodes = (root || document).querySelectorAll("#authModal [data-ride24-turnstile]");
