@@ -24,3 +24,11 @@ mention obtaining a police report after an accident, but do **not** state that z
 accident, nor the OMR 200 charge when no ROP report is provided. terms.pdf is also marked by its own header as a draft
 "Not yet approved as a Ride24 final policy" and states minimum age 25, while the partner record has `min_driver_age=21`.
 The partner terms need updating by the partner / Ride24 admin.
+
+## Production deployment
+- Before: `generate-voucher` v143 ACTIVE, source functionally identical to `main` 2a0fe1e (only a regex written with
+  literal instead of escaped characters and one blank line); v143 files backed up locally before deploy.
+- Deployed `generate-voucher` **v144 ACTIVE** (Supabase CLI, `verify_jwt=false` retained per config.toml). All six deployed
+  files byte-match this branch. Unauthenticated POST returns 401 (boots; internal-secret guard intact).
+- No real or paid test bookings were created; the existing GoRide booking was not touched.
+- Rollback: redeploy `generate-voucher` from `main` 2a0fe1e.
