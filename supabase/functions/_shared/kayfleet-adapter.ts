@@ -55,15 +55,35 @@ function imageUrl(value: unknown): string | null {
     return u.toString();
   } catch { return null; }
 }
+// Ride24's EXISTING class definitions (not supplier alphabetical positions):
+// A Economy, B Compact, C Sedan, D SUV, E Premium, F Van/Family.
+// Supplier group_id is always preserved in external_id for quote/booking.
+const kayfleetGroupClasses: Record<string, {code:string;pl:string;en:string}> = {
+  mini: {code:"A",pl:"Mini",en:"Mini"},
+  economy: {code:"A",pl:"Ekonomiczny",en:"Economy"},
+  "compact-hybrid": {code:"B",pl:"Kompakt hybrydowy",en:"Compact hybrid"},
+  midsize: {code:"C",pl:"Klasa średnia",en:"Mid-size"},
+  "standard-suv": {code:"D",pl:"SUV standardowy",en:"Standard SUV"},
+  "full-size-suv": {code:"D",pl:"Duży SUV",en:"Full-size SUV"},
+  luxury: {code:"E",pl:"Klasa premium",en:"Luxury"},
+  "passenger-van": {code:"F",pl:"Van osobowy",en:"Passenger van"},
+  van: {code:"F",pl:"Van",en:"Van"},
+};
 function groupCode(id: string): string {
-  // Ride24 A–F display groups; supplier group_id remains the booking identity.
-  const codes: Record<string,string> = {
-    mini: "A", economy: "B", "compact-hybrid": "C", midsize: "D",
-    "standard-suv": "E", "full-size-suv": "E", luxury: "F",
-    "passenger-van": "F", van: "F",
-  };
-  return codes[id.toLowerCase()] || "F";
+  const match=kayfleetGroupClasses[id.toLowerCase()];
+  if (!match) throw new Error("PARTNER_API_ERROR:KAYFLEET_GROUP_UNMAPPED");
+  return match.code;
 }
+// Exactly six supplier IDs, two of which use Laima's existing public Ride24
+// pickup identity. Never change external_id: KayFleet must receive its own ID.
+const cyprusLocations: Record<string, {name:string;city:string;type:string;iata?:string}> = {
+  "Larnaca Airport": {name:"Larnaca Airport (LCA)",city:"Larnaca",type:"airport",iata:"LCA"},
+  "Paphos Airport": {name:"Paphos Airport (PFO)",city:"Paphos",type:"airport",iata:"PFO"},
+  "Nicosia HQ": {name:"Nicosia HQ",city:"Nicosia",type:"office"},
+  Limassol: {name:"Limassol",city:"Limassol",type:"city"},
+  Protaras: {name:"Protaras",city:"Protaras",type:"city"},
+  "Agia Napa": {name:"Agia Napa",city:"Agia Napa",type:"city"},
+};
 
 // Check both Cyprus UTC offsets against the actual IANA zone. Fail closed for
 // missing/ambiguous wall-clock times during DST changes; never silently use UTC.
@@ -110,19 +130,17 @@ export function normalizeKayFleetLocations(payload: unknown): ApiLocation[] {
     if (!id || !name || txt(x.currency).toUpperCase() !== "EUR") {
       throw new Error("PARTNER_API_ERROR:KAYFLEET_INVALID_LOCATION");
     }
-    const isAirport = /airport|lotnisko/i.test(name);
-    const city = /paphos|pafos/i.test(name) ? "Paphos"
-      : /larnaca/i.test(name) ? "Larnaca"
-      : /limassol/i.test(name) ? "Limassol"
-      : /nicosia/i.test(name) ? "Nicosia" : name;
-    const pickup = money(x.pickup_fee, "PICKUP_FEE");
-    const dropoff = money(x.dropoff_fee, "DROPOFF_FEE");
+    const canonical=cyprusLocations[id];
+    if (!canonical) throw new Error("PARTNER_API_ERROR:KAYFLEET_LOCATION_UNMAPPED");
+    const pickup=money(x.pickup_fee,"PICKUP_FEE");
+    const dropoff=money(x.dropoff_fee,"DROPOFF_FEE");
     return {
-      external_id: id, country: "Cyprus", region: city, city,
-      location_name: name, type: isAirport ? "airport" : "city",
-      extra_fee: pickup > 0 || dropoff > 0,
-      extra_fee_amount: pickup, return_fee_amount: dropoff,
-      active: true,
+      external_id:id,country:"Cyprus",region:"",city:canonical.city,
+      location_name:canonical.name,display_name:canonical.name,
+      type:canonical.type,iata_code:canonical.iata||undefined,
+      extra_fee:pickup>0||dropoff>0,
+      extra_fee_amount:pickup,return_fee_amount:dropoff,
+      active:true,
     };
   });
 }
@@ -142,7 +160,12 @@ export function normalizeKayFleetGroups(payload: unknown): ApiVehicleGroup[] {
       bags: Number.isInteger(x.bags) ? Number(x.bags) : null,
       image: imageUrl(x.image_url), deposit_amount: null,
       mileage_limit: null, active: true,
-      features: { is_category: true, category_name: name, kayfleet_price_from_eur: priceFrom, minimum_driver_age: 25 },
+      features: {
+        is_category:true,category_not_model:true,category_name:name,
+        kayfleet_group_id:id,kayfleet_category_name_pl:kayfleetGroupClasses[id.toLowerCase()].pl,
+        kayfleet_category_name_en:kayfleetGroupClasses[id.toLowerCase()].en,
+        kayfleet_price_from_eur:priceFrom,minimum_driver_age:25,
+      },
     };
   });
 }
