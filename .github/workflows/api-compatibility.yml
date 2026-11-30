@@ -1,5 +1,13 @@
 name: Ride24 API Compatibility QA
 on:
+  # Temporary: run the isolated KayFleet head branch even while #187 has
+  # conflicts with newer main; no production deployment or secrets involved.
+  push:
+    branches: [feat/kayfleet-normalized-integration-20261127]
+    paths:
+      - 'supabase/functions/**'
+      - 'tests/backend-hardening/**'
+      - '.github/workflows/api-compatibility.yml'
   pull_request:
     paths:
       - 'supabase/functions/**'
