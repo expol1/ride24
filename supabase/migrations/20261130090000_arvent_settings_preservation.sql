@@ -6,8 +6,8 @@
 -- driver code, one-way, supplier note, launch notes).
 --
 -- From now on, for a partner whose api_provider is arvent_kolaycar:
---   * only the live state keys "configured" and "status" can be changed by
---     ordinary writes;
+--   * only the live state keys "configured" and "status" can take a new value
+--     in ordinary writes (a key left out of the write is kept as it was);
 --   * every other existing key is kept with its current value (it cannot be
 --     removed or overwritten, including arvent_certified true -> false);
 --   * new keys may be added (first-time configuration).
