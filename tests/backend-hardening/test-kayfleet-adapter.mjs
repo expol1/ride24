@@ -81,7 +81,7 @@ test("KayFleet locations retain different pickup and drop-off fees", () => {
   assert.equal(rows[1].return_fee_amount, 20);
   assert.equal(rows[1].extra_fee_amount, 0);
   assert.throws(() => a.normalizeKayFleetLocations({ locations: [
-    { location_id: "X", name: "X", currency: "EUR", pickup_fee: -1, dropoff_fee: 0 },
+    { location_id: "Paphos Airport", name: "Paphos Airport", currency: "EUR", pickup_fee: -1, dropoff_fee: 0 },
   ] }), /INVALID_PICKUP_FEE/);
 });
 test("KayFleet group is a category; price_from is never a live offer", () => {
