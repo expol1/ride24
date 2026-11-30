@@ -960,8 +960,14 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
     const approved = Deno.env.get("KAYFLEET_STRIPE_FIRST_APPROVED") === "true";
     const writes = Deno.env.get("KAYFLEET_LIVE_WRITE_ALLOWED") === "true";
     const credentials = await getCredentials(admin, partner.id);
-    if (!certified || !approved || !writes || !credentials?.api_key?.startsWith("kf_live_"))
-      throw new Error("KayFleet: aktywacja wymaga certyfikacji E2E, zgody na Stripe-first i nowego klucza LIVE");
+    const liveKey = Deno.env.get("KAYFLEET_LIVE_API_KEY")?.trim();
+    // A verified, server-only LIVE secret is used after activation. Keep the
+    // isolated TEST key in partner_api_credentials (never copy LIVE there).
+    if (!certified || !approved || !writes
+      || partner.id !== "776e8e67-0d41-4349-801c-f48fecfdc1d5"
+      || credentials?.api_url !== "https://kayfleet.fastrentcarcy.com"
+      || !liveKey || !/^kf_live_[A-Za-z0-9_-]{20,200}$/.test(liveKey))
+      throw new Error("KayFleet: aktywacja wymaga certyfikacji E2E, zgody na Stripe-first i nowego sekretu LIVE");
   }
   if (partner.api_provider === "arvent_kolaycar") {
     // NEVER allow a pre-certification public launch, including while
