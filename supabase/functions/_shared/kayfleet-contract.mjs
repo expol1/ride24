@@ -20,6 +20,28 @@ function positiveInt(value, max, code) {
     fail(code);
   return value;
 }
+// Compare instants, not textual UTC offsets; require explicit timezone on both.
+export function kayfleetSameInstant(a,b) {
+  const pattern=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+  return typeof a==="string"&&typeof b==="string"&&pattern.test(a)&&pattern.test(b)
+    &&Number.isFinite(Date.parse(a))&&Date.parse(a)===Date.parse(b);
+}
+export const KAYFLEET_MIN_LEAD_HOURS=48;
+export const KAYFLEET_MIN_LEAD_MESSAGE={
+ pl:"Fast Rent wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.",
+ en:"Fast Rent requires at least 48 hours' advance notice. Choose a later pickup date and time."
+};
+export function kayfleetLeadTimeAllowed(date,time,now=Date.now()) {
+  if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||typeof time!=="string"||!/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time))return false;
+  const wall=date+"T"+(time.length===5?time+":00":time);
+  const local=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Nicosia",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+  const candidates=["+02:00","+03:00"].map(offset=>Date.parse(wall+offset)).filter(ms=>{
+    if(!Number.isFinite(ms))return false;
+    const p=Object.fromEntries(local.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+    return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second===wall;
+  });
+  return candidates.length===1 && candidates[0]-now>=KAYFLEET_MIN_LEAD_HOURS*3600000;
+}
 export function kayfleetSelections(value) {
   const data = rec(value);
   if (!data) fail("INVALID_EXTRAS");
@@ -108,8 +130,8 @@ export function verifyKayfleetBookingSnapshot(response, accepted, {allowPending 
   if (r.status !== "confirmed" && !(allowPending && r.status === "pending")) fail("NOT_CONFIRMED");
   kayfleetLiability(r, { requireDeposit: true });
   if (r.currency !== "EUR" || r.quote_reference !== a.quote_reference
-    || r.partner_ref !== a.partner_ref || r.pickup_datetime !== a.pickup_datetime
-    || r.return_datetime !== a.return_datetime
+    || r.partner_ref !== a.partner_ref || !kayfleetSameInstant(r.pickup_datetime,a.pickup_datetime)
+    || !kayfleetSameInstant(r.return_datetime,a.return_datetime)
     || r.pickup_location !== a.pickup_location
     || r.dropoff_location !== a.dropoff_location
     || (a.group_name && r.group_name !== a.group_name)
