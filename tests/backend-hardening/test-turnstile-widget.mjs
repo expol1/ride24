@@ -41,3 +41,40 @@ test('returns the token of this widget only and resets exactly that widget after
  assert.equal(w.Ride24Turnstile.token(el),'tok-1');
  w.Ride24Turnstile.reset(el);assert.deepEqual(calls.reset,['w1']);
 });
+
+test('expired or reset token cannot be reused even if the API still exposes it',async()=>{
+ const {w,calls,el}=page();
+ await w.Ride24Turnstile.mount(el);
+ calls.token='old';calls.render[0].callback('old');
+ w.turnstile.isExpired=()=>true;
+ assert.equal(w.Ride24Turnstile.token(el),null);
+ w.turnstile.isExpired=()=>false;
+ assert.equal(w.Ride24Turnstile.token(el),null);
+ calls.token='new';calls.render[0].callback('new');
+ assert.equal(w.Ride24Turnstile.token(el),'new');
+ w.Ride24Turnstile.reset(el);
+ assert.equal(w.Ride24Turnstile.token(el),null);
+});
+
+test('failed script is removed and a new script can be loaded on retry',async()=>{
+ const dom=new JSDOM('<div><div data-ride24-turnstile></div></div>',{url:'https://ride24.pl/',runScripts:'outside-only'});
+ const w=dom.window, el=w.document.querySelector('[data-ride24-turnstile]');
+ // Avoid DOMContentLoaded mounting a second time during the test.
+ w.IntersectionObserver=class {observe(){}};
+ w.eval(source);
+ const first=w.Ride24Turnstile.mount(el);
+ const script=w.document.querySelector('script[src*="challenges.cloudflare.com"]');
+ assert.ok(script);
+ script.dispatchEvent(new w.Event('error'));
+ assert.equal(await first,null);
+ assert.equal(w.document.querySelector('script[src*="challenges.cloudflare.com"]'),null);
+ assert.ok(el.parentNode.querySelector('button'));
+ const second=w.Ride24Turnstile.mount(el);
+ const fresh=w.document.querySelector('script[src*="challenges.cloudflare.com"]');
+ assert.ok(fresh);assert.notEqual(fresh,script);
+ w.turnstile={render(){return 'fresh-widget';},getResponse(){return null;},reset(){}};
+ fresh.dispatchEvent(new w.Event('load'));
+ assert.equal(await second,'fresh-widget');
+ assert.equal(el.parentNode.querySelector('button'),null);
+ w.close();
+});
