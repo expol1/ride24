@@ -28,8 +28,8 @@ export function kayfleetSameInstant(a,b) {
 }
 export const KAYFLEET_MIN_LEAD_HOURS=48;
 export const KAYFLEET_MIN_LEAD_MESSAGE={
- pl:"Fast Rent wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.",
- en:"Fast Rent requires at least 48 hours' advance notice. Choose a later pickup date and time."
+ pl:"Wybrana oferta wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.",
+ en:"The selected offer requires at least 48 hours' advance notice. Choose a later pickup date and time."
 };
 export function kayfleetLeadTimeAllowed(date,time,now=Date.now()) {
   if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||typeof time!=="string"||!/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time))return false;
