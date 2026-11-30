@@ -2476,7 +2476,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsvectormap/dist/css/jsvectormap.min.css">
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/js/jsvectormap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/maps/world.js"></script>
-    <script src="assets/helper/turnstileWidget.js?v=20261127a" defer></script>
+    <script src="assets/helper/turnstileWidget.js?v=20261130b" defer></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://npmcdn.com/flatpickr/dist/l10n/pl.js"></script>
@@ -5058,7 +5058,8 @@ async function loginGoogle() {
 // --- FUNKCJE LOGOWANIA PARTNERA ---
 function openPartnerAuth() { 
     document.getElementById("partnerModal").style.display = "flex";
-    document.body.style.overflow = "hidden"; 
+    document.body.style.overflow = "hidden";
+    window.Ride24Turnstile?.mount(document.querySelector('#partnerModal [data-ride24-turnstile]')); 
 }
 
 function closePartnerAuth() { 
@@ -5074,7 +5075,8 @@ async function partnerLogin() {
     
     const turnstileToken = window.Ride24Turnstile?.token(document.querySelector('#partnerModal [data-ride24-turnstile]'));
     if (!turnstileToken) {
-        alert(localStorage.getItem("lang") === "en" ? "Confirm that you are not a robot." : "Potwierdź, że nie jesteś robotem.");
+        window.Ride24Turnstile?.mount?.(document.querySelector('#partnerModal [data-ride24-turnstile]'));
+        alert(localStorage.getItem("lang") === "en" ? "Complete security verification. If it failed to load, use Retry verification." : "Zakończ weryfikację bezpieczeństwa. Jeśli nie załadowała się, wybierz Ponów weryfikację.");
         return;
     }
 
