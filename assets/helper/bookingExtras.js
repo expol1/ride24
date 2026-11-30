@@ -24,8 +24,11 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         // displayed exactly as returned by the server's verified quote.
         picker.hidden = false;
         const offer = a.offer_extras && typeof a.offer_extras === 'object' ? a.offer_extras : {status:'unavailable',items:[]};
+        // Only what this exact offer really allows: a bookable item (priced and
+        // certified by the server) or a supplier-required one already in the
+        // price. Unpriced or uncertified supplier items are never shown.
         const available = Array.isArray(offer.items)
-            ? offer.items.filter(x => x && ((x.kind === 'additional_driver' && x.code !== '2' && x.bookable) || x.required === true)) : [];
+            ? offer.items.filter(x => x && (x.bookable === true || x.required === true)) : [];
         const byCode = new Map(available.filter(x => x && typeof x.code === 'string').map(x => [x.code,x]));
         const selectable = available.filter(x => x && x.bookable === true);
         // Supplier names can be Turkish. Customer-facing Arvent UI must
@@ -35,7 +38,6 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             if(code !== '2' && byCode.get(code)?.kind==='additional_driver') return label('Dodatkowy kierowca','Additional driver');
             const names = {
                 '1': ['Nawigacja GPS','GPS navigation'],
-                '2': ['Ubezpieczenie IMM','IMM insurance'],
                 '6': ['Fotelik niemowlęcy','Infant seat'],
                 '18': ['Wi-Fi','Wi-Fi']
             };
@@ -48,22 +50,19 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         if (typeof window !== 'undefined') window.r24ArventExtraDriverAllowed = false;
         if (additional) { additional.disabled = true; additional.value = 'none'; }
         const allowExtraDriver = selectable.some(x => x.kind === 'additional_driver');
-        const unavailable = label('Niedostępny online dla tej oferty.', 'Unavailable online for this offer.');
-        const driverStatus = allowExtraDriver
-            ? ((a.extras || []).some(x => byCode.get(x.code)?.kind === 'additional_driver')
-                ? label('Wybrany', 'Selected') : label('Do wyboru w dodatkach', 'Choose in rental extras'))
-            : unavailable;
+        const driverStatus = (a.extras || []).some(x => byCode.get(x.code)?.kind === 'additional_driver')
+            ? label('Wybrany', 'Selected') : label('Do wyboru w dodatkach', 'Choose in rental extras');
         const driverNote = el('arventAdditionalDriverNote');
         if (driverNote) {
-            driverNote.hidden = false;
-            driverNote.style.removeProperty('display');
-            el('arventAdditionalDriverStatus').textContent = driverStatus;
+            // Shown only when the driver can really be chosen for this offer.
+            driverNote.hidden = !allowExtraDriver;
+            if (allowExtraDriver) driverNote.style.removeProperty('display');
+            el('arventAdditionalDriverStatus').textContent = allowExtraDriver ? driverStatus : '';
         }
-        if (!allowExtraDriver) {
-            const driver = node('div');
-            driver.className = 'booking-extra-row';
-            driver.append(node('strong', label('Dodatkowy kierowca', 'Additional driver')), node('small', unavailable));
-            picker.append(driver);
+        if (!available.length) {
+            // Same standard line as every other partner without online extras.
+            picker.append(node('p', label('Partner nie udostępnił dodatków do rezerwacji online.',
+                'This partner has no extras available to book online.')));
         }
         const callout = document.querySelector('#termsModal .r24-extras-callout');
         if (callout) callout.hidden = false;
@@ -142,21 +141,6 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
                 if(!option||typeof option.code!=='string')continue;
                 renderItem(picker,option.code,option.name,option);
             }
-        }
-        // Catalogue entries are informational until this rental has a verified price and product.
-        const catalogueCodes = new Set();
-        for (const item of [...(Array.isArray(offer.items) ? offer.items : []),
-                            ...(Array.isArray(a.extra_catalog) ? a.extra_catalog : [])]) {
-            if (typeof item?.code === 'string' && extraName(item.code) && !byCode.has(item.code)
-                && (item.code === '2' || item.kind !== 'additional_driver')) catalogueCodes.add(item.code);
-        }
-        if (catalogueCodes.size) {
-            picker.append(node('h4', label('Pozostałe dodatki partnera', 'Other supplier extras')));
-            picker.append(node('p', label('Katalog informacyjny. Tych dodatków nie można zamówić online.',
-                'For information only. These extras cannot be booked online.')));
-            const list = node('ul');
-            for (const code of catalogueCodes) list.append(node('li', extraName(code)));
-            picker.append(list);
         }
         box.hidden = false;
         const cents = v => Math.round(Number(v) * 100);

@@ -2476,7 +2476,8 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsvectormap/dist/css/jsvectormap.min.css">
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/js/jsvectormap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/maps/world.js"></script>
-    <script src="assets/helper/turnstileWidget.js?v=20261127a" defer></script>
+    <script src="assets/helper/turnstileWidget.js?v=20261130e" defer></script>
+    <script src="assets/helper/clientTurnstileWidget.js?v=20261130e" defer></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://npmcdn.com/flatpickr/dist/l10n/pl.js"></script>
@@ -3356,6 +3357,18 @@ body .world-explorer.world-explorer-mobile::before {
 <script src="assets/js/location-names.js?v=20261118dictionary1"></script>
     <!-- Mobile partner login: avoid full-screen backdrop blur during keyboard input. -->
     <style id="ride24-partner-login-mobile-performance">
+        /* Compact spacing keeps the entire partner form visible on normal
+           desktop viewports; short screens retain natural scroll access. */
+        #partnerModal .ride24-turnstile {
+            margin: 12px auto !important;
+        }
+        @media (max-width: 480px) {
+            #partnerModal > div {
+                padding-left: 20px !important;
+                padding-right: 20px !important;
+            }
+        }
+
         @media (max-width: 768px) {
             #partnerModal {
                 background: rgba(15, 23, 42, 0.86) !important;
@@ -4813,7 +4826,7 @@ window.closeLegal = function() {
             </div>
             
    
-            <div class="ride24-turnstile" data-ride24-turnstile></div>
+            <div class="ride24-turnstile" data-ride24-turnstile data-ride24-client-turnstile></div>
             
             <button onclick="handleAuth()" id="mainAuthBtn" style="width:100%; padding:14px; background:var(--green); color:white; border:none; border-radius:12px; font-weight:800; font-size:16px; cursor:pointer; transition: transform 0.2s, background 0.2s; box-shadow: 0 4px 15px rgba(115, 215, 0, 0.3);" data-pl="Zaloguj się" data-en="Log in">
                 Zaloguj się
@@ -4835,14 +4848,14 @@ window.closeLegal = function() {
 </div>
 
 <div id="partnerModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
-    <div style="background:var(--green); color:white; width:100%; max-width:420px; border-radius:30px; padding:40px; position:relative; box-shadow:0 25px 50px rgba(0,0,0,0.4);">
+    <div style="background:var(--green); color:white; width:100%; max-width:420px; border-radius:30px; padding:24px 40px; position:relative; box-shadow:0 25px 50px rgba(0,0,0,0.4); max-height:90vh; overflow-y:auto; box-sizing:border-box;">
         <span onclick="closePartnerAuth()" style="position:absolute; top:20px; right:20px; font-size:24px; cursor:pointer; color:white;">×</span>
-        <h2 style="text-align:center; margin-bottom:25px; color:white;" data-pl="Panel Partnera" data-en="Partner Panel">Panel Partnera</h2>
+        <h2 style="text-align:center; margin-bottom:16px; color:white;" data-pl="Panel Partnera" data-en="Partner Panel">Panel Partnera</h2>
         
-        <input type="email" id="partner-email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="Email partnera" data-pl="Email partnera" data-en="Partner email" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
-        <input type="password" id="partner-password" autocomplete="current-password" placeholder="Hasło" data-pl="Hasło" data-en="Password" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
+        <input type="email" id="partner-email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="Email partnera" data-pl="Email partnera" data-en="Partner email" style="width:100%; padding:14px; margin-bottom:8px; border:none; border-radius:12px; outline:none; color:#0F172A;">
+        <input type="password" id="partner-password" autocomplete="current-password" placeholder="Hasło" data-pl="Hasło" data-en="Password" style="width:100%; padding:14px; margin-bottom:8px; border:none; border-radius:12px; outline:none; color:#0F172A;">
         
-        <div style="text-align: right; margin-top: -8px; margin-bottom: 15px;">
+        <div style="text-align: right; margin-top: -4px; margin-bottom: 8px;">
             <a href="javascript:void(0)" onclick="handlePartnerPasswordReset(event)" style="color: #F1FCE3; font-size: 13px; text-decoration: underline; font-weight: 600; cursor: pointer;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#F1FCE3'" data-pl="Zapomniałeś hasła?" data-en="Forgot password?">
                Zapomniałeś hasła?
             </a>
@@ -4854,7 +4867,15 @@ window.closeLegal = function() {
             Zaloguj do panelu partnera
         </button>
         
-        <p style="margin-top:15px; font-size:13px; color:#F1FCE3; text-align:center;" data-pl="Konta partnerskie są tworzone przez Ride24." data-en="Partner accounts are created by Ride24.">
+        <div style="text-align:center; margin:8px 0; color:#F1FCE3;" data-pl="lub" data-en="or">lub</div>
+
+        <button type="button" id="partnerGoogleLoginBtn" onclick="loginGoogle()" style="width:100%; padding:14px; border:none; border-radius:12px; background:#E5E7EB; color:#0F172A; font-weight:700; font-size:15px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; transition: background 0.2s;">
+            <img src="icons/google.svg" alt="" style="width:20px; height:20px; display:block;">
+            <span data-pl="Zaloguj przez Google" data-en="Log in with Google">Zaloguj przez Google</span>
+        </button>
+        <p style="margin-top:8px; font-size:12px; color:#F1FCE3; text-align:center;" data-pl="Wybierz konto Google z adresem przypisanym do konta partnerskiego." data-en="Choose the Google account with the email linked to your partner account.">Wybierz konto Google z adresem przypisanym do konta partnerskiego.</p>
+
+        <p style="margin-top:8px; font-size:13px; color:#F1FCE3; text-align:center;" data-pl="Konta partnerskie są tworzone przez Ride24." data-en="Partner accounts are created by Ride24.">
             Konta partnerskie są tworzone przez Ride24.
         </p>
     </div>
@@ -4863,6 +4884,16 @@ window.closeLegal = function() {
 <script>
 // --- FUNKCJE LOGOWANIA KLIENTA ---
 let mode = "login";
+
+function mountLoginVerification(modalId) {
+    // Both login modals follow the same lifecycle, after the visible layout.
+    requestAnimationFrame(() => {
+        const modal = document.getElementById(modalId);
+        if (modal && modal.style.display !== "none") {
+            window.Ride24Turnstile?.mount(modal.querySelector('[data-ride24-turnstile]'));
+        }
+    });
+}
 
 function openAuth() { 
     document.getElementById("authModal").style.display = "flex"; 
@@ -4952,9 +4983,9 @@ async function handleAuth() {
     const lang = localStorage.getItem("lang") || "pl";
     const db = window.supabaseClient;
 
-    const token = window.Ride24Turnstile?.token(document.querySelector('#authModal [data-ride24-turnstile]'));
+    const token = window.Ride24ClientTurnstile?.token(document.querySelector('#authModal [data-ride24-turnstile]'));
     if (!token) {
-        window.Ride24Turnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
+        window.Ride24ClientTurnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
         return window.showToast(lang === 'pl' ? "Potwierdź, że nie jesteś robotem" : "Confirm you are human", "error");
     }
 
@@ -5007,7 +5038,7 @@ async function handleAuth() {
         btn.disabled = false;
         btn.innerText = mode === "login" ? (lang === 'pl' ? "Zaloguj się" : "Log in") : (lang === 'pl' ? "Zarejestruj się" : "Sign up");
     } finally {
-        window.Ride24Turnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
+        window.Ride24ClientTurnstile?.reset(document.querySelector('#authModal [data-ride24-turnstile]'));
     }
 }
 
@@ -5058,7 +5089,8 @@ async function loginGoogle() {
 // --- FUNKCJE LOGOWANIA PARTNERA ---
 function openPartnerAuth() { 
     document.getElementById("partnerModal").style.display = "flex";
-    document.body.style.overflow = "hidden"; 
+    document.body.style.overflow = "hidden";
+    mountLoginVerification("partnerModal"); 
 }
 
 function closePartnerAuth() { 
@@ -5074,7 +5106,8 @@ async function partnerLogin() {
     
     const turnstileToken = window.Ride24Turnstile?.token(document.querySelector('#partnerModal [data-ride24-turnstile]'));
     if (!turnstileToken) {
-        alert(localStorage.getItem("lang") === "en" ? "Confirm that you are not a robot." : "Potwierdź, że nie jesteś robotem.");
+        window.Ride24Turnstile?.mount?.(document.querySelector('#partnerModal [data-ride24-turnstile]'));
+        alert(localStorage.getItem("lang") === "en" ? "Complete security verification. If it failed to load, use Retry verification." : "Zakończ weryfikację bezpieczeństwa. Jeśli nie załadowała się, wybierz Ponów weryfikację.");
         return;
     }
 
