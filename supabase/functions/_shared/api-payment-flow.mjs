@@ -207,8 +207,11 @@ export async function advanceApiPayment(deps,id) {
     const extra={provider_reference:reference,provider_response:result};
     if(['arvent_kolaycar','kayfleet'].includes(w.prepared_quote?.provider)&&!w.supplier_received_at) {
       // First supplier acceptance: start the persisted 24h approval window.
-      const received=from==='unknown' && Number.isFinite(Date.parse(w.paid_at))
-        ?Math.min(Date.now(),Date.parse(w.paid_at)):Date.now();
+      const providerReceived=w.prepared_quote.provider==='kayfleet'?Date.parse(result.supplier_received_at):NaN;
+      const paidAt=Date.parse(w.paid_at);
+      const received=Number.isFinite(providerReceived)&&Number.isFinite(paidAt)&&providerReceived>=paidAt&&providerReceived<=Date.now()
+        ?providerReceived:from==='unknown' && Number.isFinite(paidAt)
+        ?Math.min(Date.now(),paidAt):Date.now();
       extra.supplier_received_at=new Date(received).toISOString();
       const deadline=w.prepared_quote.provider==='kayfleet'
         ?kayfleetDeadlineFrom(received,w.prepared_quote)
