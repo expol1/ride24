@@ -16,21 +16,69 @@
     try { return localStorage.getItem("lang") === "en" ? "en" : "pl"; } catch (_) { return "pl"; }
   }
   function loadApi() {
-    if (window.turnstile && window.turnstile.render) return Promise.resolve(window.turnstile);
     if (loading) return loading;
-    loading = new Promise(function (resolve, reject) {
+    if (window.turnstile && window.turnstile.render) return Promise.resolve(window.turnstile);
+    var attempt = new Promise(function (resolve, reject) {
       var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
       var script = existing || document.createElement("script");
-      var done = function () {
-        if (window.turnstile && window.turnstile.render) resolve(window.turnstile);
-        else { loading = null; reject(new Error("TURNSTILE_UNAVAILABLE")); }
-      };
-      script.addEventListener("load", function () { window.turnstile && window.turnstile.ready ? window.turnstile.ready(done) : done(); });
-      script.addEventListener("error", function () { loading = null; reject(new Error("TURNSTILE_LOAD_FAILED")); });
-      if (!existing) { script.src = SRC; script.async = true; document.head.appendChild(script); }
-      else if (window.turnstile) done();
+      var settled = false;
+      var timer;
+      function finish(error) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        script.removeEventListener("load", loaded);
+        script.removeEventListener("error", failed);
+        if (error) {
+          // A failed script cannot fire another load event; discard it before retry.
+          if (script.parentNode) script.parentNode.removeChild(script);
+          reject(new Error(error));
+        } else resolve(window.turnstile);
+      }
+      function done() {
+        finish(window.turnstile && window.turnstile.render ? null : "TURNSTILE_UNAVAILABLE");
+      }
+      function loaded() {
+        if (window.turnstile && window.turnstile.ready) window.turnstile.ready(done);
+        else done();
+      }
+      function failed() { finish("TURNSTILE_LOAD_FAILED"); }
+      script.addEventListener("load", loaded);
+      script.addEventListener("error", failed);
+      timer = setTimeout(function () { finish("TURNSTILE_LOAD_TIMEOUT"); }, 15000);
+      if (!existing && !settled) { script.src = SRC; script.async = true; document.head.appendChild(script); }
+      else if (window.turnstile) loaded();
+    });
+    loading = attempt.then(function (ts) { loading = null; return ts; }, function (err) {
+      loading = null;
+      throw err;
     });
     return loading;
+  }
+  function notice(el, message, retry) {
+    var s = state(el);
+    if (!s.notice) {
+      var node = document.createElement("div");
+      node.setAttribute("role", "status");
+      node.style.cssText = "font-size:13px;text-align:center;color:#14213d;background:#fff;border-radius:8px;margin:6px 0;padding:8px;";
+      if (el.parentNode) el.parentNode.insertBefore(node, el.nextSibling);
+      s.notice = node;
+    }
+    s.notice.textContent = message || "";
+    s.notice.hidden = !message;
+    if (retry) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = lang() === "en" ? "Retry verification" : "Ponów weryfikację";
+      btn.style.cssText = "display:block;margin:6px auto 0;padding:5px 10px;color:#fff;background:#245be7;border:0;border-radius:6px;cursor:pointer;";
+      btn.addEventListener("click", function () { reset(el); });
+      s.notice.appendChild(btn);
+    }
+  }
+  function failure(el) {
+    notice(el, lang() === "en" ?
+      "Security verification could not load. Check your connection or browser restrictions and retry." :
+      "Nie udało się uruchomić weryfikacji. Sprawdź połączenie lub blokady przeglądarki i ponów próbę.", true);
   }
   function state(el) {
     var s = states.get(el);
@@ -42,47 +90,64 @@
     var s = state(el);
     if (s.id !== null || s.rendering) return Promise.resolve(s.id);
     s.rendering = true;
+    notice(el, lang() === "en" ? "Loading security verification…" : "Ładowanie weryfikacji…", false);
     return loadApi().then(function (ts) {
       s.id = ts.render(el, {
         sitekey: SITEKEY,
         theme: "light",
         size: "flexible",
         language: lang(),
-        retry: "auto",
-        "retry-interval": 2000,
+        retry: "never",
         "refresh-expired": "auto",
         "response-field": false,
-        callback: function (token) { s.token = token; s.errors = 0; el.removeAttribute("data-error"); },
+        callback: function (token) { s.token = token; s.errors = 0; el.removeAttribute("data-error"); notice(el, "", false); },
         "expired-callback": function () { s.token = null; },
-        "timeout-callback": function () { s.token = null; try { ts.reset(s.id); } catch (_) {} },
+        "timeout-callback": function () { s.token = null; failure(el); },
+        "unsupported-callback": function () { s.token = null; failure(el); },
         "error-callback": function (code) {
           s.token = null;
           s.errors += 1;
           el.setAttribute("data-error", String(code || ""));
           if (window.console) console.warn("Turnstile error", code);
-          if (s.errors <= MAX_AUTO_RETRIES) {
-            setTimeout(function () { try { ts.reset(s.id); } catch (_) {} }, 1200 * s.errors);
-            return true; // handled: retry silently instead of a dead end
+          failure(el);
+          if (s.errors <= MAX_AUTO_RETRIES && !/^(110100|110110|110200|200100)$/.test(String(code))) {
+            var retryCount = s.errors;
+            setTimeout(function () {
+              if (s.errors !== retryCount || s.token) return;
+              try { ts.reset(s.id); } catch (_) { failure(el); }
+            }, 1200 * retryCount);
+            return true;
           }
-          return false; // let Turnstile show its own guidance after repeated failures
+          return false;
         }
       });
+      if (!s.errors && !s.token) notice(el, "", false);
       return s.id;
-    }).catch(function () { return null; }).then(function (id) { s.rendering = false; return id; });
+    }).catch(function (err) {
+      el.setAttribute("data-error", String(err && err.message || "TURNSTILE_RENDER_FAILED"));
+      failure(el);
+      return null;
+    }).then(function (id) { s.rendering = false; return id; });
   }
   function reset(el) {
-    var s = el && states.get(el);
-    if (!s || s.id === null || !window.turnstile) return;
+    if (!el) return;
+    var s = state(el);
+    if (s.rendering) return;
+    if (s.id === null || !window.turnstile) { mount(el); return; }
     s.token = null; s.errors = 0;
-    try { window.turnstile.reset(s.id); } catch (_) {}
+    el.removeAttribute("data-error");
+    notice(el, "", false);
+    try { window.turnstile.reset(s.id); } catch (_) { failure(el); }
   }
   // Returns a fresh token or null. The widget is reset after each use.
   function token(el) {
     var s = el && states.get(el);
-    if (!s || s.id === null || !window.turnstile) return null;
-    var t = null;
-    try { t = window.turnstile.isExpired && window.turnstile.isExpired(s.id) ? null : window.turnstile.getResponse(s.id); } catch (_) {}
-    return t || s.token || null;
+    if (!s || s.id === null || !window.turnstile || !s.token) return null;
+    try {
+      if (window.turnstile.isExpired && window.turnstile.isExpired(s.id)) { s.token = null; return null; }
+      var t = window.turnstile.getResponse(s.id);
+      return t === s.token ? t : null;
+    } catch (_) { return null; }
   }
   function watch(root) {
     var nodes = (root || document).querySelectorAll("[data-ride24-turnstile]");
