@@ -89,3 +89,31 @@ test('partner login rejects missing CAPTCHA and restores retry on authentication
 });
 
 // JSDOM remains open until node:test finishes executing the registered assertions.
+
+test('partner Google login reuses existing OAuth without email/password fields or role assignment', async () => {
+    const button = doc.querySelector('#partnerModal #partnerGoogleLoginBtn');
+    assert.ok(button);
+    assert.equal(button.getAttribute('type'), 'button');
+    assert.equal(button.getAttribute('onclick'), 'loginGoogle()');
+    assert.equal(button.querySelector('span').getAttribute('data-en'), 'Log in with Google');
+    assert.ok(doc.querySelector('#authModal button[onclick="loginGoogle()"]'));
+    assert.ok(doc.querySelector('#partnerModal [data-ride24-turnstile]'));
+    const start = html.indexOf('async function loginGoogle()');
+    const end = html.indexOf('// --- FUNKCJE LOGOWANIA PARTNERA ---', start);
+    const calls = [];
+    const ctx = vm.createContext({
+        db:{auth:{signInWithOAuth:async args=>{calls.push(args);return {error:null};}}},
+        window:{location:{origin:'https://ride24.pl'}},
+        localStorage:{getItem:()=> 'pl'}
+    });
+    vm.runInContext(html.slice(start,end),ctx);
+    await ctx.loginGoogle();
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].provider,'google');
+    assert.equal(calls[0].options.redirectTo,'https://ride24.pl/auth/callback.html');
+    assert.deepEqual(Object.keys(calls[0].options),['redirectTo']);
+    const callback = readFileSync(new URL('../../auth/callback.html', import.meta.url),'utf8');
+    assert.match(callback,/\.eq\("id", session\.user\.id\)/);
+    assert.match(callback,/role === "partner"/);
+    assert.match(callback,/window\.location\.href = "\/partner-dashboard\.html"/);
+});
