@@ -1,7 +1,6 @@
 import * as arventContract from '../../supabase/functions/_shared/arvent-kolaycar-contract.mjs';
 import * as arventPricing from '../../supabase/functions/_shared/arvent-extras-pricing.mjs';
 import * as normalization from '../../supabase/functions/_shared/provider-normalization.mjs';
-import * as kayfleetPilot from '../../supabase/functions/_shared/kayfleet-pilot.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -107,7 +106,6 @@ function setup() {
   function handler(name){
     let serve;
     const sandbox={exports:{},require:specifier=>{
-      if(specifier.includes('kayfleet-pilot'))return kayfleetPilot;
       if(specifier.includes('api-payment-runtime'))return {apiPaymentEnabled:async()=>true,runApiPayment:async()=>{throw Error('Unpaid booking must never run fulfillment');}};
       if(specifier.startsWith('npm:stripe'))return {default:class Stripe {}};
       if(specifier.includes('provider-normalization'))return normalization;

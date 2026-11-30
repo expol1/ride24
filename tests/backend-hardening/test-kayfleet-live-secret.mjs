@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import ts from "typescript";
-import * as kayfleetPilot from "../../supabase/functions/_shared/kayfleet-pilot.mjs";
 
 const id="776e8e67-0d41-4349-801c-f48fecfdc1d5";
 const live="kf_live_"+"L".repeat(48); // dummy, never a real credential
@@ -26,7 +25,6 @@ function fixture({partnerId=id,provider="kayfleet",enabled=true,
     async maybeSingle(){events.push(table);return {data:table==="partners"?partner:data,error:null};},
   })};
   const sandbox={exports:{},URL,Headers,TextEncoder,AbortController,setTimeout,clearTimeout,
-    require:name=>name.includes("kayfleet-pilot")?kayfleetPilot:(()=>{throw Error(name)})(),
     Deno:{env:{get:k=>k==="KAYFLEET_LIVE_API_KEY"?secret:undefined}},
     console,Number,String,Object,Array,Promise,Error};
   vm.runInNewContext(js,sandbox);

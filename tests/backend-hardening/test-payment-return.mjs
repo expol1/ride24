@@ -5,7 +5,6 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import {androidPaymentReturnUrl,paymentReturnBridgeUrl} from '../../supabase/functions/_shared/payment-return.mjs';
 import {isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR} from '../../supabase/functions/_shared/caravel-production-hold.mjs';
-import * as kayfleetPilot from '../../supabase/functions/_shared/kayfleet-pilot.mjs';
 
 const id='b2946bd3-c586-4ce5-ab11-d8f3a5a5f9f1';
 const base='https://zwyerdeuvyzgkgwglowr.supabase.co';
@@ -70,7 +69,7 @@ test('the checkout change only selects callback URLs and retains its server-owne
 function captureHandler(relative, bindings) {
  const source=fs.readFileSync(new URL(relative,root),'utf8').replace(/^import[^\n]*\n/gm,'');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
- let captured;vm.runInNewContext(code,{URL,Request,Response,encodeURIComponent,console,...kayfleetPilot,...bindings,serve:fn=>captured=fn});
+ let captured;vm.runInNewContext(code,{URL,Request,Response,encodeURIComponent,console,...bindings,serve:fn=>captured=fn});
  return captured;
 }
 test('deployed redirect handler supports GET/HEAD, rejects invalid requests and never touches bookings',async()=>{

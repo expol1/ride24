@@ -2,7 +2,6 @@ import { arventLookupByAgencyReference } from "./arvent-kolaycar.ts";
 import { advanceApiPayment, apiSupplierApprovalDeadline } from './api-payment-flow.mjs';
 import { assertVoucherCompleted } from './api-voucher-confirmation.mjs';
 import { loadPartnerCredentials, sanitizePartnerPayload } from './partner-api.ts';
-import {KAYFLEET_PARTNER_ID,kayfleetBookingAllowed} from './kayfleet-pilot.mjs';
 import { revalidatePaidProvider,createPaidProvider,readPaidProviderStatus,cancelPaidProviderAfterTimeout } from './api-provider-fulfillment.ts';
 
 // Mailbox polling runs every minute; allow a few cycles of delivery lag.
@@ -24,11 +23,8 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
  let booking:any,credentials:any;
  const get=()=>one(admin.from('api_booking_workflows').select('*').eq('booking_id',id).maybeSingle());
  const load=async()=>{
-   booking=await one(admin.from('bookings').select('*,partners!bookings_partner_id_fkey(id,api_provider,api_enabled,api_status,provider_type,rental_terms_url,rental_rules_url,api_settings)').eq('id',id).maybeSingle());
+   booking=await one(admin.from('bookings').select('*,partners!bookings_partner_id_fkey(api_provider,provider_type,rental_terms_url,rental_rules_url,api_settings)').eq('id',id).maybeSingle());
    if(!booking||booking.provider_type!=='api')throw Error('API_BOOKING_NOT_FOUND');
-   if(booking.partner_id===KAYFLEET_PARTNER_ID
-     &&!kayfleetBookingAllowed(booking.partners,booking.client_id))
-     throw Error('KAYFLEET_PILOT_ONLY');
    credentials=await loadPartnerCredentials(admin,booking.partner_id);return booking;
  };
  const rpc=async(name:string,args:any)=>one(admin.rpc(name,args));

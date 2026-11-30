@@ -20,7 +20,6 @@ import {
 } from "../_shared/partner-api.ts";
 import { searchProvider } from "../_shared/provider-adapters.ts";
 import { sharedCyprusAirportCriteria } from "../_shared/provider-normalization.mjs";
-import {isKayfleetPilot} from "../_shared/kayfleet-pilot.mjs";
 import { apiPriceTotals, apiQuoteContext, assertApiPricingCompatible } from "../_shared/api-quote-contract.mjs";
 
 type AdminClient = ReturnType<typeof serviceClient>;
@@ -80,8 +79,6 @@ type PartnerRow = {
   provider_type: string | null;
   api_provider: string | null;
   api_enabled: boolean | null;
-  api_status: string | null;
-  api_settings: Record<string,unknown> | null;
   discount_percent: number | string | null;
   currency: string | null;
   min_driver_age: number | string | null;
@@ -311,8 +308,6 @@ function partnerFromRelation(value: unknown): PartnerRow | null {
     provider_type: typeof row.provider_type === "string" ? row.provider_type : null,
     api_provider: typeof row.api_provider === "string" ? row.api_provider : null,
     api_enabled: row.api_enabled === true,
-    api_status: typeof row.api_status === "string" ? row.api_status : null,
-    api_settings: isRecord(row.api_settings) ? row.api_settings : null,
     discount_percent: typeof row.discount_percent === "number" || typeof row.discount_percent === "string"
       ? row.discount_percent
       : null,
@@ -492,23 +487,20 @@ async function loadCarClasses(
   admin: AdminClient,
   partnerId: string,
   externalIds: string[],
-  allowStagedFast: boolean = false,
 ): Promise<Map<string, CarClassRow>> {
   const output = new Map<string, CarClassRow>();
 
   for (let offset = 0; offset < externalIds.length; offset += CLASS_LOOKUP_BATCH_SIZE) {
     const batch = externalIds.slice(offset, offset + CLASS_LOOKUP_BATCH_SIZE);
-    // During the single-account LIVE pilot, staged Fast Rent groups stay
-    // inactive in the local catalog so existing WWW cannot render €0 offers.
-    let query = admin.from("car_classes")
+    const { data, error } = await admin
+      .from("car_classes")
       .select(
         "id, external_id, class_code, description, example_model, model, image, transmission, fuel_type, seats, bags, features, mileage_limit, deposit_amount, min_driver_age, driver_included, active, platform_margin_percent",
       )
       .eq("partner_id", partnerId)
       .eq("is_api_managed", true)
+      .eq("active", true)
       .in("external_id", batch);
-    if (!allowStagedFast) query = query.eq("active", true);
-    const { data, error } = await query;
 
     if (error) throw new Error("Nie udało się odczytać grup pojazdów API");
 
@@ -604,7 +596,6 @@ async function searchPartner(
   platformMarginPercent: number,
 ): Promise<Record<string, unknown>[]> {
   const partner = pickupLocation.partners;
-  const pilotFast = isKayfleetPilot(partner);
   const partnerCurrency = safeCurrency(partner.currency);
   const dropoffLocation = await resolveDropoffLocation(
     admin,
@@ -653,7 +644,6 @@ async function searchPartner(
     admin,
     pickupLocation.partner_id,
     externalIds,
-    pilotFast,
   );
 
   const output: Record<string, unknown>[] = [];
@@ -673,7 +663,7 @@ async function searchPartner(
     }
 
     const carClass = classesByExternalId.get(group.external_id);
-    if (!carClass || (carClass.active !== true && !pilotFast)) continue;
+    if (!carClass || carClass.active !== true) continue;
 
     const groupFeatureLocations = isRecord(group.features)
       ? safeStringArray(group.features.api_location_external_ids)
@@ -1024,8 +1014,6 @@ serve(async (req) => {
           provider_type,
           api_provider,
           api_enabled,
-          api_status,
-          api_settings,
           discount_percent,
           currency,
           min_driver_age,

@@ -9,7 +9,6 @@ import { apiPaymentEnabled } from "../_shared/api-payment-runtime.ts";
 import { arventVerifyCheckout } from "../_shared/arvent-kolaycar.ts";
 import { loadPartnerCredentials } from "../_shared/partner-api.ts";
 import { hasPaidFulfillmentAdapter, revalidatePaidProvider } from "../_shared/api-provider-fulfillment.ts";
-import {KAYFLEET_PARTNER_ID,kayfleetBookingAllowed} from "../_shared/kayfleet-pilot.mjs";
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -43,13 +42,10 @@ serve(async (req) => {
 
     const admin = createClient(SUPABASE_URL, SERVICE_KEY);
     const { data: booking, error } = await admin.from("bookings")
-      .select("id,client_id,partner_id,status,online_payment_pln,reservation_code,payment_deadline,provider_type,stripe_session_id,cancelled_at,api_quote_id,caravel_terms_document_id,caravel_terms_content_hash,caravel_supplier_quote_id,partners!bookings_partner_id_fkey(id,api_provider,api_enabled,api_status,api_settings)")
+      .select("id,client_id,partner_id,status,online_payment_pln,reservation_code,payment_deadline,provider_type,stripe_session_id,cancelled_at,api_quote_id,caravel_terms_document_id,caravel_terms_content_hash,caravel_supplier_quote_id,partners!bookings_partner_id_fkey(api_provider)")
       .eq("id", bookingId).maybeSingle();
     if (error || !booking) return new Response(JSON.stringify({ error: "BOOKING_NOT_FOUND" }), { status: 404, headers: cors(req) });
     if (booking.client_id !== user.id) return new Response(JSON.stringify({ error: "FORBIDDEN" }), { status: 403, headers: cors(req) });
-    if (booking.partner_id===KAYFLEET_PARTNER_ID
-      && !kayfleetBookingAllowed(booking.partners,user.id))
-      return new Response(JSON.stringify({error:"KAYFLEET_PILOT_ONLY"}),{status:403,headers:cors(req)});
     // Caravel requires Stripe-first and supplier-second. Until the release gate
     // is open (certified + reviewed terms + partner synced) fail closed BEFORE
     // Stripe can charge the Ride24 booking fee; a Caravel booking without the

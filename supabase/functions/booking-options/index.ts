@@ -1,6 +1,5 @@
 import { makeApiBookingOptions, readArventExtrasCatalog, readArventOfferExtras } from "../_shared/api-booking-options.ts";
 import { makeKayfleetBookingOptions } from "../_shared/kayfleet-booking-options.ts";
-import {KAYFLEET_PARTNER_ID,KAYFLEET_TEST_USER_ID,isKayfleetPilot,kayfleetBookingAllowed} from "../_shared/kayfleet-pilot.mjs";
 import { driverAgeAllowed, driverAgeLimits } from "../_shared/driver-age.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { authenticatedUser, corsHeaders, enforceRateLimit, isUuid, jsonResponse, publicErrorMessage, serviceClient } from "../_shared/ride24-security.ts";
@@ -26,16 +25,9 @@ serve(async(req: Request)=>{
     await enforceRateLimit(admin,req,'booking-options',60,60);
     const body=await readJsonObject(req);
     if(!isUuid(body.car_class_id)) throw new Error('Nieprawidłowa grupa');
-    const {data:car,error}=await admin.from('car_classes').select('id,partner_id,allowed_location_ids,active,min_driver_age,driver_included,partners(id,active,account_status,currency,provider_type,api_provider,api_enabled,api_status,api_settings,min_rental_days,min_driver_age,max_driver_age)').eq('id',body.car_class_id).single();
+    const {data:car,error}=await admin.from('car_classes').select('id,partner_id,allowed_location_ids,active,min_driver_age,driver_included,partners(id,active,account_status,currency,provider_type,api_provider,min_rental_days,min_driver_age,max_driver_age)').eq('id',body.car_class_id).single();
     const partner=Array.isArray(car?.partners) ? car.partners[0] : car?.partners;
-    const fastPilot=car?.partner_id===KAYFLEET_PARTNER_ID
-      &&isKayfleetPilot(partner)&&user.id===KAYFLEET_TEST_USER_ID;
-    if(error || (!car?.active && !fastPilot) || !partner?.active || partner.account_status!=='active')
-      throw new Error('Wybrana grupa nie jest dostępna');
-    if(car?.partner_id===KAYFLEET_PARTNER_ID&&!kayfleetBookingAllowed(partner,user.id))
-      throw new BookingOptionsError('KAYFLEET_PILOT_ONLY',
-        'Rezerwacja FAST jest dostępna tylko dla konta testowego.',
-        'FAST booking is currently restricted to the test account.',403);
+    if(error || !car?.active || !partner?.active || partner.account_status!=='active') throw new Error('Wybrana grupa nie jest dostępna');
     const driverAges:number[]=[];
     if (car.driver_included !== true) {
       for (const id of [body.driver_id || null, ...(body.additional_driver_id ? [body.additional_driver_id] : [])]) {
