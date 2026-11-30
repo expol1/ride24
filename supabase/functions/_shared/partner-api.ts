@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isKayfleetPilot } from "./kayfleet-pilot.mjs";
 
 export type PartnerApiCredentials = {
   partner_id: string;
@@ -358,7 +359,7 @@ export async function loadPartnerCredentials(
 
   const safeUrl = assertSafeApiUrl(data.api_url);
   const { data: partner, error: partnerError } = await admin
-    .from("partners").select("api_provider,api_enabled,api_settings").eq("id", normalizedPartnerId).maybeSingle();
+    .from("partners").select("api_provider,api_enabled,api_status,api_settings").eq("id", normalizedPartnerId).maybeSingle();
   if (partnerError || !partner) throw new Error("API_NOT_CONFIGURED");
   if (partner.api_provider === "kayfleet" && partner.api_enabled === true) {
     // All *live* Fast Rent traffic uses the Supabase Edge secret. The TEST key
@@ -368,7 +369,7 @@ export async function loadPartnerCredentials(
     const expectedPartner = "776e8e67-0d41-4349-801c-f48fecfdc1d5";
     if (normalizedPartnerId !== expectedPartner
       || safeUrl !== "https://kayfleet.fastrentcarcy.com"
-      || partner.api_settings?.kayfleet_certified !== true) {
+      || (partner.api_settings?.kayfleet_certified !== true && !isKayfleetPilot({...partner,id:normalizedPartnerId}))) {
       throw new Error("PARTNER_API_ERROR:KAYFLEET_LIVE_SCOPE_INVALID");
     }
     const liveKey = Deno.env.get("KAYFLEET_LIVE_API_KEY")?.trim();

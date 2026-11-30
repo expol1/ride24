@@ -5,6 +5,7 @@ import {isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR} from "../_shared/carav
 import { BookingOptionsError, assertAcceptedQuote, loadBookingOptions, makeBookingQuote, pricedExtrasEnabled, pricingContext, quoteChanged } from "../_shared/booking-options.mjs";
 import { apiOnlinePaymentPln, assertApiOptionsQuote, assertApiPricingCompatible, assertApiQuoteContext, assertApiRequestedOptions } from "../_shared/api-quote-contract.mjs";
 import { apiPaymentEnabled } from "../_shared/api-payment-runtime.ts";
+import {KAYFLEET_PARTNER_ID,KAYFLEET_TEST_USER_ID,isKayfleetPilot,kayfleetBookingAllowed} from "../_shared/kayfleet-pilot.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { rentalDuration, meetsMinimumRental } from "../_shared/rental-duration.ts";
 import {
@@ -47,6 +48,8 @@ type PartnerRelation = {
   provider_type: "local" | "api";
   api_enabled: boolean;
   api_provider: string | null;
+  api_status: string | null;
+  api_settings: Record<string,unknown> | null;
   rental_terms_url: string | null;
   rental_rules_url: string | null;
   min_rental_days: number;
@@ -268,6 +271,8 @@ function normalizePartner(value: unknown): PartnerRelation | null {
     provider_type: String(row.provider_type || "local") as "local" | "api",
     api_enabled: row.api_enabled === true,
     api_provider: cleanText(row.api_provider,80),
+    api_status: cleanText(row.api_status,60),
+    api_settings: isRecord(row.api_settings) ? row.api_settings : null,
     rental_terms_url: cleanText(row.rental_terms_url, 2_000),
     rental_rules_url: cleanText(row.rental_rules_url, 2_000),
     min_rental_days: Number.isInteger(Number(row.min_rental_days)) && Number(row.min_rental_days) >= 1
@@ -949,7 +954,8 @@ serve(async (req) => {
           provider_type,
           api_provider,
           api_enabled,
-          api_provider,
+          api_status,
+          api_settings,
           rental_terms_url,
           rental_rules_url,
           min_rental_days,
@@ -962,10 +968,12 @@ serve(async (req) => {
       .maybeSingle();
 
     const car = normalizeCar(rawCar);
+    const fastPilot = car?.partner_id === KAYFLEET_PARTNER_ID
+      && isKayfleetPilot(car.partner) && user.id===KAYFLEET_TEST_USER_ID;
     if (
       carError
       || !car
-      || car.active !== true
+      || (car.active !== true && !fastPilot)
       || car.partner.active !== true
       || car.partner.account_status !== "active"
     ) {
@@ -974,6 +982,12 @@ serve(async (req) => {
         { error: "Wybrana grupa pojazdów nie jest dostępna" },
         400,
       );
+    }
+
+    // A real LIVE reservation may be written only from the verified test
+    // account while Fast Rent is in the pre-production pilot state.
+    if (car.partner_id === KAYFLEET_PARTNER_ID && !kayfleetBookingAllowed(car.partner,user.id)) {
+      return jsonResponse(req,{code:"KAYFLEET_PILOT_ONLY",error:"Rezerwacje FAST są obecnie dostępne wyłącznie dla konta testowego."},403);
     }
 
     // Caravel is *Stripe-before-supplier*, while this generic handler
