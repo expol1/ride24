@@ -98,6 +98,8 @@ test("Ride24 result prices do not double-charge KayFleet location fees or guess 
  assert.match(source,/if \(\["caravel", "kayfleet"\]\.includes\(car\.partners\?\.api_provider\)\) return \[car, 0\]/);
  assert.match(source,/kayfleet_customer_total_cents/);
  assert.match(source,/kayfleet_category_name_pl/);
+ assert.match(source,/\.neq\('partner_id', '776e8e67-0d41-4349-801c-f48fecfdc1d5'\)/,
+   "Fast Rent placeholder 0 EUR category rows must never be sold as local listings");
  assert.match(source,/car\.partners\?\.api_provider === "kayfleet" \? "—" : fallbackFeat\.seats/);
  const search=await read("supabase/functions/search-api/index.ts");
  assert.match(search,/sharedCyprusAirportCriteria\(criteriaFromBody\(body, "pickup"\)\)/);
