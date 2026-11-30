@@ -1061,15 +1061,33 @@ serve(async (req) => {
       }
     }
 
-    // Avoid generating external API quotes for durations below the partner's minimum.
-    for (const [partnerId, location] of uniquePartners) {
-      if (!meetsMinimumRental(duration, location.partners.min_rental_days)) {
-        uniquePartners.delete(partnerId);
-      }
-    }
     const quoteBudget: QuoteBudget = { remaining: MAX_RESULTS_PER_SEARCH };
     const providerErrors: Array<{ partner_id: string; code: string }> = [];
     const unavailableNotices: Record<string, unknown>[] = [];
+    // Avoid generating external API quotes below the partner's minimum.
+    // Fast Rent can explain the minimum even if another provider has offers.
+    for (const [partnerId, location] of uniquePartners) {
+      if (!meetsMinimumRental(duration, location.partners.min_rental_days)) {
+        uniquePartners.delete(partnerId);
+        if (location.partners.api_provider === "kayfleet") {
+          try {
+            const dropoff = await resolveDropoffLocation(
+              admin, partnerId, location, pickupCriteria, dropoffCriteria,
+            );
+            if (dropoff?.external_id && location.external_id) {
+              unavailableNotices.push({
+                partner_id: partnerId,
+                provider: "kayfleet",
+                reasons: ["min_rental_days"],
+                min_rental_days: Number(location.partners.min_rental_days),
+              });
+            }
+          } catch (error) {
+            providerErrors.push({ partner_id: partnerId, code: providerErrorCode(error) });
+          }
+        }
+      }
+    }
     // Arvent sells only >= 47h before pickup: explain instead of showing nothing.
     for (const [partnerId, location] of uniquePartners) {
       if (location.partners.api_provider === "arvent_kolaycar"

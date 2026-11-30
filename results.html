@@ -835,6 +835,39 @@ let query = db
                     container.before(notice);
                 }
 
+                // A short rental is a restriction, not a supplier inventory failure.
+                document.getElementById("kayfleet-minimum-notice")?.remove();
+                const fastMinimum = apiUnavailable.find(n =>
+                    n?.provider === "kayfleet" && Array.isArray(n.reasons) &&
+                    n.reasons.includes("min_rental_days") &&
+                    Number.isInteger(n.min_rental_days) && n.min_rental_days > 1 &&
+                    n.min_rental_days <= 366 &&
+                    !window.Ride24RentalDuration.meetsMinimum(duration, n.min_rental_days));
+                if (fastMinimum) {
+                    const minimum = fastMinimum.min_rental_days;
+                    const newReturnDate = window.Ride24RentalDuration.earliestReturnDate(
+                        filters.pickup_date, filters.pickup_time || "10:00",
+                        filters.drop_time || "10:00", minimum);
+                    const notice = document.createElement("div");
+                    notice.id = "kayfleet-minimum-notice";
+                    notice.setAttribute("role", "status");
+                    notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    const description = document.createElement("p");
+                    description.textContent = initialLang === "en"
+                        ? "Fast Rent requires at least " + minimum + " full rental days. Extend your rental to check its offers. New return date: " + newReturnDate
+                        : "Fast Rent wymaga minimum " + minimum + " pełnych dób wynajmu. Wydłuż okres, aby sprawdzić jego oferty. Nowa data zwrotu: " + newReturnDate;
+                    const adjust = document.createElement("button");
+                    adjust.type = "button";
+                    adjust.textContent = initialLang === "en" ? "Adjust date and search" : "Dostosuj datę i wyszukaj";
+                    adjust.style.cssText = "padding:10px 16px;border:0;border-radius:8px;background:#76c900;color:#15390a;font-weight:700;cursor:pointer";
+                    adjust.addEventListener("click", () => {
+                        localStorage.setItem("searchParams", JSON.stringify({...filters, drop_date: newReturnDate}));
+                        window.location.reload();
+                    });
+                    notice.append(description, adjust);
+                    container.before(notice);
+                }
+
                 // --- 🚀 KROK 4: ANALITYKA ---
                 console.log("SEARCH_LOG:", {
                     query: loc.name,
@@ -938,7 +971,7 @@ let query = db
 
                     container.innerHTML = `
                         <div style="text-align:center; color:white; padding:50px; background: rgba(0,0,0,0.4); border-radius: 16px; border: 1px solid rgba(255,255,255,0.1);">
-                            <h3 style="font-size: 24px; margin-bottom: 10px;">${apiSearchIncomplete ? "Nie udało się potwierdzić dostępności w:" : "Brak dostępnych aut w:"} ${escapeHtmlValue(loc.name)}</h3>
+                            <h3 style="font-size: 24px; margin-bottom: 10px;">${fastMinimum ? (lang === "en" ? "Extend your rental period in:" : "Wydłuż okres wynajmu w:") : apiSearchIncomplete ? "Nie udało się potwierdzić dostępności w:" : "Brak dostępnych aut w:"} ${escapeHtmlValue(loc.name)}</h3>
                             <p style="color: #94A3B8; font-size: 16px; margin-bottom: 20px;">${suggestion}</p>
                             <a href="index.html" style="color: var(--blue); font-weight: 700; text-decoration: underline;">Wróć i zmień lokalizację</a>
                         </div>`;
