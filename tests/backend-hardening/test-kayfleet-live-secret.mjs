@@ -62,7 +62,7 @@ test("Fast Rent LIVE key cannot be routed to unapproved API host",async()=>{
     /KAYFLEET_LIVE_SCOPE_INVALID/);
 });
 test("Missing or malformed LIVE secret fails closed after activation",async()=>{
-  for (const secret of [undefined,"","kf_test_123","wrong", "kf_live_short"]) {
+  for (const secret of [null,"","kf_test_123","wrong", "kf_live_short"]) {
     await assert.rejects(fixture({secret}).load(),/KAYFLEET_LIVE_KEY_UNAVAILABLE/);
   }
 });
