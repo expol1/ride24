@@ -19,6 +19,7 @@ import {
   type ApiVehicleGroup,
 } from "../_shared/partner-api.ts";
 import { searchProvider } from "../_shared/provider-adapters.ts";
+import { sharedCyprusAirportCriteria } from "../_shared/provider-normalization.mjs";
 import { apiPriceTotals, apiQuoteContext, assertApiPricingCompatible } from "../_shared/api-quote-contract.mjs";
 
 type AdminClient = ReturnType<typeof serviceClient>;
@@ -607,7 +608,7 @@ async function searchPartner(
   // Przy innym miejscu zwrotu oferta jest pokazywana tylko wtedy, gdy ten sam
   // partner faktycznie obsługuje wskazaną lokalizację.
   if (!dropoffLocation) return [];
-  await assertApiPricingCompatible(admin, pickupLocation.partner_id);
+  await assertApiPricingCompatible(admin, pickupLocation.partner_id, partner.api_provider || "custom");
 
   const credentials = await loadPartnerCredentials(
     admin,
@@ -771,6 +772,10 @@ async function searchPartner(
       api_pickup_external_id: pickupLocation.external_id || null,
       api_dropoff_external_id: dropoffLocation.external_id || null,
       noCreditCard: true,
+      ...(partner.api_provider === "kayfleet"
+        ? { kayfleet_customer_total_cents: Math.round(finalTotal * 100),
+            kayfleet_partner_total_cents: Math.round(partnerNetTotal * 100) }
+        : {}),
       // AVIA has explicitly waived all holds; other aggregator providers must
       // independently declare noCardHold before the UI may state this.
       noCardHold: partner.api_provider === "renteon_aggregator"
@@ -802,7 +807,7 @@ async function searchPartner(
       features: mergedFeatures,
       mileage_limit: group.mileage_limit ?? carClass.mileage_limit,
       deposit_amount: group.deposit_amount ?? carClass.deposit_amount,
-      min_driver_age: partner.api_provider==="arvent_kolaycar" && typeof group.features?.minimum_driver_age==="number"
+      min_driver_age: ["arvent_kolaycar","kayfleet"].includes(partner.api_provider || "") && typeof group.features?.minimum_driver_age==="number"
         ? Math.max(group.features.minimum_driver_age,Number(carClass.min_driver_age ?? partner.min_driver_age ?? 0))
         : carClass.min_driver_age,
       driver_included: group.driver_included ?? carClass.driver_included,
@@ -972,8 +977,11 @@ serve(async (req) => {
     const body = await readJsonObject(req) as SearchBody;
     const pickupDate = parseIsoDate(body.pickupDate);
     const returnDate = parseIsoDate(body.returnDate);
-    const pickupCriteria = criteriaFromBody(body, "pickup");
-    const dropoffCriteria = criteriaFromBody(body, "dropoff");
+    // A selected Laima airport UUID is a *public point* identity, not a
+    // restriction to Laima's partner. Fast Rent uses the same canonical public
+    // LCA/PFO names and its own external KayFleet location IDs.
+    const pickupCriteria = sharedCyprusAirportCriteria(criteriaFromBody(body, "pickup"));
+    const dropoffCriteria = sharedCyprusAirportCriteria(criteriaFromBody(body, "dropoff"));
     if (!hasLocationCriteria(pickupCriteria)) {
       throw new Error("Brak lokalizacji");
     }
