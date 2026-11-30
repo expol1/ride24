@@ -642,6 +642,10 @@ let query = db
             )
         )
     `)
+    // Fast Rent/KayFleet is an API-only catalog. Its stored group rows carry
+    // public_price=0 as non-sellable metadata; cards must ONLY come from a
+    // supplier-verified search-api quote, never from this local SQL list.
+    .neq('partner_id', '776e8e67-0d41-4349-801c-f48fecfdc1d5')
     .eq('active', true)
     .eq('partners.active', true)
     .eq('partners.account_status', 'active') 
