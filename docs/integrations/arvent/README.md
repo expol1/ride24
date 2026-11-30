@@ -400,3 +400,94 @@ EDO/AOE were not supplied and were not invented.
   guard. Obtaining mutually agreed payment ordering, then live
   supplier booking/cancellation and end-to-end voucher certification
   is mandatory before customer-facing activation.
+
+## 2026-11-30 — live read-only re-check after supplier's "API updated" notice
+
+Read-only only (authenticate + GET). No SaveReservation, cancellation or payment.
+Credentials and Bearer token stayed server-side in Supabase (`pg_net`).
+
+- `GET /locations?languageCode=EN`: still **13** locations, identical IDs.
+  **EDO and AOE are still absent.** TZX = id 9 (blank `iataCode`,
+  "(TZX)" in the name). TZX returned **0 offers** for 10–14 Mar 2027.
+  GZT, BJV, ESB and the two Alanya points remain outside the rollout.
+- `GET /extras/list?languageCode=EN`: 27 catalogue items; "Ek Sürücü"
+  is `extraId=2`. Catalogue only — no price, billing type or availability.
+- `GET /extras?reservationToken=…` for **7 live offers** (AYT ×3 incl. the
+  cheapest/median/most expensive, SAW ×2, IST ×2; 10–14 Mar 2027,
+  4 days): every response `success=true` with **`extras: null`**, and the
+  offers carry `extraPrice=0`. No additional driver (EUR 4/day) and no free
+  or paid extras are currently bookable through the API. Settings flags
+  `arvent_extras_pricing_certified` / `arvent_additional_driver_certified`
+  must stay unset; do not invent prices or billing modes.
+- One-way AYT(12)→DLM(13): 78 offers, `returnLocationId=13` honoured,
+  `oneWayFee=0`, totals identical to the round trip (min EUR 113).
+- Minimum rental is 3 full days (2-day searches return nothing).
+
+### Deployment drift — fixed 2026-11-30 (search-api redeployed from main)
+
+Before: production `search-api` v100 bundled an `arvent-kolaycar.ts` older
+than c76abdd (2026-11-25) without the `ARVENT_ONE_WAY_CERTIFIED` search
+gate, so customers saw Arvent one-way offers (e.g. 37 for AYT→DLM) that the
+deployed `create_checkout_session` v114 refused before Stripe
+(`ARVENT_ONE_WAY_PAYMENT_UNVERIFIED`). No money was at risk, but the offers
+could not be bought.
+
+Pre-deploy review: deployed bundle vs `main` 965ce80 differed (ignoring CRLF)
+only in `arvent-kolaycar.ts`, `arvent-kolaycar-contract.mjs`,
+`provider-adapters.ts` (Arvent branch only), `api-quote-contract.mjs`
+(additive helper), `provider-normalization.mjs` (JSDoc only) and
+`api-payment-flow.mjs` (Arvent-only reconciliation guards). `search-api/index.ts`,
+`partner-api.ts`, `renteon-aggregator.ts`, all `caravel-*` files and
+`ride24-security.ts` were byte-identical. The deployed checkout already uses
+`pilot-arvent-kolaycar.ts` / `pilot-api-provider-fulfillment.ts`, which match
+`main` and accept the new quote fields (`terms_key`, `one_way_fee`).
+
+Regression tests: GitHub CI "Ride24 API Compatibility QA" green for every
+commit merged today (incl. 13f683c = PR #196). Local Windows LF run of the
+same suite: 389/396 pass; the 7 failures are module-loader/font issues of
+the Windows runner (`DejaVuSans.ttf` path, CommonJS/TS named exports) in
+files that pass on CI, not code regressions.
+
+Deployed `search-api` from a clean LF checkout of `main` 965ce80 with
+Supabase CLI 2.102 (`verify_jwt=false` unchanged, from `config.toml`).
+No login, Cloudflare, Gmail, Stripe, voucher or other function was deployed.
+
+Production before/after (10–14 Mar 2027, 12:00; offer count and a
+fingerprint of id/class/customer price/net price/deposit/km/min age):
+
+| Route | Partner | Before | After | Prices identical |
+|---|---|---:|---:|---|
+| CHQ→CHQ | Caravel | 8 | 8 | yes |
+| CHQ→HER | Caravel | 8 | 8 | yes |
+| DBV→DBV | AVIA (Renteon) | 25 | 25 | yes |
+| DBV→PUY | AVIA (Renteon) | 25 | 25 | yes |
+| AYT→AYT | Arvent | 37 | 37 | yes |
+| SAW→SAW | Arvent | 32 | 32 | yes |
+| AYT→DLM | Arvent one-way | 37 | **0** | n/a (hidden) |
+
+No provider errors; function logs show only HTTP 200. New Arvent quotes
+carry `terms_key` and `one_way_fee=0`; no one-way quote was created after
+the deploy.
+
+**One-way stays off until certified.** Two independent gates on `main`:
+the `ARVENT_ONE_WAY_CERTIFIED` secret (search and checkout) and
+`arventOneWayFee`, which rejects one-way offers whose `oneWayFee` is not a
+positive amount. Arvent currently returns `oneWayFee=0` for AYT→DLM, so
+enabling one-way later also needs an explicit, tested code change for a
+confirmed free drop-off — not just the secret — plus one owner-approved
+live booking/cancellation.
+
+Supplier status (per owner, 2026-11-30): Mustafa has confirmed the
+additional-driver terms, payment for extras and the PDF content; Ride24 is
+waiting only for Arvent to actually expose these through the API.
+
+### What is needed from Arvent (Mustafa) before any code change
+
+1. Which tenant/vendor/offer setting makes `/extras` return the additional
+   driver (code 2, EUR 4/day, max 1) and other extras — currently `null`
+   for every tested AYT/SAW/IST offer.
+2. For each extra: price, per-day vs per-rental billing (`extraRentalType`
+   enum), mandatory flag, max quantity, and whether it is payable on arrival.
+3. EDO and AOE location IDs — not yet in `/locations`.
+4. Written confirmation that one-way between contracted airports is free
+   (`oneWayFee=0`) and POA, before a single owner-approved live test.
