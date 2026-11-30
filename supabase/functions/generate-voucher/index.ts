@@ -1,5 +1,6 @@
 import { appendVoucherPricing, validateVoucherPricing } from "../_shared/voucher-booking-items.mjs";
 import { caravelVoucherPricing } from "../_shared/caravel-voucher-pricing.mjs";
+import { appendPartnerVoucherNotice } from "../_shared/partner-voucher-notices.mjs";
 import {isCaravelVoucherBooking,isCaravelVoucherAllowed} from "../_shared/caravel-voucher-confirmation-guard.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {
@@ -822,6 +823,8 @@ async function createVoucherPdf(
   );
 
   appendVoucherPricing({pdfDoc,font,bold,rgb,booking,logoImage});
+  // Partner-specific notice (by partners.id only); no-op for every other partner.
+  appendPartnerVoucherNotice({pdfDoc,firstPage:page,font,bold,rgb,booking,logoImage});
 
   const pdfBytes = await pdfDoc.save({
     useObjectStreams: true,
