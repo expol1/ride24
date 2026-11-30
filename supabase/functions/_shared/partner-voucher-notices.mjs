@@ -66,7 +66,17 @@ export function appendPartnerVoucherNotice({ pdfDoc, firstPage, font, bold, rgb,
   let y = 650;
   for (const lang of ["en", "pl"]) {
     const { title, body } = notice[lang];
-    const lines = wrapVoucherText(body, font, 11, 470);
+    const border = booking.partner_id === '510e5ce5-60e7-4c51-82d5-0308bcf9b446'
+      ? booking.pricing_items_snapshot?.premtimi_border : null;
+    const coverage = {
+      regional: ['Albania, North Macedonia, Montenegro','Albania, Macedonia Północna, Czarnogóra'],
+      serbia: ['Serbia','Serbia'],
+      regional_serbia: ['Albania, North Macedonia, Montenegro, Serbia','Albania, Macedonia Północna, Czarnogóra, Serbia'],
+      schengen: ['Schengen','Schengen'],
+    };
+    const detail = Object.hasOwn(coverage,border)
+      ? (lang === 'pl' ? ' Wyjazd za granicę: '+coverage[border][1] : ' Cross-border cover: '+coverage[border][0])+'.' : '';
+    const lines = wrapVoucherText(body + detail, font, 11, 470);
     const height = 34 + lines.length * 16 + 12;
     page.drawRectangle({ x: 45, y: y - height + 18, width: 510, height, color: tint });
     page.drawRectangle({ x: 45, y: y - height + 18, width: 4, height, color: amber });

@@ -1073,6 +1073,7 @@ export async function searchProvider(
   input: ProviderSearchInput,
 ): Promise<ApiVehicleGroup[]> {
   if (credentials.partner_id === PREMTIMI_ID) {
+    if (input.pickup_location_id !== input.dropoff_location_id) return [];
     const client = await premtimiClient(credentials);
     const { domesticLocations, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
     const locations = domesticLocations((await client.locations()).data);
@@ -1393,7 +1394,8 @@ export async function getProviderBookingStatus(
   externalReference: string,
 ): Promise<Record<string, unknown>> {
   if (credentials.partner_id === PREMTIMI_ID) {
-    throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
+    const row=(await (await premtimiClient(credentials)).booking(externalReference)).data;
+    return {reference:row.reference,status:row.status,status_updated_at:row.changed_at};
   }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventBookingStatus(credentials, externalReference);
@@ -1439,7 +1441,12 @@ export async function cancelProviderBooking(
   if (String(providerValue || "").trim().toLowerCase() === "caravel")
     return await cancelCaravelBooking(credentials, externalReference, body);
   if (credentials.partner_id === PREMTIMI_ID) {
-    throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
+    const api=await premtimiClient(credentials);
+    const previous=(await api.booking(externalReference)).data;
+    if(previous.reference!==externalReference || !previous.partner_reference?.startsWith("R24-SBX-"))
+      throw Error("PREMTIMI_REFERENCE_MISMATCH");
+    const row=(await api.cancel(externalReference)).data;
+    return {reference:row.reference,status:row.status};
   }
   const provider = safeProvider(providerValue);
   if (provider === "arvent_kolaycar") return await arventCancelBooking(credentials, externalReference, body);

@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {premtimiOptions} from '../supabase/functions/_shared/premtimi-options.mjs';
+import {apiQuoteContext} from '../supabase/functions/_shared/api-quote-contract.mjs';
+import {preparePremtimi,receipt,partnerId} from '../supabase/functions/_shared/premtimi-fulfillment.mjs';
+
+const area='Prishtina airport';
+const query={pickupTime:'10:00',returnTime:'10:00',pickupName:area,returnName:area};
+const body={start_date:'2027-02-01',end_date:'2027-02-04',pickup_time:'10:00',return_time:'10:00',
+  pickup_location:area,return_location:area,additional_driver_id:'second',premtimi_border:'schengen',
+  extras:[{id:'roof_box',quantity:1},{id:'child_seat',quantity:2},{id:'additional_driver',quantity:1}]};
+const searchQuote={id:'original',partner_id:partnerId,car_class_id:'g',external_group_id:'golf',
+  start_date:body.start_date,end_date:body.end_date,expires_at:'2099-01-01T00:00:00Z',raw_response:{ride24_context:apiQuoteContext(query)},
+  currency:'EUR',platform_margin_percent:25,partner_discount_percent:0,pickup_location_external_id:'1',dropoff_location_external_id:'1'};
+const offer={model:'golf',available:true,total:223.97,currency:'EUR',days:3,extras:[{code:'roof_box',price_for_rental:21}]};
+const api={offers:async q=>{assert.equal(q.border,'schengen');return {data:{border:q.border,offers:[offer]}};},
+  extras:async()=>({data:{extras:[{code:'roof_box',price:7,max_quantity:1},{code:'additional_driver',price:0,max_quantity:1},
+    {code:'child_seat',price:0,max_quantity:4},{code:'return_to_a_different_location',price:10,max_quantity:1}]}})};
+test('shared booking options bind authoritative border, free extras, fee and typed birth date',async()=>{
+  let saved;
+  const admin={rpc:async()=>({data:0}),from(table){
+    return {select(){return this;},eq(){return this;},limit(){return Promise.resolve({data:[]});},
+      maybeSingle:async()=>({data:searchQuote}),insert(row){saved=row;return this;},single:async()=>({data:{id:'derived'}})};
+  }};
+  const options=await premtimiOptions({admin,user:{id:'user'},car:{partner_id:partnerId,id:'g'},body,
+    ages:[30,32],api,exchangeRate:async()=>4});
+  assert.equal(options.enabled,true);
+  assert.equal(saved.partner_net_total,244.97);
+  assert.equal(saved.final_total,300.96);
+  assert.equal(options.catalog.length,3);
+  assert.equal(options.catalog.find(x=>x.id==='child_seat').unit_customer_cents,0);
+  assert.equal(saved.raw_response.ride24_options.snapshot.premtimi_border,'schengen');
+  saved.raw_response.premtimi.birth='1994-05-03';
+  Object.assign(saved,{id:'derived',booking_id:'book1'});
+  const booking={partner_id:partnerId,id:'book1',api_quote_id:'derived',car_class_id:'g',partner_currency:'EUR',
+    partner_terms_snapshot:'t',partner_rules_snapshot:'r',partners:{rental_terms_url:'t',rental_rules_url:'r'},
+    partner_net_price_snapshot:244.97,online_payment_pln:options.pricing.online_pln_cents/100,
+    main_driver_name:'Test Driver',client_email:'demo@example.invalid',client_phone:'+12025550142',
+    main_driver_license_since:'2015-01-01',add_driver_name:'Second Driver'};
+  const prepared=await preparePremtimi(api,booking,saved);
+  assert.equal(prepared.request.driver.date_of_birth,'1994-05-03');
+  assert.equal(prepared.request.total,244.97);
+  await assert.rejects(preparePremtimi({...api,offers:async()=>({data:{border:'schengen',offers:[{...offer,total:225}]}})},booking,saved),/PRICE_CHANGED/);
+  const row={...prepared.request,reference:'PR-2',model:{code:'golf'},currency:'EUR',status:'pending',extras:[{code:'roof_box',quantity:1}]};
+  assert.equal(receipt(row,prepared.request).needs_manual_review,false);
+  assert.equal(receipt({...row,total:245},prepared.request).needs_manual_review,true);
+  assert.equal(receipt({...row,status:'expired'},prepared.request).definitive_rejection,true);
+  assert.throws(()=>receipt({...row,partner_reference:'other'},prepared.request),/REFERENCE_MISMATCH/);
+});
+
+import {advanceApiPayment} from '../supabase/functions/_shared/api-payment-flow.mjs';
+for (const [status,expected] of [['confirmed','confirmed'],['rejected','refund_pending'],['pending','provider_pending'],['expired','refund_pending']]) {
+  test('Premtimi '+status+' in shared paid workflow',async()=>{
+    const request={partner_reference:'R24-SBX-test',model:'golf',pickup_at:'2026-12-25T10:00:00+01:00',
+      return_at:'2026-12-27T10:00:00+01:00',pickup_location:1,return_location:1,border:'none',total:93.98,extras:[]};
+    const row={...request,reference:'PR-SBX',model:{code:'golf'},currency:'EUR',status};
+    let work={state:'provider_pending',paid_at:new Date().toISOString(),payment_intent:'pi_fixture',
+      prepared_quote:{provider:'premtimi_sandbox'},provider_reference:row.reference};
+    const effects={voucher:0,refund:0,notice:0};
+    const deps={get:()=>work,move:(_id,from,patch)=>work.state===from?(work={...work,...patch}):null,
+      status:()=>receipt(row,request),finalize:()=>effects.voucher++,refund:()=>{effects.refund++;return {id:'test-refund',status:'succeeded'};},
+      refundNotice:()=>effects.notice++};
+    assert.equal((await advanceApiPayment(deps,'test')).state,expected);
+    if(expected==='refund_pending') assert.equal((await advanceApiPayment(deps,'test')).state,'refunded');
+    assert.deepEqual(effects,{voucher:Number(status==='confirmed'),refund:Number(expected==='refund_pending'),
+      notice:Number(expected==='refund_pending')});
+  });
+}

@@ -973,6 +973,15 @@ serve(async (req) => {
       () => cancelFinalized(admin),
     );
 
+    if (Deno.env.get("PREMTIMI_SANDBOX_POLL_ENABLED") === "true") {
+      try {
+        const {reconcilePremtimi}=await import("../_shared/premtimi-reconcile.mjs");
+        await reconcilePremtimi(admin,Deno.env.get("PREMTIMI_SANDBOX_API_KEY"));
+      } catch {
+        console.error("PREMTIMI_SANDBOX_POLL_FAILED");
+      }
+    }
+
     const fatalErrors = [
       dispatch.fatalError,
       pending.fatalError,

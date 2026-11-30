@@ -45,6 +45,10 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
      // Never interpret an empty search or an absent reference as permission to retry.
      if(w.last_error==='ARVENT_RECONCILIATION_REQUIRED')return null;
      if(!w.provider_reference){
+       if(w.prepared_quote?.provider==='premtimi_sandbox' && w.prepared_quote.ride24_booking_id===id) {
+         await load();
+         return readPaidProviderStatus(credentials,'R24-SBX-'+id,w.prepared_quote);
+       }
        if(w.prepared_quote?.provider!=='arvent_kolaycar' || w.prepared_quote.ride24_booking_id!==id)return null;
        await load();
        return arventLookupByAgencyReference(credentials,w.prepared_quote);

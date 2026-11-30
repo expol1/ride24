@@ -28,6 +28,7 @@ type BookingBody = {
   driver_id?: unknown;
   additional_driver_id?: unknown;
   main_driver_license_since?: unknown;
+  premtimi_birth_date?: unknown;
   pickup_location?: unknown;
   return_location?: unknown;
   terms_accepted?: unknown;
@@ -1098,6 +1099,7 @@ serve(async (req) => {
     // Arvent uses the selected main driver's licence date saved in the
     // authenticated client/driver profile. Never accept a second manually
     // submitted date from the booking form (including outdated clients).
+    const isPremtimiBooking = car.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
     const isArventBooking = car.partner.api_provider === "arvent_kolaycar";
     const mainDriverLicenseSince = savedMainDriverLicenseSince;
     // Arvent has explicitly confirmed that no secondary driver's identity
@@ -1308,7 +1310,7 @@ serve(async (req) => {
     const currency = safeCurrency(
       apiQuoteCurrency || car.partner.currency || "EUR",
     );
-    const rate = await exchangeRate(currency, car.partner.api_provider === "arvent_kolaycar");
+    const rate = await exchangeRate(currency, isPremtimiBooking || car.partner.api_provider === "arvent_kolaycar");
     let onlinePaymentPln = apiOnlinePaymentPln(commission, rate, discountPercent);
 
     if (
@@ -1430,6 +1432,24 @@ serve(async (req) => {
       const raw=quoteClaim?.row.raw_response;
       pricingItemsSnapshot=assertApiOptionsQuote(raw,body,user.id,
         [mainDriverAge,...(additionalDriverAge!==null?[additionalDriverAge]:[])]);
+      if (isPremtimiBooking) {
+        const {buildAcceptedRequest}=await import("../_shared/premtimi-fulfillment.mjs");
+        if (!pricingItemsSnapshot || !quoteClaim || !isRecord(raw) || !isRecord(raw.premtimi)) throw quoteChanged();
+        try {
+          buildAcceptedRequest(raw.premtimi,{name:mainDriverName,email:user.email,phone:profilePhone,
+            birth:body.premtimi_birth_date,licence:mainDriverLicenseSince,additional:additionalDriverName},
+            "R24-SBX-VALIDATE",pricingItemsSnapshot.partner_cents/100);
+        } catch {
+          throw new BookingOptionsError("PREMTIMI_DRIVER_OR_QUOTE_INVALID",
+            "Sprawdź datę urodzenia, dane kierowcy i aktualną cenę.",
+            "Check the date of birth, driver details and current price.",400);
+        }
+        // Store DOB only in the claimed, server-only quote. The form never sees other customers' details.
+        const saved=await admin.from("api_quotes").update({raw_response:{...raw,
+          premtimi:{...raw.premtimi,birth:body.premtimi_birth_date}}}).eq("id",quoteClaim.row.id)
+          .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
+        if(saved.error || !saved.data) throw quoteChanged();
+      }
       if(isArventBooking && pricingItemsSnapshot) {
         const accepted=raw?.ride24_options?.arvent_extra;
         // Arvent selected quotes must have a supplier-bound extras breakdown
@@ -1528,7 +1548,7 @@ serve(async (req) => {
       client_email: cleanText(user.email, 254),
       main_driver_name: mainDriverName,
       main_driver_age: mainDriverAge,
-      ...(isArventBooking || localMinLicenseYears > 0 ? { main_driver_license_since: mainDriverLicenseSince } : {}),
+      ...(isPremtimiBooking || isArventBooking || localMinLicenseYears > 0 ? { main_driver_license_since: mainDriverLicenseSince } : {}),
       ...((car.partner.provider_type === "local" || (isArventBooking && additionalDriverId)) && savedAdditionalDriverLicenseSince
         ? { additional_driver_license_since: savedAdditionalDriverLicenseSince } : {}),
       ...(localMinLicenseYears > 0 ? { min_license_years_snapshot: localMinLicenseYears } : {}),

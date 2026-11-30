@@ -17,7 +17,18 @@ function arventPaymentApproved():boolean {
    &&Deno.env.get('ARVENT_KOLAYCAR_WRITE_ALLOWED')==='true'
    &&Deno.env.get('ARVENT_STRIPE_FIRST_APPROVED')==='true';
 }
-export function hasPaidFulfillmentAdapter(provider:unknown) {
+const PREMTIMI_ID='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
+function premtimiTestEnabled() {
+ return typeof Deno!=='undefined' && Deno.env.get('PREMTIMI_SANDBOX_CHECKOUT_ENABLED')==='true'
+   && /^sk_test_/.test(Deno.env.get('STRIPE_SECRET_KEY')||'');
+}
+async function premtimiOperations(credentials:any) {
+ if(!premtimiTestEnabled()) fail('ADAPTER_NOT_READY');
+ const ops=await import('./premtimi-fulfillment.mjs');
+ return {api:ops.clientFor(credentials,Deno.env.get('PREMTIMI_SANDBOX_API_KEY')),ops};
+}
+export function hasPaidFulfillmentAdapter(provider:unknown,partnerId?:unknown) {
+ if(partnerId===PREMTIMI_ID) return premtimiTestEnabled();
  return provider==='renteon_aggregator'
   ||(provider==='arvent_kolaycar'&&arventPaymentApproved())
   // Caravel: same shared Stripe-first workflow; disabled until both server flags are set.
@@ -37,6 +48,14 @@ function servicesContract(model:any) {
    price:s.ServicePrice})).sort((a:any,b:any)=>a.id-b.id);
 }
 export async function revalidatePaidProvider(credentials:any,booking:any,quote:any) {
+ if(booking.partner_id===PREMTIMI_ID) {
+   const {api,ops}=await premtimiOperations(credentials);
+   try {return await ops.preparePremtimi(api,booking,quote);}
+   catch(e) {
+     if(e instanceof Error && ['ACCEPTED_QUOTE_MISMATCH','PREMTIMI_PRICE_CHANGED','PREMTIMI_SANDBOX_TEST_DRIVER_REQUIRED'].includes(e.message)) fail(e.message);
+     throw e;
+   }
+ }
  if(!hasPaidFulfillmentAdapter(booking.partners.api_provider))fail('ADAPTER_NOT_READY');
  if(booking.partners.api_provider==='arvent_kolaycar')
   return revalidatePaidArvent(credentials,booking,quote);
@@ -207,6 +226,15 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
  };
 }
 export async function createPaidProvider(credentials:any,input:any) {
+ if(input?.provider==='premtimi_sandbox') {
+   const {api,ops}=await premtimiOperations(credentials);
+   try {return ops.receipt((await api.create(input.request)).data,input.request);}
+   catch(e) {
+     if(e && typeof e==='object' && 'status' in e && e.status===409 && 'reason' in e && ['price_changed','not_available','too_late'].includes(String(e.reason)))
+       return {status:'rejected',definitive_rejection:true,supplier_reason:e.reason};
+     throw e;
+   }
+ }
  if(input?.provider==='caravel')return createPaidCaravel(credentials,input);
  if(input?.provider==='arvent_kolaycar'){
    if(!arventPaymentApproved())fail('ADAPTER_NOT_READY');
@@ -227,6 +255,10 @@ export async function cancelPaidProviderAfterTimeout(credentials:any,reference:s
  return arventCancelBooking(credentials,reference,{reason:'Ride24: not approved within the agreed time limit'},prepared.ride24_booking_id);
 }
 export async function readPaidProviderStatus(credentials:any,reference:string,prepared:any) {
+ if(prepared?.provider==='premtimi_sandbox') {
+   const {api,ops}=await premtimiOperations(credentials);
+   return ops.receipt((await api.booking(reference)).data,prepared.request);
+ }
  if(prepared?.provider==='caravel')return readPaidCaravelStatus(credentials,reference,prepared);
  if(prepared?.provider==='arvent_kolaycar'){
   if(!arventPaymentApproved())fail('ADAPTER_NOT_READY');

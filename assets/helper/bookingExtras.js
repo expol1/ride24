@@ -1,6 +1,7 @@
 // Shared web presentation for server-authoritative v2 quotes. Never computes totals.
 export function createBookingExtras({ db, url, key, context, isEn, isApiBooking = () => false }) {
     let quote = null, selections = [], revision = 0, ready = false, busy = false, quoteContext = '';
+    let border = 'none', birthDate = '', birthDriver = null;
     const el = id => document.getElementById(id);
     const label = (pl, en) => isEn() ? en : pl;
     const money = (cents, currency) => new Intl.NumberFormat(isEn() ? 'en-GB' : 'pl-PL', { style: 'currency', currency }).format(cents / 100);
@@ -216,6 +217,26 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         row(box, label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
         row(box, label('Do zapłaty partnerowi', 'Payable to the partner'), money(p.pickup_payment_cents, p.currency));
         box.append(node('small', label('Płatność online w PLN według kursu podanego w wycenie. Dodatki potwierdza partner wraz z rezerwacją.', 'Online payment in PLN at the quoted exchange rate. The partner confirms extras with the booking.')));
+        if (quote.premtimi) {
+            const driver = context().driver_id || null;
+            if (birthDriver !== driver) { birthDate = ''; birthDriver = driver; }
+            const birth = node('label',label('Data urodzenia głównego kierowcy','Main driver’s date of birth'));
+            const field = node('input'); field.type = 'date'; field.required = true; field.value = birthDate;
+            field.oninput = () => { birthDate = field.value; };
+            birth.append(field); picker.append(birth);
+            const borderLabel = node('label',label('Wyjazd za granicę','Cross-border travel'));
+            const select = node('select');
+            for (const [code, pl, en] of [
+                ['none','Bez wyjazdu zagranicznego','Kosovo only'],
+                ['regional','Albania, Macedonia Północna i Czarnogóra','Albania, North Macedonia and Montenegro'],
+                ['serbia','Serbia','Serbia'], ['regional_serbia','Kraje regionalne i Serbia','Regional countries and Serbia'],
+                ['schengen','Strefa Schengen','Schengen area']]) {
+                const option=node('option',label(pl,en)); option.value=code; select.append(option);
+            }
+            select.value=quote.premtimi.border;
+            select.onchange=()=>{border=select.value; refresh();};
+            borderLabel.append(select); picker.append(borderLabel);
+        }
         if (!quote.catalog.length) picker.append(node('p', label('Partner nie udostępnił dodatków do rezerwacji online.', 'This partner has no extras available to book online.')));
         for (const extra of quote.catalog) {
             const r = node('label'); r.className = 'booking-extra-row';
@@ -279,6 +300,13 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         picker.append(node('small', label('Kwoty obejmują wybraną liczbę sztuk i dni. Aktualizacja ceny pochodzi bezpośrednio z serwera Ride24.', 'Prices reflect quantity and days. The updated quote comes directly from Ride24.')));
         if (total) {
             const selected = p.items.filter(item => item.kind === 'extra' && !item.included_in_price);
+            if (quote.premtimi) {
+                const rental=p.items.find(item=>item.kind==='rental');
+                row(total,label('Wynajem','Car rental'),money(rental.customer_cents,p.currency));
+                for(const item of selected) row(total,(isEn()?item.name_en:item.name_pl)+' × '+item.quantity,money(item.customer_cents,p.currency));
+                row(total,label('Łącznie','Total'),money(p.total_cents,p.currency),true);
+                return;
+            }
             total.append(node('strong', label('Twoje dodatki', 'Your extras') + ': ' + (selected.length ? selected.length : label('brak', 'none'))));
             for (const item of selected) {
                 const name = (isEn() ? item.name_en : item.name_pl) + ' × ' + item.quantity + (item.billing === 'day' ? ' × ' + item.days + ' ' + label('dni', 'days') : '');
@@ -306,7 +334,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             // additional-driver person dropdown or a saved driver record.
             const { data: { session } } = await db.auth.getSession();
             if (!session?.access_token) throw new Error(label('Zaloguj się ponownie.', 'Please sign in again.'));
-            const response = await fetch(url + '/functions/v1/booking-options', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: key }, body: JSON.stringify({ ...c, extras: selections }) });
+            const response = await fetch(url + '/functions/v1/booking-options', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: key }, body: JSON.stringify({ ...c, extras: selections, ...(quote?.premtimi ? {premtimi_border:border} : {}) }) });
             const result = await response.json();
             if (current !== revision) return;
             if (!response.ok) throw new Error((isEn() ? result.error_en : result.error) || result.error || label('Nie udało się obliczyć ceny.', 'Could not calculate the price.'));
@@ -330,13 +358,14 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         }
     }
     return {
-        async start() { quote = null; selections = []; await refresh(); },
+        async start() { quote = null; selections = []; border = "none"; birthDate = ""; birthDriver = null; await refresh(); },
         refresh,
         close() { ++revision; ready = false; busy = false; },
         payload() {
             if (selections.length && !quote?.enabled) throw new Error(label('Płatne dodatki nie są obecnie dostępne. Nie można ich pominąć po cichu.', 'Paid extras are currently unavailable and cannot be silently removed.'));
             if (!ready || busy || quoteContext !== JSON.stringify(context())) throw new Error(label('Sprawdź aktualne podsumowanie ceny.', 'Review the current price summary.'));
-            return quote?.enabled ? { pricing_version: 2, pricing_fingerprint: quote.fingerprint, extras: selections.map(x => ({ ...x })), ...(quote.api_quote_id ? {api_quote_id:quote.api_quote_id} : {}) } : {};
+            if (quote?.premtimi && !birthDate) throw new Error(label('Podaj datę urodzenia głównego kierowcy.', 'Enter the main driver’s date of birth.'));
+            return quote?.enabled ? { ...(quote?.premtimi ? {premtimi_birth_date:birthDate} : {}), pricing_version: 2, pricing_fingerprint: quote.fingerprint, extras: selections.map(x => ({ ...x })), ...(quote.api_quote_id ? {api_quote_id:quote.api_quote_id} : {}) } : {};
         },
         canSubmit: () => ready && !busy && (!quote?.arvent || !selections.length || quote.enabled === true),
     };
