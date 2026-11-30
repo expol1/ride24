@@ -1,4 +1,5 @@
 import * as arventContract from '../../supabase/functions/_shared/arvent-kolaycar-contract.mjs';
+import * as kayfleetPilot from '../../supabase/functions/_shared/kayfleet-pilot.mjs';
 import * as caravelHold from '../../supabase/functions/_shared/caravel-production-hold.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -202,6 +203,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
    if(name.includes('esm.sh/stripe'))return {default:class {checkout={sessions:{create:async request=>{
     calls.push('stripe');assert.equal(request.line_items[0].price_data.unit_amount,3500);
     return {id:'cs_mock',url:'https://example.invalid/checkout'};}}};}};
+   if(name.includes('kayfleet-pilot'))return kayfleetPilot;
    if(name.includes('api-payment-runtime'))return {apiPaymentEnabled:async()=>true};
    if(name.includes('api-provider-fulfillment'))return {hasPaidFulfillmentAdapter:()=>true,
     revalidatePaidProvider:async()=>{calls.push('revalidate');return {};}};
