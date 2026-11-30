@@ -117,3 +117,18 @@ test('partner Google login reuses existing OAuth without email/password fields o
     assert.match(callback,/role === "partner"/);
     assert.match(callback,/window\.location\.href = "\/partner-dashboard\.html"/);
 });
+
+test('partner login compact layout retains all controls and short-screen scrolling', () => {
+    const modal = doc.getElementById('partnerModal');
+    const card = modal.firstElementChild;
+    assert.equal(card.style.padding, '24px 40px');
+    assert.equal(card.style.maxHeight, '90vh');
+    assert.equal(card.style.overflowY, 'auto');
+    assert.equal(card.querySelector('h2').style.marginBottom, '16px');
+    assert.equal(card.querySelector('#partner-email').style.marginBottom, '8px');
+    assert.ok(card.querySelector('#partnerAuthBtn'));
+    assert.ok(card.querySelector('#partnerGoogleLoginBtn'));
+    assert.ok(card.querySelector('[data-ride24-turnstile]'));
+    assert.match(doc.querySelector('#ride24-partner-login-mobile-performance').textContent, /#partnerModal \.ride24-turnstile\s*\{\s*margin:\s*12px auto !important/);
+    assert.equal(doc.querySelector('#authModal > div').style.padding, '40px');
+});
