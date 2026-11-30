@@ -174,6 +174,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         const box = el('bookingPriceBreakdown'); box.replaceChildren();
         const picker = el('bookingExtrasPicker'); picker.replaceChildren();
         const total = el('bookingExtrasTotal'); total?.replaceChildren();
+        el('kayfleetDriverPriceHint')?.remove();
         const enabled = quote?.enabled === true;
         if (quote?.arvent) { renderArvent(box, picker, total, quote.arvent); return; }
         const modal = el('equipmentInfoModal');
@@ -205,7 +206,27 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         }
         const p = quote.pricing;
         box.append(node('h4', label('Podsumowanie ceny', 'Price summary')));
-        for (const item of p.items) {
+        // KayFleet's mandatory insurance is already in the search price.
+        // Group display rows only; retain the immutable server snapshot and fingerprint.
+        const isKayfleet = p.items.some(item => item.id === 'kayfleet:rental') &&
+            p.items.some(item => item.id === 'kayfleet:insurance');
+        const baseIds = ['kayfleet:rental','kayfleet:insurance','kayfleet:delivery'];
+        const displayItems = isKayfleet ? p.items.filter(item => !baseIds.includes(item.id)) : p.items;
+        if (isKayfleet) {
+            const base = p.items.filter(item => baseIds.includes(item.id))
+                .reduce((sum,item) => sum + item.customer_cents,0);
+            row(box,label('Wynajem samochodu','Car rental'),money(base,p.currency));
+            box.append(node('small',label('Pełne ubezpieczenie w cenie.','Full insurance included.')));
+            const driver = quote.catalog.find(item => item.id === 'kayfleet:additional_drivers');
+            const driverRow = el('additionalDriverRow');
+            if (driver && driverRow) {
+                const hint = node('small',label('Dodatkowy kierowca: ','Additional driver: ') +
+                    money(driver.unit_customer_cents,p.currency) + label(' za cały wynajem',' for the entire rental'));
+                hint.id = 'kayfleetDriverPriceHint';
+                driverRow.append(hint);
+            }
+        }
+        for (const item of displayItems) {
             let name = isEn() ? item.name_en : item.name_pl;
             if (item.location_name) name += ' — ' + item.location_name;
             if (item.kind === 'extra' || (item.kind === 'time_fee' && item.quantity > 1)) name += ` × ${item.quantity}` + (item.billing === 'day' ? ` × ${item.days} ${label('dni', 'days')}` : '');
@@ -216,12 +237,13 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         row(box, label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
         row(box, label('Do zapłaty partnerowi', 'Payable to the partner'), money(p.pickup_payment_cents, p.currency));
         box.append(node('small', label('Płatność online w PLN według kursu podanego w wycenie. Dodatki potwierdza partner wraz z rezerwacją.', 'Online payment in PLN at the quoted exchange rate. The partner confirms extras with the booking.')));
-        if (!quote.catalog.length) picker.append(node('p', label('Partner nie udostępnił dodatków do rezerwacji online.', 'This partner has no extras available to book online.')));
-        for (const extra of quote.catalog) {
+        const visibleCatalog = isKayfleet ? quote.catalog.filter(extra => extra.id !== 'kayfleet:additional_drivers') : quote.catalog;
+        if (!visibleCatalog.length) picker.append(node('p', label('Partner nie udostępnił dodatków do rezerwacji online.', 'This partner has no extras available to book online.')));
+        for (const extra of visibleCatalog) {
             const r = node('label'); r.className = 'booking-extra-row';
             const copy = node('span'); copy.append(node('strong', isEn() ? extra.name_en : extra.name_pl));
             copy.append(node('small', money(extra.unit_customer_cents, p.currency) + ' / ' + (extra.billing === 'day' ? label('dzień', 'day') : label('szt. za cały wybrany okres', 'unit for the entire selected period'))));
-            if (extra.provider_billing === 'duration')
+            if (!isKayfleet && extra.provider_billing === 'duration')
                 copy.append(node('small', label('Opłata zależna od długości najmu; pokazana kwota jest już sumą za wybrany okres.', 'Duration-based charge; the amount shown is already the total for the selected period.')));
             if (Number.isInteger(extra.max_billed_days) && extra.max_billed_days > 0)
                 copy.append(node('small', label('Limit naliczania: ', 'Billing cap: ') + extra.max_billed_days + label(' dni; uwzględniony w cenie.', ' days; included in the quoted price.')));
@@ -278,7 +300,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             picker.append(node('small', label('Pozostałe usługi wymagają indywidualnego potwierdzenia partnera.', 'Other services require individual confirmation by the partner.')));
         picker.append(node('small', label('Kwoty obejmują wybraną liczbę sztuk i dni. Aktualizacja ceny pochodzi bezpośrednio z serwera Ride24.', 'Prices reflect quantity and days. The updated quote comes directly from Ride24.')));
         if (total) {
-            const selected = p.items.filter(item => item.kind === 'extra' && !item.included_in_price);
+            const selected = p.items.filter(item => item.kind === 'extra' && !item.included_in_price && (!isKayfleet || item.id !== 'kayfleet:additional_drivers'));
             total.append(node('strong', label('Twoje dodatki', 'Your extras') + ': ' + (selected.length ? selected.length : label('brak', 'none'))));
             for (const item of selected) {
                 const name = (isEn() ? item.name_en : item.name_pl) + ' × ' + item.quantity + (item.billing === 'day' ? ' × ' + item.days + ' ' + label('dni', 'days') : '');
@@ -332,7 +354,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
     return {
         async start() { quote = null; selections = []; await refresh(); },
         refresh,
-        close() { ++revision; ready = false; busy = false; },
+        close() { ++revision; ready = false; busy = false; el('kayfleetDriverPriceHint')?.remove(); },
         payload() {
             if (selections.length && !quote?.enabled) throw new Error(label('Płatne dodatki nie są obecnie dostępne. Nie można ich pominąć po cichu.', 'Paid extras are currently unavailable and cannot be silently removed.'));
             if (!ready || busy || quoteContext !== JSON.stringify(context())) throw new Error(label('Sprawdź aktualne podsumowanie ceny.', 'Review the current price summary.'));
