@@ -3960,6 +3960,8 @@ window.openApiConfiguration = async function(partnerId) {
             config.provider === "renteon_aggregator" ? "block" : "none";
         document.getElementById("caravel-review-panel").style.display =
             config.provider === "caravel" ? "block" : "none";
+        document.getElementById("arvent-revoke-cert-btn").style.display =
+            config.provider === "arvent_kolaycar" ? "" : "none";
         document.getElementById("api-renteon-provider-code").value = config.renteon_provider_code || "";
         document.getElementById("api-auth-type").value = config.auth_type || "custom_headers";
         document.getElementById("api-url").value = config.api_url || "";
@@ -4128,6 +4130,22 @@ window.deactivateApiPartner = async function() {
     try {
         const result = await callApiPartnerAdmin({ action: "deactivate", partner_id: window.currentApiPartnerId });
         setApiStatus(result.message || "Partner API wy\u0142\u0105czony", null);
+        await loadPartnersData();
+    } catch (error) {
+        setApiStatus(error.message, false);
+    }
+};
+
+// Emergency only: revokes the Arvent certification and turns the API off.
+// Re-activation is refused until a new certification is recorded.
+window.revokeArventCertification = async function() {
+    const reason = window.prompt("Pow\u00f3d cofni\u0119cia certyfikacji Arvent (zostanie zapisany). Sprzeda\u017c Arvent zostanie wy\u0142\u0105czona.");
+    if (reason === null) return;
+    try {
+        const { data, error } = await db.rpc("admin_revoke_arvent_certification",
+            { p_partner_id: window.currentApiPartnerId, p_reason: reason });
+        if (error) throw new Error(error.message);
+        setApiStatus("Certyfikacja Arvent cofni\u0119ta, API wy\u0142\u0105czone", null);
         await loadPartnersData();
     } catch (error) {
         setApiStatus(error.message, false);
@@ -6946,6 +6964,7 @@ hereinafter referred to as the “Partner”.
                         <option value="ride24_standard_v1">Ride24 Standard API v1</option>
                         <option value="custom">Custom API</option>
                         <option value="caravel">Caravel Channel API</option>
+                        <option value="arvent_kolaycar">Arvent (kolayCAR)</option>
                     </select>
                 </div>
 
@@ -7047,6 +7066,7 @@ hereinafter referred to as the “Partner”.
             <button onclick="syncApiPartner()" class="btn-warn">Synchronizuj lokalizacje i grupy</button>
             <button onclick="activateApiPartner()" class="btn-primary">Aktywuj API</button>
             <button onclick="deactivateApiPartner()" class="btn-danger">Wy&#322;&#261;cz API</button>
+            <button id="arvent-revoke-cert-btn" onclick="revokeArventCertification()" class="btn-danger" style="display:none">Cofnij certyfikacj&#281; Arvent</button>
             <button onclick="saveApiConfiguration()" class="btn-primary">Zapisz konfiguracj&#281;</button>
         </div>
     </div>
