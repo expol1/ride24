@@ -2476,7 +2476,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsvectormap/dist/css/jsvectormap.min.css">
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/js/jsvectormap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsvectormap/dist/maps/world.js"></script>
-    <script src="assets/helper/turnstileWidget.js?v=20261130b" defer></script>
+    <script src="assets/helper/turnstileWidget.js?v=20261130c" defer></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://npmcdn.com/flatpickr/dist/l10n/pl.js"></script>
@@ -4864,9 +4864,20 @@ window.closeLegal = function() {
 // --- FUNKCJE LOGOWANIA KLIENTA ---
 let mode = "login";
 
+function mountLoginVerification(modalId) {
+    // Both login modals follow the same lifecycle, after the visible layout.
+    requestAnimationFrame(() => {
+        const modal = document.getElementById(modalId);
+        if (modal && modal.style.display !== "none") {
+            window.Ride24Turnstile?.mount(modal.querySelector('[data-ride24-turnstile]'));
+        }
+    });
+}
+
 function openAuth() { 
     document.getElementById("authModal").style.display = "flex"; 
     document.body.style.overflow = "hidden"; 
+    mountLoginVerification("authModal");
 }
 
 function closeAuth() { 
@@ -5059,7 +5070,7 @@ async function loginGoogle() {
 function openPartnerAuth() { 
     document.getElementById("partnerModal").style.display = "flex";
     document.body.style.overflow = "hidden";
-    window.Ride24Turnstile?.mount(document.querySelector('#partnerModal [data-ride24-turnstile]')); 
+    mountLoginVerification("partnerModal"); 
 }
 
 function closePartnerAuth() { 

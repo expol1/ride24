@@ -56,25 +56,38 @@ test('expired or reset token cannot be reused even if the API still exposes it',
  assert.equal(w.Ride24Turnstile.token(el),null);
 });
 
-test('failed script is removed and a new script can be loaded on retry',async()=>{
+test('failed script is removed and automatically loaded again without a click',async()=>{
  const dom=new JSDOM('<div><div data-ride24-turnstile></div></div>',{url:'https://ride24.pl/',runScripts:'outside-only'});
  const w=dom.window, el=w.document.querySelector('[data-ride24-turnstile]');
- // Avoid DOMContentLoaded mounting a second time during the test.
  w.IntersectionObserver=class {observe(){}};
+ const timers=w.setTimeout.bind(w);
+ w.setTimeout=(fn,ms)=>timers(fn,ms===750?0:ms);
  w.eval(source);
  const first=w.Ride24Turnstile.mount(el);
  const script=w.document.querySelector('script[src*="challenges.cloudflare.com"]');
  assert.ok(script);
  script.dispatchEvent(new w.Event('error'));
- assert.equal(await first,null);
- assert.equal(w.document.querySelector('script[src*="challenges.cloudflare.com"]'),null);
- assert.ok(el.parentNode.querySelector('button'));
- const second=w.Ride24Turnstile.mount(el);
+ await new Promise(resolve=>setTimeout(resolve,30));
  const fresh=w.document.querySelector('script[src*="challenges.cloudflare.com"]');
  assert.ok(fresh);assert.notEqual(fresh,script);
  w.turnstile={render(){return 'fresh-widget';},getResponse(){return null;},reset(){}};
  fresh.dispatchEvent(new w.Event('load'));
- assert.equal(await second,'fresh-widget');
+ assert.equal(await first,'fresh-widget');
  assert.equal(el.parentNode.querySelector('button'),null);
+ w.close();
+});
+
+test('already loaded API waits for ready before rendering',async()=>{
+ const dom=new JSDOM('<div data-ride24-turnstile></div>',{url:'https://ride24.pl/',runScripts:'outside-only'});
+ const w=dom.window,el=w.document.querySelector('[data-ride24-turnstile]');
+ w.IntersectionObserver=class {observe(){}};
+ let ready, renders=0;
+ w.turnstile={ready(fn){ready=fn;},render(){renders++;return 'ready-widget';}};
+ w.eval(source);
+ const pending=w.Ride24Turnstile.mount(el);
+ assert.equal(renders,0);
+ ready();
+ assert.equal(await pending,'ready-widget');
+ assert.equal(renders,1);
  w.close();
 });

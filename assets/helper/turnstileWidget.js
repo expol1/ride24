@@ -17,7 +17,20 @@
   }
   function loadApi() {
     if (loading) return loading;
-    if (window.turnstile && window.turnstile.render) return Promise.resolve(window.turnstile);
+    // The global can expose render before Cloudflare has finished initializing.
+    // Always use ready(), including the already-loaded API path.
+    if (window.turnstile && window.turnstile.render) {
+      var readyAttempt = new Promise(function (resolve, reject) {
+        var ts = window.turnstile;
+        if (typeof ts.ready !== "function") { resolve(ts); return; }
+        var timer = setTimeout(function () { reject(new Error("TURNSTILE_READY_TIMEOUT")); }, 15000);
+        try {
+          ts.ready(function () { clearTimeout(timer); resolve(ts); });
+        } catch (err) { clearTimeout(timer); reject(err); }
+      });
+      loading = readyAttempt.then(function (ts) { loading = null; return ts; }, function (err) { loading = null; throw err; });
+      return loading;
+    }
     var attempt = new Promise(function (resolve, reject) {
       var existing = document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]');
       var script = existing || document.createElement("script");
@@ -91,7 +104,8 @@
     if (s.id !== null || s.rendering) return Promise.resolve(s.id);
     s.rendering = true;
     notice(el, lang() === "en" ? "Loading security verification…" : "Ładowanie weryfikacji…", false);
-    return loadApi().then(function (ts) {
+    function render() {
+      return loadApi().then(function (ts) {
       s.id = ts.render(el, {
         sitekey: SITEKEY,
         theme: "light",
@@ -123,6 +137,13 @@
       });
       if (!s.errors && !s.token) notice(el, "", false);
       return s.id;
+      });
+    }
+    return render().catch(function (err) {
+      // A load/render failure is distinct from a failed challenge. Retry
+      // initialization once, as the manual retry button otherwise would.
+      if (window.console) console.warn("Turnstile initialization retry", err && err.message);
+      return new Promise(function (resolve) { setTimeout(resolve, 750); }).then(render);
     }).catch(function (err) {
       el.setAttribute("data-error", String(err && err.message || "TURNSTILE_RENDER_FAILED"));
       failure(el);
