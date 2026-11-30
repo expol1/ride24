@@ -113,3 +113,23 @@ export function kayfleetCatalog(base,pricedQuotes,marginPercent) {
   }
   return catalog;
 }
+
+// Display-only allocation of the supplier's combined delivery fee.
+// Cached supplier location tariffs may explain, but never override, the quote.
+// When they cannot reconcile exactly, retain the authoritative combined line.
+export function kayfleetLocationBreakdown(snapshot, locations, pickupId, dropoffId) {
+  const delivery=snapshot.items.find(x=>x.id==="kayfleet:delivery");
+  if(!delivery || !Array.isArray(locations))return null;
+  const pickup=locations.filter(x=>x.external_id===pickupId);
+  const dropoff=locations.filter(x=>x.external_id===dropoffId);
+  if(pickup.length!==1||dropoff.length!==1)return null;
+  const fee=value=>{
+    if(value===null||value===undefined||value==="")return NaN;
+    const n=Number(value);
+    return Number.isFinite(n)&&n>=0&&Math.abs(n*100-Math.round(n*100))<0.001?Math.round(n*100):NaN;
+  };
+  const a=fee(pickup[0].extra_fee_amount),b=fee(dropoff[0].return_fee_amount);
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a+b!==delivery.partner_cents||a+b<=0)return null;
+  const first=Math.round(delivery.customer_cents*a/(a+b));
+  return {pickup_cents:first,dropoff_cents:delivery.customer_cents-first};
+}
