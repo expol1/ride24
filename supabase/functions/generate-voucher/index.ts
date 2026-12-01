@@ -1,4 +1,4 @@
-import { appendVoucherPricing, validateVoucherPricing } from "../_shared/voucher-booking-items.mjs";
+import { appendVoucherPricing, validateVoucherPricing, voucherBookedServices } from "../_shared/voucher-booking-items.mjs";
 import { caravelVoucherPricing } from "../_shared/caravel-voucher-pricing.mjs";
 import { appendPartnerVoucherNotice } from "../_shared/partner-voucher-notices.mjs";
 import {isCaravelVoucherBooking,isCaravelVoucherAllowed} from "../_shared/caravel-voucher-confirmation-guard.mjs";
@@ -691,6 +691,10 @@ async function createVoucherPdf(
 
   y -= 30;
 
+  // Page 2 only when the booking has extras/services actually ordered.
+  const hasBookedServices = voucherBookedServices(booking.pricing_items_snapshot).length > 0;
+  const BOOKED_SERVICES_NOTE = "Booked extras & services on page 2 / Zamówione dodatki i usługi na stronie 2";
+  let bookedServicesNoted = false;
   if (booking.pickup_payment_partner_currency > 0) {
     page.drawRectangle({
       x: 40,
@@ -721,8 +725,9 @@ async function createVoucherPdf(
       `${booking.pickup_payment_partner_currency.toFixed(2)} ${booking.partner_currency}`,
       { x: 385, y, size: 11, font: bold, color: rgb(0.1, 0.6, 0.1) },
     );
-    if (booking.pricing_items_snapshot) {
-      page.drawText("Price breakdown on following pages / Rozpiska ceny na kolejnych stronach", {x:60,y:y-17,size:8,font,color:textGray});
+    if (hasBookedServices) {
+      page.drawText(BOOKED_SERVICES_NOTE, {x:60,y:y-17,size:8,font,color:textGray});
+      bookedServicesNoted = true;
     }
     y -= 30;
   }
@@ -761,6 +766,9 @@ async function createVoucherPdf(
     booking.partner.emergency_phone,
     y,
   );
+  if (hasBookedServices && !bookedServicesNoted) {
+    page.drawText(BOOKED_SERVICES_NOTE, {x:50,y:y-18,size:8,font,color:textGray});
+  }
 
   page.drawLine({
     start: { x: 50, y: 150 },
