@@ -22,7 +22,7 @@ const PARTNER_DEFAULTS = Object.freeze({
   [CARAVEL_PARTNER_ID]: { hours: 48, zone: "Europe/Athens" },
 });
 
-// IANA zone of the pickup country (wall-clock pickup time). Fallback: Europe/Warsaw.
+// IANA zone of the pickup country (wall-clock pickup time); every active country is listed.
 const COUNTRY_ZONES = Object.freeze({
   greece: "Europe/Athens", cyprus: "Asia/Nicosia", turkey: "Europe/Istanbul", türkiye: "Europe/Istanbul",
   kosovo: "Europe/Belgrade", montenegro: "Europe/Podgorica", albania: "Europe/Tirane", croatia: "Europe/Zagreb",
@@ -30,10 +30,14 @@ const COUNTRY_ZONES = Object.freeze({
   bulgaria: "Europe/Sofia", italy: "Europe/Rome", spain: "Europe/Madrid", portugal: "Europe/Lisbon",
   poland: "Europe/Warsaw", egypt: "Africa/Cairo", tanzania: "Africa/Dar_es_Salaam", oman: "Asia/Muscat",
   georgia: "Asia/Tbilisi", jordan: "Asia/Amman", indonesia: "Asia/Makassar", malta: "Europe/Malta",
+  morocco: "Africa/Casablanca", zanzibar: "Africa/Dar_es_Salaam",
 });
+// Unknown country: never assume Warsaw. UTC+14 is the earliest wall clock on
+// Earth, so the computed lead is never shorter than the real one (fail-safe).
+export const UNKNOWN_COUNTRY_ZONE = "Etc/GMT-14";
 
 export function zoneForCountry(country) {
-  return COUNTRY_ZONES[String(country || "").trim().toLowerCase()] || "Europe/Warsaw";
+  return COUNTRY_ZONES[String(country || "").trim().toLowerCase()] || UNKNOWN_COUNTRY_ZONE;
 }
 
 /** Effective lead time in hours for a partner row ({id, provider_type, min_booking_lead_hours}). */
@@ -66,7 +70,7 @@ function offsetMinutes(zone, ms) {
 export function pickupEpoch(date, time, zone) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) || !/^([01]\d|2[0-3]):[0-5]\d/.test(String(time || ""))) return NaN;
   const wall = Date.parse(`${date}T${String(time).slice(0, 5)}:00Z`);
-  if (!Number.isFinite(wall)) return NaN;
+  if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0, 10) !== date) return NaN;
   let guess = wall - offsetMinutes(zone, wall) * 60000;
   guess = wall - offsetMinutes(zone, guess) * 60000;
   return guess;

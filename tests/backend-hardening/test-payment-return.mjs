@@ -135,7 +135,8 @@ test('Caravel launch hold rejects a signed-in owner BEFORE creating a Stripe che
 
 test('Arvent Checkout explains the balance at pickup using the saved quote and client language',async()=>{
  const deadline=new Date(Date.now()+3600000).toISOString();
- const booking={id,client_id:'owner',provider_type:'api',partners:{api_provider:'arvent_kolaycar'},status:'awaiting_payment',api_quote_id:'quote',payment_deadline:deadline,online_payment_pln:15.19,reservation_code:'R24-TEST'};
+ const booking={id,client_id:'owner',provider_type:'api',start_date:'2027-07-10',pickup_time:'10:00',pickup_location:'Antalya Airport (AYT)',
+  partners:{id:'bf29a373-c464-4cec-87a7-c3218ea1ea51',api_provider:'arvent_kolaycar',provider_type:'api'},status:'awaiting_payment',api_quote_id:'quote',payment_deadline:deadline,online_payment_pln:15.19,reservation_code:'R24-TEST'};
  const quote={id:'quote',booking_id:id,expires_at:deadline};
  const admin={from(table){
    const row={bookings:booking,api_quotes:quote,api_booking_workflows:null}[table];

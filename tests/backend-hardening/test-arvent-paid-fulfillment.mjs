@@ -1,3 +1,4 @@
+import * as bookingLead from '../../supabase/functions/_shared/booking-lead-time.mjs';
 import * as kayfleetContract from '../../supabase/functions/_shared/kayfleet-contract.mjs';
 import * as arventContract from '../../supabase/functions/_shared/arvent-kolaycar-contract.mjs';
 import * as caravelHold from '../../supabase/functions/_shared/caravel-production-hold.mjs';
@@ -190,7 +191,8 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
   const androidBlocked=client==='android'&&!(appVersion>=31);
   const cart={id:'b',partner_id:'p',client_id:'u',status:'awaiting_payment',api_quote_id:'q',
    provider_type:'api',online_payment_pln:35,payment_deadline:new Date(Date.now()+44*60000).toISOString(),
-   partners:{api_provider:'arvent_kolaycar'}};
+   start_date:'2027-07-10',pickup_time:'10:00',pickup_location:'Antalya Airport (AYT)',
+   partners:{id:'bf29a373-c464-4cec-87a7-c3218ea1ea51',api_provider:'arvent_kolaycar',provider_type:'api'}};
   const quote={booking_id:'b',expires_at:cart.payment_deadline,raw_response:{provider_quote_data:{provider:'arvent_kolaycar'}}};
   const admin={auth:{getUser:async()=>({data:{user:{id:'u'}}})},
    from(table){return {writing:false,select(){return this.writing?Promise.resolve({data:[{id:'b'}]}):this;},
@@ -214,7 +216,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
    if(name.includes('payment-return'))return {androidPaymentReturnUrl:(_u,id,kind)=>'https://example.invalid/functions/v1/payment-return?b='+id+'&r='+kind};
    if(name.includes('caravel-production-hold'))return caravelHold;
    if(name.includes('caravel-release'))return {loadCaravelRelease:async()=>{throw Error('Arvent checkout entered Caravel release flow');}};
-   if(name.includes('booking-lead-time'))return {leadTimeAllowed:()=>true};
+   if(name.includes('booking-lead-time'))return bookingLead;
    throw Error('Unexpected import '+name);
   };
   vm.runInNewContext(compiled.outputText,{exports:{},require,Deno:{env:{get:()=>''}},Response,console});

@@ -23,7 +23,9 @@ test("wall-clock pickup in the location's time zone, including DST", () => {
   assert.equal(new Date(lead.pickupEpoch("2026-12-03", "20:00", "Europe/Athens")).toISOString(), "2026-12-03T18:00:00.000Z");
   assert.equal(new Date(lead.pickupEpoch("2027-07-01", "10:00", "Asia/Nicosia")).toISOString(), "2027-07-01T07:00:00.000Z");
   assert.equal(new Date(lead.pickupEpoch("2027-07-01", "10:00", "+03:00")).toISOString(), "2027-07-01T07:00:00.000Z");
-  assert.ok(Number.isNaN(lead.pickupEpoch("2027-02-31", "10:00", "Europe/Athens")) || true);
+  assert.ok(Number.isNaN(lead.pickupEpoch("2027-02-31", "10:00", "Europe/Athens")));
+  assert.ok(Number.isNaN(lead.pickupEpoch("2027-07-01", "25:00", "Europe/Athens")));
+  assert.ok(Number.isNaN(lead.pickupEpoch("", "10:00", "Europe/Athens")));
 });
 
 test("48 h boundary for a local partner (Greece) and Caravel (measured 1 Dec 2026)", () => {
@@ -33,6 +35,24 @@ test("48 h boundary for a local partner (Greece) and Caravel (measured 1 Dec 202
   assert.equal(lead.leadTimeAllowed({ id: CARAVEL, provider_type: "api" }, "Greece", "2026-12-03", "18:00", now), false);
   assert.equal(lead.leadTimeAllowed({ id: CARAVEL, provider_type: "api" }, "Greece", "2026-12-03", "20:00", now), true);
   assert.equal(lead.leadTimeAllowed(AVIA, "Montenegro", "2026-12-01", "21:00", now), true, "instant partner unrestricted");
+});
+
+test("exact boundaries: 48 h allowed, 1 minute less refused; invalid input refused; unknown country is strict", () => {
+  const now = Date.parse("2027-07-01T07:00:00Z"); // 10:00 in Athens (UTC+3)
+  assert.equal(lead.leadTimeAllowed(local, "Greece", "2027-07-03", "10:00", now), true, "exactly 48 h");
+  assert.equal(lead.leadTimeAllowed(local, "Greece", "2027-07-03", "09:59", now), false, "47 h 59 min");
+  assert.equal(lead.leadTimeAllowed({ ...local, min_booking_lead_hours: 0 }, "Greece", "2027-07-01", "10:00", now), true);
+  assert.equal(lead.leadTimeAllowed({ ...local, min_booking_lead_hours: 72 }, "Greece", "2027-07-03", "10:00", now), false);
+  assert.equal(lead.leadTimeAllowed(local, "Greece", "2027-02-31", "10:00", now), false, "invalid date");
+  assert.equal(lead.leadTimeAllowed(local, "Greece", "2027-07-03", "", now), false, "missing time");
+  assert.equal(lead.zoneForCountry("Atlantis"), lead.UNKNOWN_COUNTRY_ZONE);
+  // UTC+14 wall clock is the earliest instant, so an unknown country never gets a shorter lead.
+  assert.ok(lead.pickupEpoch("2027-07-03", "10:00", lead.UNKNOWN_COUNTRY_ZONE) <= lead.pickupEpoch("2027-07-03", "10:00", "Europe/Athens"));
+  for (const c of ["Albania","Bosnia and Herzegovina","Bulgaria","Croatia","Cyprus","Egypt","Georgia","Greece","Italy","Jordan",
+    "Montenegro","Morocco","North Macedonia","Oman","Portugal","Serbia","Spain","Turkey","Zanzibar","Kosovo"])
+    assert.notEqual(lead.zoneForCountry(c), lead.UNKNOWN_COUNTRY_ZONE, c + " must have an explicit zone");
+  // DST: same wall time maps to the correct offset in winter and summer.
+  assert.equal(new Date(lead.pickupEpoch("2027-01-15", "10:00", "Europe/Athens")).toISOString(), "2027-01-15T08:00:00.000Z");
 });
 
 test("WWW mirror (assets/js/booking-lead-time.js) gives identical results", async () => {

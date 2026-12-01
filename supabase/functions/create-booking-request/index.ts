@@ -1166,8 +1166,9 @@ serve(async (req) => {
       return jsonResponse(req,{code:"KAYFLEET_MIN_LEAD_TIME",error:KAYFLEET_MIN_LEAD_MESSAGE.pl,error_en:KAYFLEET_MIN_LEAD_MESSAGE.en},400);
     }
     // Common minimum lead time (partners.min_booking_lead_hours; locals default 48 h).
-    // Fast and Arvent keep their own established checks above/below.
-    if (car.partner.api_provider !== "kayfleet" && !isArventBooking) {
+    // Applies to every partner; Fast/Arvent keep their own supplier checks as well,
+    // so a configured value can only make them stricter, never weaker.
+    {
       const leadHours = effectiveLeadHours(car.partner);
       if (leadHours > 0) {
         const { data: leadLocation } = await admin.from("partner_locations").select("country")
