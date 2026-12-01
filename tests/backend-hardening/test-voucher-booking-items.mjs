@@ -17,7 +17,7 @@ for(const count of [1,20])test(`voucher ${count} extras renders within pages`,as
  const realAdd=pdfDoc.addPage.bind(pdfDoc);const positions=[];
  pdfDoc.addPage=(size)=>{const p=realAdd(size);const draw=p.drawText.bind(p);p.drawText=(text,opts)=>{positions.push({text,...opts});assert.ok(opts.y>=30&&opts.y<=760,`${text} outside vertical bounds`);assert.ok(opts.x+opts.font.widthOfTextAtSize(text,opts.size)<=560.1,`${text} outside width`);draw(text,opts);};return p;};
  appendVoucherPricing({pdfDoc,font,bold,rgb,booking:{reservation_code:'R24-TEST-0001',pricing_items_snapshot:snapshot}});
- assert.ok(pdfDoc.getPageCount()>=2);assert.ok(positions.some(p=>p.text.includes('Do zapłaty')));
+ assert.ok(pdfDoc.getPageCount()>=2);assert.ok(positions.some(p=>p.text.startsWith('BOOKED EXTRAS & SERVICES / ZAMÓWIONE DODATKI I USŁUGI')));assert.ok(!positions.some(p=>/Do zapłaty|PAYMENT DETAILS|Car rental/.test(p.text)));
  if(process.env.PDF_TEST_OUTPUT)await writeFile(`${process.env.PDF_TEST_OUTPUT}/voucher-${count}.pdf`,await pdfDoc.save());
 });
 test('unbroken long names wrap without losing characters',()=>{const font={widthOfTextAtSize:s=>s.length*5};const name='A'.repeat(250);const lines=wrapVoucherText(name,font,10,350);assert.equal(lines.join(''),name);assert.ok(lines.every(x=>x.length<=70));});

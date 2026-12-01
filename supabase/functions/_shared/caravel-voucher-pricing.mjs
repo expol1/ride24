@@ -38,7 +38,7 @@ export function caravelVoucherPricing(booking,quote){
     throw Error("CARAVEL_VOUCHER_FEE_INVALID");
   mandatorySum+=f.amount_minor;
   const label=names[f.type]||[f.label,f.label];
-  items.push({kind:"fee",name_pl:label[0],name_en:label[1],
+  items.push({kind:"fee",fee_type:f.type,name_pl:label[0],name_en:label[1],
     customer_cents:f.amount_minor,partner_cents:f.amount_minor});
  }
  for(const e of bd.extras){
