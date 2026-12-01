@@ -93,6 +93,8 @@ const src = path => readFile(new URL('../supabase/functions/' + path, import.met
 test('search, options, booking and checkout enforce the gate server-side for Premtimi only', async () => {
   const search = await src('search-api/index.ts');
   assert.match(search, /premtimiControlledModeConfigured\(\)/);
+  assert.ok(search.indexOf('if (Deno.env.get("PREMTIMI_CONTROLLED_ACCESS_ENABLED") === "true")') <
+    search.indexOf('premtimi-controlled-access.mjs'), 'no module load or extra work while the mode is off');
   assert.match(search, /verifiedUserId\(admin, req\)/);
   const block = search.slice(search.indexOf('let controlled ='), search.indexOf('controlled = applyLocationFilter'));
   assert.match(block, /\.eq\("partner_id", "510e5ce5-60e7-4c51-82d5-0308bcf9b446"\)/);

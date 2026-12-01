@@ -1043,7 +1043,7 @@ serve(async (req) => {
     // server-named owner admin may see its offers (controlled LIVE booking).
     // Off by default; nobody else, including anonymous users, gets this row set.
     let controlledLocations: unknown[] = [];
-    {
+    if (Deno.env.get("PREMTIMI_CONTROLLED_ACCESS_ENABLED") === "true") {
       const gate = await import("../_shared/premtimi-controlled-access.mjs");
       if (gate.premtimiControlledModeConfigured()) {
         const userId = await gate.verifiedUserId(admin, req);
