@@ -1,3 +1,4 @@
+import { arventCancelBooking as pilotCancel } from "../_shared/pilot-arvent-kolaycar.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {
   authenticatedUser,
@@ -351,7 +352,10 @@ async function cancelAtApi(
       admin,
       booking.partner_id,
     );
-    const response = await cancelProviderBooking(
+    const response = booking.id === "da08b0af-103f-4637-ab72-a2b8946e7458" ? await pilotCancel(credentials, booking.api_booking_reference, {
+        idempotency_key: `ride24:cancel:${booking.id}`,
+        reason: "client_cancelled",
+      }, booking.id) : await cancelProviderBooking(
       booking.partner.api_provider,
       credentials,
       booking.api_booking_reference,

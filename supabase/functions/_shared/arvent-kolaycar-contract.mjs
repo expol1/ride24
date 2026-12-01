@@ -32,87 +32,6 @@ export function supplierData(e) {
   throw Error("PARTNER_API_ERROR:ARVENT_BUSINESS_FAILURE");
  return e.data;
 }
-// Supplier's global catalogue, not a price quote. These names may be shown
-// for discovery, but MUST NEVER become selectable or payable until /extras
-// prices them for the user's exact reservationToken.
-export function arventCatalogRows(response) {
- const data=supplierData(response);
- const rows=Array.isArray(data)?data:
-   record(data)&&Array.isArray(data.extras)?data.extras:
-   record(data)&&Array.isArray(data.items)?data.items:null;
- if(!rows)throw Error("PARTNER_API_ERROR:ARVENT_CATALOG_SHAPE");
- const seen=new Set(),result=[];
- for(const item of rows.slice(0,250)){
-  if(!record(item))continue;
-  const code=str(item.code??item.extraCode??item.extraId,60);
-  const name=str(item.name??item.extraName??item.title??item.description,120);
-  if(!code||!name||name.includes("<")||name.includes(">")||[...name].some(ch=>ch.charCodeAt(0)<32)||seen.has(code))continue;
-  seen.add(code);
-  result.push({code,name});
- }
- return result;
-}
-
-// Offer-level /extras is the only supplier source for availability and prices.
-// These read-only fields are NEVER sufficient to calculate an invoice: the
-// meaning of extraRentalType and the quantity cap still requires certification.
-export function arventOfferExtrasRows(raw) {
- if(raw===null)return [];
- if(!Array.isArray(raw)||raw.length>250)throw Error("PARTNER_API_ERROR:ARVENT_EXTRAS_SHAPE");
- const seen=new Set(),items=[];
- for(const x of raw){
-  if(!record(x))throw Error("PARTNER_API_ERROR:ARVENT_EXTRAS_SHAPE");
-  const code=typeof x.code==="string"?x.code:String(x.code??"");
-  if(!/^[a-zA-Z0-9_-]{1,60}$/.test(code))throw Error("PARTNER_API_ERROR:ARVENT_EXTRAS_DUPLICATE_OR_CODE");
-  if(!code||seen.has(code))throw Error("PARTNER_API_ERROR:ARVENT_EXTRAS_DUPLICATE_OR_CODE");
-  seen.add(code);
-  const name=str(x.name??x.extraName??x.title??x.description,120);
-  // Suppliers may serialize decimal EUR amounts as JSON numbers or strings.
-  // Accept only nonnegative EUR prices exact to 2 decimals; never round an
-  // ambiguous value into a purported supplier quotation.
-  const rawPrice=x.price;
-  const numeric=typeof rawPrice==="number"?rawPrice:
-    typeof rawPrice==="string" && /^(0|[1-9][0-9]{0,5})(?:\.[0-9]{1,2})?$/.test(rawPrice.trim())
-      ? Number(rawPrice.trim()):Number.NaN;
-  const price=Number.isFinite(numeric)&&numeric>=0&&numeric<=100000
-    &&Math.abs(numeric*100-Math.round(numeric*100))<0.00001
-      ? Math.round(numeric*100)/100 : null;
-  items.push({
-   code, name: name && !/[<>]/.test(name) ? name : code,
-   price_eur:price,
-   billing_type:typeof x.extraRentalType==="string"||Number.isInteger(x.extraRentalType)
-    ? str(x.extraRentalType,40):null,
-   quantity_increasable:typeof x.extraQuantityIncreasable==="boolean"?x.extraQuantityIncreasable:null,
-   // Do not invent a supplier maximum when only a boolean "increasable"
-   // is provided. A missing numeric maximum permits one unit, not ten.
-   max_quantity:Number.isInteger(x.extraMaxQuantity??x.maxQuantity)
-      && Number(x.extraMaxQuantity??x.maxQuantity)>=1
-      && Number(x.extraMaxQuantity??x.maxQuantity)<=100
-       ? Number(x.extraMaxQuantity??x.maxQuantity):null,
-   required:x.isRequired===true,
-   kind:"other",
-   booking_confirmed:false
-  });
- }
- return items;
-}
-
-// Verify that the baseline vehicle-only quote may safely continue.
-// A supplier-mandatory add-on not represented in the Ride24 price must
-// NEVER be silently omitted, even though optional extras are still preview-only.
-export function arventAssertVehicleOnlyExtrasSafe(raw) {
- if(raw===null)return;
- if(!Array.isArray(raw))throw Error("PARTNER_API_ERROR:ARVENT_EXTRAS_SHAPE");
- const normalized=arventOfferExtrasRows(raw);
- for(let i=0;i<raw.length;i++){
-  const original=raw[i],option=normalized[i];
-  if(typeof original?.isRequired!=="boolean")
-   throw Error("PARTNER_API_ERROR:ARVENT_REQUIRED_EXTRAS_UNVERIFIED");
-  if(original.isRequired && option.price_eur!==0)
-   throw Error("PARTNER_API_ERROR:ARVENT_REQUIRED_EXTRAS_UNPRICED");
- }
-}
-
 export function arventDate(v) {
  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(str(v,12));
  if(!m)throw Error("PARTNER_API_ERROR:ARVENT_DATE_INVALID");
@@ -228,23 +147,6 @@ export function arventOfferMatchesTerms(x,currency="EUR") {
   &&num(x.totalKMLimit)===0&&num(x.totalPrice)!==null&&x.totalPrice>0
   &&Boolean(str(x.reservationToken,500));
 }
-// Supplier totalPrice already contains oneWayFee.
-export function arventOneWayFee(vehicle, input) {
- const fee=vehicle?.oneWayFee;
- const different=input.pickup_location_id!==input.dropoff_location_id;
- if(!different && (fee==null || fee===0))return 0;
- if(!different || typeof fee!=="number" || !Number.isFinite(fee) || fee<=0 ||
-    fee>vehicle.totalPrice || Math.abs(fee*100-Math.round(fee*100))>1e-6)return null;
- return fee;
-}
-export function arventTermsKey(vehicle) {
- let conditions=vehicle.rentalConditions;
- if(typeof conditions==="string"){try{conditions=JSON.parse(conditions)}catch{return null;}}
- if(!Array.isArray(conditions))return null;
- return JSON.stringify([vehicle.vendorMinimumDriverAge,vehicle.vendorMinimumDrivingLicenseAge,
-   vehicle.personalNumberRequired??null,vehicle.vendorFlightPassRequired??null,
-   conditions.map(c=>[String(c?.conditionCode??""),String(c?.conditionName??"")]).sort()]);
-}
 export function arventOfferRows(e,input) {
  const payload=supplierData(e);
  const data=Array.isArray(payload)?payload:record(payload)&&Array.isArray(payload.vehicles)?payload.vehicles:null;
@@ -255,7 +157,7 @@ export function arventOfferRows(e,input) {
  if(!(days>0&&days<=366))throw Error("PARTNER_API_ERROR:ARVENT_DATES_INVALID");
  const grouped=new Map();
  for(const x of data.slice(0,10000)) {
-  if(!arventOfferMatchesTerms(x,currency)||arventOneWayFee(x,input)===null)continue;
+  if(!arventOfferMatchesTerms(x,currency))continue;
   const total=x.totalPrice;
   const supplierDays=num(x.rentalDuration);
   const billedDays=supplierDays!==null&&Number.isInteger(supplierDays)&&supplierDays>0&&supplierDays<=366
@@ -272,7 +174,6 @@ export function arventOfferRows(e,input) {
     insurance_unverified:false,full_insurance_included:true,insurance_excess_eur:0},
    provider_quote_data:{provider:ARVENT_PROVIDER,
     vehicle_id:id(x.vehicleId),sipp:c.external_id,
-    terms_key:arventTermsKey(x),one_way_fee:arventOneWayFee(x,input),
     total_amount:total,currency,pickup_location_id:input.pickup_location_id,
     dropoff_location_id:input.dropoff_location_id,quote_requires_live_revalidation:true}
   };
@@ -321,21 +222,13 @@ export function arventDateOfBirth(value) {
   throw Error("PARTNER_API_ERROR:ARVENT_BIRTHDAY_INVALID");
  return raw;
 }
-export function arventSavePayload({reservationToken,reference,customer,extras=[],driverCode=/** @type {string|null} */ (null)}) {
+export function arventSavePayload({reservationToken,reference,customer,extras=[]}) {
  if(!/^[0-9a-f-]{36}$/i.test(str(reservationToken,200)))
   throw Error("PARTNER_API_ERROR:ARVENT_TOKEN_REQUIRED");
  if(!str(reference,150)||!record(customer)||!str(customer.name)||!str(customer.surname)
     ||!str(customer.email)||!str(customer.phoneNumber))
   throw Error("PARTNER_API_ERROR:ARVENT_CUSTOMER_INCOMPLETE");
- // One extra code per reservation, bounded quantities. In particular one
- // certified additional driver is the absolute maximum for this integration;
- // a future paid driver must also be independently certified by the supplier.
- const extraCodes=Array.isArray(extras)?extras.map(e=>str(e?.code,60)):[];
- if(!Array.isArray(extras)||extras.length>20||extras.some((e,i)=>
-    !record(e)||!extraCodes[i]||!Number.isInteger(e.piece)
-    ||e.piece<1||e.piece>10
-    ||(extraCodes[i]===driverCode&&e.piece!==1))
-    ||new Set(extraCodes).size!==extraCodes.length)
+ if(!Array.isArray(extras)||extras.some(e=>!record(e)||!str(e.code,200)||!Number.isInteger(e.piece)||e.piece<1))
   throw Error("PARTNER_API_ERROR:ARVENT_EXTRAS_INVALID");
  return {reservationToken,languageCode:"EN",
   customer:{name:str(customer.name),surname:str(customer.surname),phoneNumber:str(customer.phoneNumber,80),
@@ -392,6 +285,6 @@ export function arventLeadTimeAllowed(pickupDate,pickupTime,nowMs=Date.now()) {
  return Number.isFinite(pickup)&&pickup-nowMs>=ARVENT_MIN_LEAD_HOURS*3600000;
 }
 export const ARVENT_MIN_LEAD_MESSAGE=Object.freeze({
- pl:"Rezerwacje Arvent są dostępne najpóźniej 47 godzin przed planowanym odbiorem samochodu. Przy pilnym odbiorze zapytaj Ride24 o dostępność. Rezerwacja wymaga potwierdzenia wypożyczalni.",
- en:"Arvent reservations are available no later than 47 hours before the planned pickup. For urgent pickup, ask Ride24 about availability. The rental company must confirm your request.",
+ pl:"Rezerwacje Arvent są dostępne najpóźniej 47 godzin przed planowanym odbiorem samochodu. Wybierz późniejszy termin.",
+ en:"Arvent reservations are available no later than 47 hours before the planned pickup. Please choose a later date.",
 });
