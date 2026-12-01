@@ -1,3 +1,4 @@
+import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_HOURS,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {isCaravelBooking} from "../_shared/caravel-production-hold.mjs";
 import {loadCaravelRelease, type CaravelRelease} from "../_shared/caravel-release.ts";
@@ -19,6 +20,7 @@ import {
   type ApiVehicleGroup,
 } from "../_shared/partner-api.ts";
 import { searchProvider } from "../_shared/provider-adapters.ts";
+import { sharedCyprusAirportCriteria } from "../_shared/provider-normalization.mjs";
 import { apiPriceTotals, apiQuoteContext, assertApiPricingCompatible } from "../_shared/api-quote-contract.mjs";
 
 type AdminClient = ReturnType<typeof serviceClient>;
@@ -607,7 +609,7 @@ async function searchPartner(
   // Przy innym miejscu zwrotu oferta jest pokazywana tylko wtedy, gdy ten sam
   // partner faktycznie obsługuje wskazaną lokalizację.
   if (!dropoffLocation) return [];
-  await assertApiPricingCompatible(admin, pickupLocation.partner_id);
+  await assertApiPricingCompatible(admin, pickupLocation.partner_id, partner.api_provider || "custom");
 
   const credentials = await loadPartnerCredentials(
     admin,
@@ -771,6 +773,10 @@ async function searchPartner(
       api_pickup_external_id: pickupLocation.external_id || null,
       api_dropoff_external_id: dropoffLocation.external_id || null,
       noCreditCard: true,
+      ...(partner.api_provider === "kayfleet"
+        ? { kayfleet_customer_total_cents: Math.round(finalTotal * 100),
+            kayfleet_partner_total_cents: Math.round(partnerNetTotal * 100) }
+        : {}),
       // AVIA has explicitly waived all holds; other aggregator providers must
       // independently declare noCardHold before the UI may state this.
       noCardHold: partner.api_provider === "renteon_aggregator"
@@ -802,7 +808,7 @@ async function searchPartner(
       features: mergedFeatures,
       mileage_limit: group.mileage_limit ?? carClass.mileage_limit,
       deposit_amount: group.deposit_amount ?? carClass.deposit_amount,
-      min_driver_age: partner.api_provider==="arvent_kolaycar" && typeof group.features?.minimum_driver_age==="number"
+      min_driver_age: ["arvent_kolaycar","kayfleet"].includes(partner.api_provider || "") && typeof group.features?.minimum_driver_age==="number"
         ? Math.max(group.features.minimum_driver_age,Number(carClass.min_driver_age ?? partner.min_driver_age ?? 0))
         : carClass.min_driver_age,
       driver_included: group.driver_included ?? carClass.driver_included,
@@ -818,6 +824,7 @@ async function searchPartner(
         active: true,
         account_status: "active",
         provider_type: "api",
+        ...(partner.api_provider === "kayfleet" ? { api_provider: "kayfleet" } : {}),
         api_enabled: true,
         currency: partnerCurrency,
         min_driver_age: partner.min_driver_age,
@@ -972,8 +979,11 @@ serve(async (req) => {
     const body = await readJsonObject(req) as SearchBody;
     const pickupDate = parseIsoDate(body.pickupDate);
     const returnDate = parseIsoDate(body.returnDate);
-    const pickupCriteria = criteriaFromBody(body, "pickup");
-    const dropoffCriteria = criteriaFromBody(body, "dropoff");
+    // A selected Laima airport UUID is a *public point* identity, not a
+    // restriction to Laima's partner. Fast Rent uses the same canonical public
+    // LCA/PFO names and its own external KayFleet location IDs.
+    const pickupCriteria = sharedCyprusAirportCriteria(criteriaFromBody(body, "pickup"));
+    const dropoffCriteria = sharedCyprusAirportCriteria(criteriaFromBody(body, "dropoff"));
     if (!hasLocationCriteria(pickupCriteria)) {
       throw new Error("Brak lokalizacji");
     }
@@ -1053,15 +1063,45 @@ serve(async (req) => {
       }
     }
 
-    // Avoid generating external API quotes for durations below the partner's minimum.
-    for (const [partnerId, location] of uniquePartners) {
-      if (!meetsMinimumRental(duration, location.partners.min_rental_days)) {
-        uniquePartners.delete(partnerId);
-      }
-    }
     const quoteBudget: QuoteBudget = { remaining: MAX_RESULTS_PER_SEARCH };
     const providerErrors: Array<{ partner_id: string; code: string }> = [];
     const unavailableNotices: Record<string, unknown>[] = [];
+    // FAST requires at least 48 actual hours before pickup, in Cyprus time.
+    for (const [partnerId,location] of uniquePartners) {
+      if(location.partners.api_provider!=="kayfleet" || kayfleetLeadTimeAllowed(pickupDate.text,pickupTime))continue;
+      uniquePartners.delete(partnerId);
+      try {
+        const dropoff=await resolveDropoffLocation(admin,partnerId,location,pickupCriteria,dropoffCriteria);
+        if(dropoff?.external_id&&location.external_id) unavailableNotices.push({
+          partner_id:partnerId,provider:"kayfleet",reasons:["min_lead_time"],
+          min_lead_hours:KAYFLEET_MIN_LEAD_HOURS,message_pl:KAYFLEET_MIN_LEAD_MESSAGE.pl,message_en:KAYFLEET_MIN_LEAD_MESSAGE.en,
+        });
+      } catch(error) {providerErrors.push({partner_id:partnerId,code:providerErrorCode(error)});}
+    }
+    // Avoid generating external API quotes below the partner's minimum.
+    // Fast Rent can explain the minimum even if another provider has offers.
+    for (const [partnerId, location] of uniquePartners) {
+      if (!meetsMinimumRental(duration, location.partners.min_rental_days)) {
+        uniquePartners.delete(partnerId);
+        if (location.partners.api_provider === "kayfleet") {
+          try {
+            const dropoff = await resolveDropoffLocation(
+              admin, partnerId, location, pickupCriteria, dropoffCriteria,
+            );
+            if (dropoff?.external_id && location.external_id) {
+              unavailableNotices.push({
+                partner_id: partnerId,
+                provider: "kayfleet",
+                reasons: ["min_rental_days"],
+                min_rental_days: Number(location.partners.min_rental_days),
+              });
+            }
+          } catch (error) {
+            providerErrors.push({ partner_id: partnerId, code: providerErrorCode(error) });
+          }
+        }
+      }
+    }
     // Arvent sells only >= 47h before pickup: explain instead of showing nothing.
     for (const [partnerId, location] of uniquePartners) {
       if (location.partners.api_provider === "arvent_kolaycar"

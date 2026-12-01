@@ -1,3 +1,4 @@
+import * as kayfleetContract from '../../supabase/functions/_shared/kayfleet-contract.mjs';
 import * as arventContract from '../../supabase/functions/_shared/arvent-kolaycar-contract.mjs';
 import * as arventPricing from '../../supabase/functions/_shared/arvent-extras-pricing.mjs';
 import * as normalization from '../../supabase/functions/_shared/provider-normalization.mjs';
@@ -37,7 +38,7 @@ function adapters() {
   const transport={endpointFor:()=>'/reservations',sanitizePartnerPayload:x=>x,
     partnerApiRequest:async(_credentials,path,request)=>{requests.push({path,...request});return {id:'external-1',status:'pending'};}};
   const aggregator={aggregatorTest:async()=>({ok:true}),aggregatorLocations:async()=>[],aggregatorGroups:async()=>[],aggregatorAvailability:async()=>[],aggregatorBook:async()=>({}),aggregatorStatus:async()=>({}),aggregatorCancel:async()=>({})};
-  const sandbox={exports:{},require:name=>name.includes('partner-api')?transport:name.includes('ride24-security')?{}:name.includes('renteon-aggregator')?aggregator:name.includes('arvent-kolaycar-contract')?arventContract:name.includes('arvent-kolaycar')?{}:name.includes('caravel-paid-fulfillment')?{cancelCaravelBooking:async()=>{throw Error('Caravel cancel must not run for other providers');}}:(()=>{throw Error(name)})(),
+  const sandbox={exports:{},require:name=>name.includes('partner-api')?transport:name.includes('ride24-security')?{}:name.includes('renteon-aggregator')?aggregator:name.includes('kayfleet-contract')?kayfleetContract:name.includes('arvent-kolaycar-contract')?arventContract:name.includes('arvent-kolaycar')?{}:name.includes('caravel-paid-fulfillment')?{cancelCaravelBooking:async()=>{throw Error('Caravel cancel must not run for other providers');}}:(()=>{throw Error(name)})(),
     URL,URLSearchParams,TextEncoder,TextDecoder,crypto,console};
   vm.runInNewContext(adapterCode,sandbox);
   return {requests,...sandbox.exports};
@@ -110,12 +111,14 @@ function setup() {
       if(specifier.startsWith('npm:stripe'))return {default:class Stripe {}};
       if(specifier.includes('provider-normalization'))return normalization;
       if(specifier.includes('api-booking-options.ts'))return {makeApiBookingOptions:()=>{throw Error('Unexpected provider options call');}};
+      if(specifier.includes('kayfleet-booking-options.ts'))return {makeKayfleetBookingOptions:()=>{throw Error('KayFleet must not run for other partners');}};
       if(specifier.includes('api-readiness'))return readiness;
       if(specifier.includes('arvent-extras-pricing.mjs'))return arventPricing;
       if(specifier.includes('api-quote-contract'))return contract;
       if(specifier.includes('booking-options.mjs'))return options;
       if(specifier.includes('driver-age.mjs'))return driverAge;
       if(specifier.includes('arvent-driver-eligibility.mjs'))return arventLicense;
+      if(specifier.includes('kayfleet-contract'))return kayfleetContract;
       if(specifier.includes('arvent-kolaycar-contract'))return arventContract;
       if(specifier.includes('caravel-production-hold.mjs'))return caravelHold;
       // Caravel release gate stays closed in these generic harnesses (production today).

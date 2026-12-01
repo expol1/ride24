@@ -26,6 +26,20 @@ export function canonicalApiLocation(location) {
   return { ...location, display_name: `${base} (${iata})` };
 }
 
+// Supplier-specific location UUIDs must never hide other providers serving
+// the same Ride24 canonical airport. All other UUID matching stays unchanged.
+export function sharedCyprusAirportCriteria(criteria) {
+  const name=String(criteria?.locationName||"").trim();
+  const country=String(criteria?.country||"").trim().toLowerCase();
+  const city=String(criteria?.city||"").trim();
+  const type=String(criteria?.type||"").trim().toLowerCase();
+  const matched=(name==="Larnaca Airport (LCA)" && city==="Larnaca")
+    ||(name==="Paphos Airport (PFO)" && city==="Paphos");
+  if(country==="cyprus" && type==="airport" && matched)
+    return {...criteria,id:""};
+  return criteria;
+}
+
 // Missing values do not erase verified metadata. Zero/false remain meaningful.
 export function preserveKnownFields(next, previous, fields) {
   const result = { ...next };

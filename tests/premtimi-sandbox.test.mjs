@@ -66,6 +66,7 @@ test('period totals and identifiers survive search normalization, unavailable of
   assert.equal(rows.length,1);
   assert.equal(rows[0].external_id,'golf');
   assert.equal(rows[0].class_code,'B');
+  assert.equal(rows[0].example_model,'Golf');
   assert.equal(rows[0].image,null);
   assert.equal(rows[0].public_price_total,83.98);
   assert.equal(rows[0].provider_quote_data.border,'regional');
@@ -88,4 +89,17 @@ test('real birth date and licence anniversary are validated at pickup, documents
   assert.throws(()=>bookingRequest({...input,acceptedTotal:101}),/PRICE_ACCEPTANCE_REQUIRED/);
   assert.throws(()=>bookingRequest({...input,children:[{age_months:30}]}),/CHILD_SEAT_COUNT/);
   assert.throws(()=>bookingRequest({...input,extras:[{code:'additional_driver',quantity:1}]}),/ADDITIONAL_DRIVER_REQUIRED/);
+});
+
+import {allowedPremtimiRoute} from '../supabase/functions/_shared/premtimi-catalog.mjs';
+test('only approved domestic city and bus station round trips allow different points', () => {
+  const locations = [
+    {id:1,country:'XK',name:'Prishtina International Airport',airport:true},
+    {id:2,country:'XK',name:'Pristina',airport:false},
+    {id:3,country:'XK',name:'Prishtina Bus Station',airport:false},
+    {id:4,country:'AL',name:'Pristina',airport:false},
+    {id:5,country:'XK',name:'Other',airport:false}
+  ];
+  for (const [from,to] of [[2,3],[3,2],[1,1]]) assert.equal(allowedPremtimiRoute(locations,String(from),to),true);
+  for (const [from,to] of [[1,2],[3,1],[4,3],[3,5],[6,6]]) assert.equal(allowedPremtimiRoute(locations,from,to),false);
 });

@@ -66,3 +66,31 @@ for (const [status,expected] of [['confirmed','confirmed'],['rejected','refund_p
       notice:Number(expected==='refund_pending')});
   });
 }
+
+test('city returns keep the quoted rental and included insurance, and reject a selected one-way fee', async () => {
+  const locations = [{id:2, name:'Pristina', country:'XK', airport:false},
+    {id:5, name:'Prishtina Bus Station', country:'XK', airport:false},
+    {id:1, name:'Prishtina International Airport', country:'XK', airport:true}];
+  for (const [from,to] of [[2,5],[5,2],[1,5],[2,1]]) {
+    const name = id => locations.find(row => row.id === id).name;
+    const context = {...query,pickupName:name(from),returnName:name(to)};
+    const quote = {...searchQuote,pickup_location_external_id:String(from),dropoff_location_external_id:String(to),
+      raw_response:{ride24_context:apiQuoteContext(context)}};
+    let saved;
+    const admin={rpc:async()=>({data:0}),from(){return {select(){return this;},eq(){return this;},
+      limit:async()=>({data:[]}),maybeSingle:async()=>({data:quote}),insert(row){saved=row;return this;},single:async()=>({data:{id:'derived'}})};}};
+    const args={admin,user:{id:'user'},car:{partner_id:partnerId,id:'g'},ages:[30],
+      exchangeRate:async()=>4,api:{...api,locations:async()=>({data:locations})},
+      body:{...body,pickup_location:name(from),return_location:name(to),extras:[],additional_driver_id:null}};
+    if (from===1 || to===1) {
+      await assert.rejects(premtimiOptions(args));
+      assert.equal(saved,undefined);
+      continue;
+    }
+    const result=await premtimiOptions(args);
+    assert.equal(result.pricing.partner_cents,22397);
+    assert.equal(saved.raw_response.premtimi.query.return_location,to);
+    assert.equal(result.catalog.some(x=>x.code==='return_to_a_different_location'),false);
+    await assert.rejects(premtimiOptions({...args,body:{...args.body,extras:[{id:'return_to_a_different_location',quantity:1}]}}));
+  }
+});

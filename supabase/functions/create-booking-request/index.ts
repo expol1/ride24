@@ -1,3 +1,4 @@
+import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
 import { driverAgeAllowed, driverAgeLimits } from "../_shared/driver-age.mjs";
 import { arventLicenseYears } from "../_shared/arvent-driver-eligibility.mjs";
 import { arventLeadTimeAllowed, ARVENT_MIN_LEAD_MESSAGE } from "../_shared/arvent-kolaycar-contract.mjs";
@@ -1159,6 +1160,9 @@ serve(async (req) => {
       }
     }
     // Arvent reservations require the main driver's first name AND surname.
+    if(car.partner.api_provider==="kayfleet" && !kayfleetLeadTimeAllowed(startDate.text,pickupTime)) {
+      return jsonResponse(req,{code:"KAYFLEET_MIN_LEAD_TIME",error:KAYFLEET_MIN_LEAD_MESSAGE.pl,error_en:KAYFLEET_MIN_LEAD_MESSAGE.en},400);
+    }
     // Arvent: at least 47 hours between now and pickup (Turkey time).
     if (isArventBooking && !arventLeadTimeAllowed(startDate.text, pickupTime)) {
       return jsonResponse(req, {
@@ -1212,7 +1216,7 @@ serve(async (req) => {
       }
 
       if(body.pricing_version!==2) assertApiRequestedOptions(body);
-      await assertApiPricingCompatible(admin, car.partner_id);
+      await assertApiPricingCompatible(admin, car.partner_id, car.partner.api_provider || "custom");
       quoteClaim = await claimApiQuote(
         admin,
         body.api_quote_id,

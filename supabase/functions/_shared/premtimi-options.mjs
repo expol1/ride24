@@ -1,7 +1,7 @@
 import {apiPriceTotals,assertApiQuoteContext,assertApiPricingCompatible} from './api-quote-contract.mjs';
 import {BookingOptionsError,priceFingerprint} from './booking-options.mjs';
 import {arventOptionsSnapshot} from './arvent-extras-pricing.mjs';
-import {shopTime} from './premtimi-catalog.mjs';
+import {allowedPremtimiRoute,shopTime} from './premtimi-catalog.mjs';
 import {supplierTotal} from './premtimi-sandbox.mjs';
 
 const labels={roof_box:['Bagażnik dachowy','Roof box'],child_seat:['Fotelik dziecięcy','Child seat'],
@@ -19,7 +19,9 @@ export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate
     Number(q.partner_discount_percent)!==0) throw invalid();
   assertApiQuoteContext(q.raw_response,body);
   const border=body.premtimi_border??'none';
-  if(!borders.includes(border) || q.pickup_location_external_id!==q.dropoff_location_external_id) throw invalid();
+  if(!borders.includes(border)) throw invalid();
+  if(q.pickup_location_external_id!==q.dropoff_location_external_id &&
+    !allowedPremtimiRoute((await api.locations()).data,q.pickup_location_external_id,q.dropoff_location_external_id)) throw invalid();
   const query={pickup_at:shopTime(q.start_date,body.pickup_time),return_at:shopTime(q.end_date,body.return_time),
     pickup_location:Number(q.pickup_location_external_id),return_location:Number(q.dropoff_location_external_id),border};
   const [response,catalogue,loyalty,rate]=await Promise.all([api.offers(query),api.extras(),

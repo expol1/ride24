@@ -134,7 +134,17 @@ test("admin panel stays AVIA-simple: one provider option + one provider-only pan
   assert.doesNotMatch(panel, /<button/i, "no extra technical buttons");
   const footer = html.slice(html.indexOf('<button onclick="closeApiPartnerModal()" class="btn-danger">Zamknij</button>'),
     html.indexOf('<button onclick="saveApiConfiguration()" class="btn-primary">'));
-  assert.equal((footer.match(/<button/g) || []).length, 5, "same footer buttons as before");
+  // Arvent has one provider-only emergency control. It must remain hidden
+  // for Caravel and must not alter Caravel's original five footer controls.
+  const arventButton = footer.match(/<button id="arvent-revoke-cert-btn"[^>]*>[^<]*<\/button>/g) || [];
+  assert.equal(arventButton.length, 1, "exactly one Arvent-only control");
+  assert.match(arventButton[0], /style="display:none"/);
+  assert.match(arventButton[0], /onclick="revokeArventCertification\(\)"/);
+  assert.match(html, /getElementById\("arvent-revoke-cert-btn"\)\.style\.display\s*=\s*config\.provider === "arvent_kolaycar" \? "" : "none"/);
+  const caravelFooter = footer.replace(arventButton[0], "");
+  const handlers = [...caravelFooter.matchAll(/<button onclick="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(handlers, ["closeApiPartnerModal()", "testApiConnection()", "syncApiPartner()", "activateApiPartner()", "deactivateApiPartner()"]);
+  assert.equal((caravelFooter.match(/<button/g) || []).length, 5, "same footer buttons for Caravel");
   assert.equal((html.match(/caravel/gi) || []).length < 40, true);
   assert.doesNotMatch(html, /onclick="[^"]*[Cc]aravel/, "no Caravel-specific click handlers");
   const api = readFileSync(new URL("../supabase/functions/api-partner-admin/index.ts", import.meta.url), "utf8");

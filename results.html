@@ -642,6 +642,10 @@ let query = db
             )
         )
     `)
+    // Fast Rent/KayFleet is an API-only catalog. Its stored group rows carry
+    // public_price=0 as non-sellable metadata; cards must ONLY come from a
+    // supplier-verified search-api quote, never from this local SQL list.
+    .neq('partner_id', '776e8e67-0d41-4349-801c-f48fecfdc1d5')
     .eq('active', true)
     .eq('partners.active', true)
     .eq('partners.account_status', 'active') 
@@ -831,6 +835,49 @@ let query = db
                     container.before(notice);
                 }
 
+                document.getElementById("kayfleet-lead-notice")?.remove();
+                const fastLead = apiUnavailable.find(n=>n?.provider==="kayfleet" && n.reasons?.includes("min_lead_time"));
+                if(fastLead){
+                    const notice=document.createElement("div");
+                    notice.id="kayfleet-lead-notice";notice.setAttribute("role","status");
+                    notice.style.cssText="padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    notice.textContent=initialLang==="en"? "Some offers require at least 48 hours' advance notice. Choose a later pickup date and time.":"Część ofert wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.";
+                    const link=document.createElement("a");link.href="index.html";
+                    link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
+                }
+                // A short rental is a restriction, not a supplier inventory failure.
+                document.getElementById("kayfleet-minimum-notice")?.remove();
+                const fastMinimum = apiUnavailable.find(n =>
+                    n?.provider === "kayfleet" && Array.isArray(n.reasons) &&
+                    n.reasons.includes("min_rental_days") &&
+                    Number.isInteger(n.min_rental_days) && n.min_rental_days > 1 &&
+                    n.min_rental_days <= 366 &&
+                    !window.Ride24RentalDuration.meetsMinimum(duration, n.min_rental_days));
+                if (fastMinimum) {
+                    const minimum = fastMinimum.min_rental_days;
+                    const newReturnDate = window.Ride24RentalDuration.earliestReturnDate(
+                        filters.pickup_date, filters.pickup_time || "10:00",
+                        filters.drop_time || "10:00", minimum);
+                    const notice = document.createElement("div");
+                    notice.id = "kayfleet-minimum-notice";
+                    notice.setAttribute("role", "status");
+                    notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    const description = document.createElement("p");
+                    description.textContent = initialLang === "en"
+                        ? "Some offers require at least " + minimum + " full rental days. Extend your rental to check them. New return date: " + newReturnDate
+                        : "Część ofert wymaga minimum " + minimum + " pełnych dób wynajmu. Wydłuż okres, aby je sprawdzić. Nowa data zwrotu: " + newReturnDate;
+                    const adjust = document.createElement("button");
+                    adjust.type = "button";
+                    adjust.textContent = initialLang === "en" ? "Adjust date and search" : "Dostosuj datę i wyszukaj";
+                    adjust.style.cssText = "padding:10px 16px;border:0;border-radius:8px;background:#76c900;color:#15390a;font-weight:700;cursor:pointer";
+                    adjust.addEventListener("click", () => {
+                        localStorage.setItem("searchParams", JSON.stringify({...filters, drop_date: newReturnDate}));
+                        window.location.reload();
+                    });
+                    notice.append(description, adjust);
+                    container.before(notice);
+                }
+
                 // --- 🚀 KROK 4: ANALITYKA ---
                 console.log("SEARCH_LOG:", {
                     query: loc.name,
@@ -850,7 +897,7 @@ let query = db
                 const resultPricing = window.Ride24ResultPricing;
                 const selectedPickupName = String(loc.location_name || loc.name || "").trim();
                 const locationFeesByCar = new Map(cars.map(car => {
-                    if (car.partners?.api_provider === "caravel") return [car, 0];
+                    if (["caravel", "kayfleet"].includes(car.partners?.api_provider)) return [car, 0];
                     const fees = resultPricing.selectedLocationFees(
                         car, selectedPickupName, returnLocationName, returnLocationRowsByPartner, duration.billedDays
                     );
@@ -863,6 +910,9 @@ let query = db
                     const cm = Number(car.features?.caravel_customer_total_minor);
                     if (car.partners?.api_provider === "caravel" && Number.isSafeInteger(cm) && cm > 0)
                         return cm / 100 / days;
+                    const kayfleetExact = Number(car.features?.kayfleet_customer_total_cents);
+                    if (car.partners?.api_provider === "kayfleet" && Number.isSafeInteger(kayfleetExact) && kayfleetExact > 0)
+                        return kayfleetExact / 100 / days;
                     if (car.arvent_period_price) return car.arvent_period_price.total / days;
                     const pickupMonth = new Date(filters.pickup_date + "T00:00:00Z").getUTCMonth() + 1;
                     let publicPrice = Number(car.public_price) || 0;
@@ -931,7 +981,7 @@ let query = db
 
                     container.innerHTML = `
                         <div style="text-align:center; color:white; padding:50px; background: rgba(0,0,0,0.4); border-radius: 16px; border: 1px solid rgba(255,255,255,0.1);">
-                            <h3 style="font-size: 24px; margin-bottom: 10px;">${apiSearchIncomplete ? "Nie udało się potwierdzić dostępności w:" : "Brak dostępnych aut w:"} ${escapeHtmlValue(loc.name)}</h3>
+                            <h3 style="font-size: 24px; margin-bottom: 10px;">${fastLead ? (lang === "en" ? "Choose a later pickup in:" : "Wybierz późniejszy odbiór w:") : fastMinimum ? (lang === "en" ? "Extend your rental period in:" : "Wydłuż okres wynajmu w:") : apiSearchIncomplete ? "Nie udało się potwierdzić dostępności w:" : "Brak dostępnych aut w:"} ${escapeHtmlValue(loc.name)}</h3>
                             <p style="color: #94A3B8; font-size: 16px; margin-bottom: 20px;">${suggestion}</p>
                             <a href="index.html" style="color: var(--blue); font-weight: 700; text-decoration: underline;">Wróć i zmień lokalizację</a>
                         </div>`;
@@ -1042,14 +1092,14 @@ const displayTotal = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-US', {
                     const transmissionRaw = (car.transmission || '').toUpperCase();
                     
                     const feat = {
-                        seats: car.seats ?? fallbackFeat.seats,
+                        seats: car.seats ?? (car.partners?.api_provider === "kayfleet" ? "—" : fallbackFeat.seats),
                         // Caravel: a missing bag count is shown as "—", never a class guess.
-                        bags: car.bags ?? (car.partners?.api_provider === 'caravel' ? '—' : fallbackFeat.bags),
+                        bags: car.bags ?? (["caravel", "kayfleet"].includes(car.partners?.api_provider) ? '—' : fallbackFeat.bags),
                         trans: transmissionRaw 
                             ? (['A', 'AUTO', 'AUTOMATIC'].includes(transmissionRaw) 
                                 ? (lang === 'pl' ? 'Automatyczna' : 'Automatic') 
                                 : (lang === 'pl' ? 'Manualna' : 'Manual'))
-                            : fallbackFeat.trans
+                            : (car.partners?.api_provider === "kayfleet" ? "—" : fallbackFeat.trans)
                     };
 
                     // 🌍 3️⃣ JĘZYK - Tłumaczenie detali w locie
@@ -1143,8 +1193,19 @@ const displayTotal = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-US', {
                         : "";
                     const imageLoading = index < 2 ? "eager" : "lazy";
                     const safeCarCode = escapeHtmlValue(car.class_code || classLetter);
-                    const safeCarTitle = escapeHtmlValue((car.arvent_period_price && car.example_model) || car.description || car.example_model || car.model || car.class_code || "Car");
+                    const kayfleetTitle = car.partners?.api_provider === "kayfleet"
+                        ? (car.example_model || car.model || (lang === "pl" ? car.features?.kayfleet_category_name_pl : car.features?.kayfleet_category_name_en))
+                        : null;
+                    const safeCarTitle = escapeHtmlValue(
+                        (typeof kayfleetTitle === "string" && kayfleetTitle.length < 90 ? kayfleetTitle : null)
+                        || (car.arvent_period_price && car.example_model)
+                        || car.description || car.example_model || car.model || car.class_code || "Car");
                     const safeCurrency = escapeHtmlValue(carCurrency);
+                    const classNamesKayfleetPl = { A:"Ekonomiczny", B:"Kompakt", C:"Sedan", D:"SUV", E:"Premium", F:"Van / rodzinny" };
+                    const classBadgeLabel = car.partners?.api_provider === "kayfleet" && lang === "pl"
+                        ? (classNamesKayfleetPl[classLetter] || "Auto")
+                        : (classLetter === "0" ? (lang === "pl" ? "Skutery / ATV" : "Scooters / ATV")
+                            : (car.arvent_period_price && classLetter === "F" ? "Van / Family" : classNames[classLetter] || "Auto"));
 
                     row.innerHTML = `
 <div class="car-img-box">
@@ -1154,14 +1215,16 @@ const displayTotal = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-US', {
 <div class="car-details-box">
     <h2 class="car-title">
     ${safeCarTitle}
-    <span>${lang === 'pl' ? 'lub podobny' : 'or similar'}</span>
+    <span>${car.partners?.api_provider === "kayfleet" && car.features?.kayfleet_example_illustrative === true
+        ? (lang === 'pl' ? 'przykład klasy · zdjęcie poglądowe' : 'class example · illustrative image')
+        : (lang === 'pl' ? 'lub podobny' : 'or similar')}</span>
     ${driverBadge}
 </h2>
 
     <div class="class-badge-box" style="background-color: ${bc.bg}; border-color: ${bc.border};">
         <span class="class-letter" style="color: ${bc.color};">${classLetter}</span>
         <span class="class-name-small" style="color: ${bc.color}; opacity: 0.9;">
-            ${classLetter === '0' ? (lang === 'pl' ? 'Skutery / ATV' : 'Scooters / ATV') : (car.arvent_period_price && classLetter === 'F' ? 'Van / Family' : classNames[classLetter] || 'Auto')}
+            ${escapeHtmlValue(classBadgeLabel)}
         </span>
     </div>
 

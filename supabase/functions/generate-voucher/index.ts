@@ -1,7 +1,8 @@
-import { appendVoucherPricing, validateVoucherPricing } from "../_shared/voucher-booking-items.mjs";
+import { appendVoucherPricing, validateVoucherPricing, voucherBookedServices } from "../_shared/voucher-booking-items.mjs";
 import { caravelVoucherPricing } from "../_shared/caravel-voucher-pricing.mjs";
 import { appendPartnerVoucherNotice } from "../_shared/partner-voucher-notices.mjs";
 import {isCaravelVoucherBooking,isCaravelVoucherAllowed} from "../_shared/caravel-voucher-confirmation-guard.mjs";
+import { voucherSupplierReference, kayfleetVoucherPricing } from "../_shared/voucher-supplier-reference.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {
   corsHeaders,
@@ -23,6 +24,7 @@ type AdminClient = ReturnType<typeof serviceClient>;
 
 type RequestBody = {
   booking_id?: unknown;
+  regeneration_token?: unknown;
 };
 
 type ClientRelation = {
@@ -87,6 +89,9 @@ type BookingRow = {
   online_payment_pln: number;
   partner_currency: string;
   api_booking_reference: string | null;
+  // Partner booking number shown to the customer (never a technical UUID
+  // for FAST/KayFleet). api_booking_reference stays internal.
+  supplier_display_reference: string | null;
   client: ClientRelation;
   partner: PartnerRelation;
   carClass: CarClassRelation;
@@ -320,6 +325,7 @@ function normalizeBooking(value: unknown): BookingRow | null {
     online_payment_pln: finiteNonNegative(value.online_payment_pln) ?? 0,
     partner_currency: partnerCurrency,
     api_booking_reference: cleanText(value.api_booking_reference, 120) || null,
+    supplier_display_reference: cleanText(value.api_booking_reference, 120) || null,
     client: normalizeClient(value.profiles),
     partner,
     carClass: normalizeCarClass(value.car_classes),
@@ -549,16 +555,17 @@ async function createVoucherPdf(
     },
   );
 
-  if (booking.api_booking_reference) {
+  const supplierDisplayRef = booking.supplier_display_reference;
+  if (supplierDisplayRef) {
     // The partner's booking number must be readable in full (e.g. a 36-character
     // Caravel UUID): label on one line, the complete reference on the next.
-    const supplierRef = `Supplier ref / Nr wypożyczalni: ${booking.api_booking_reference}`;
+    const supplierRef = `Supplier ref / Nr wypożyczalni: ${supplierDisplayRef}`;
     if (font.widthOfTextAtSize(supplierRef, 9) <= 280) {
       page.drawText(supplierRef, {x: 300, y: 714, size: 9, font, color: rgb(0.88, 0.92, 0.97)});
     } else {
       page.drawText("Supplier ref / Nr wypożyczalni:", {x: 300, y: 718, size: 9, font, color: rgb(0.88, 0.92, 0.97)});
-      const refSize = font.widthOfTextAtSize(booking.api_booking_reference, 9) <= 280 ? 9 : 8;
-      page.drawText(fitText(font, booking.api_booking_reference, refSize, 285), {
+      const refSize = font.widthOfTextAtSize(supplierDisplayRef, 9) <= 280 ? 9 : 8;
+      page.drawText(fitText(font, supplierDisplayRef, refSize, 285), {
         x: 300, y: 706, size: refSize, font: bold, color: rgb(1, 1, 1),
       });
     }
@@ -684,6 +691,10 @@ async function createVoucherPdf(
 
   y -= 30;
 
+  // Page 2 only when the booking has extras/services actually ordered.
+  const hasBookedServices = voucherBookedServices(booking.pricing_items_snapshot).length > 0;
+  const BOOKED_SERVICES_NOTE = "Booked extras & services on page 2 / Zamówione dodatki i usługi na stronie 2";
+  let bookedServicesNoted = false;
   if (booking.pickup_payment_partner_currency > 0) {
     page.drawRectangle({
       x: 40,
@@ -714,8 +725,9 @@ async function createVoucherPdf(
       `${booking.pickup_payment_partner_currency.toFixed(2)} ${booking.partner_currency}`,
       { x: 385, y, size: 11, font: bold, color: rgb(0.1, 0.6, 0.1) },
     );
-    if (booking.pricing_items_snapshot) {
-      page.drawText("Price breakdown on following pages / Rozpiska ceny na kolejnych stronach", {x:60,y:y-17,size:8,font,color:textGray});
+    if (hasBookedServices) {
+      page.drawText(BOOKED_SERVICES_NOTE, {x:60,y:y-17,size:8,font,color:textGray});
+      bookedServicesNoted = true;
     }
     y -= 30;
   }
@@ -754,6 +766,9 @@ async function createVoucherPdf(
     booking.partner.emergency_phone,
     y,
   );
+  if (hasBookedServices && !bookedServicesNoted) {
+    page.drawText(BOOKED_SERVICES_NOTE, {x:50,y:y-18,size:8,font,color:textGray});
+  }
 
   page.drawLine({
     start: { x: 50, y: 150 },
@@ -904,6 +919,19 @@ async function loadBooking(
 
   if (error) throw new Error("VOUCHER_BOOKING_LOOKUP_FAILED");
   const booked=normalizeBooking(data);
+  if(booked?.api_provider==="kayfleet") {
+    const {data:w,error:we}=await admin.from("api_booking_workflows")
+      .select("provider_reference,provider_response").eq("booking_id",booked.id).maybeSingle();
+    if(we) throw new Error("VOUCHER_SUPPLIER_REFERENCE_LOOKUP_FAILED");
+    booked.supplier_display_reference=w&&w.provider_reference===booked.api_booking_reference
+      ? voucherSupplierReference({provider:"kayfleet",apiBookingReference:booked.api_booking_reference,
+          providerResponse:w.provider_response})
+      : null;
+    // Seats/boosters: booked names and quantities, one combined amount.
+    if(w&&w.provider_reference===booked.api_booking_reference)
+      booked.pricing_items_snapshot=validateVoucherPricing(kayfleetVoucherPricing(
+        booked.pricing_items_snapshot,w.provider_response,booked.api_booking_reference));
+  }
   if(booked?.api_provider==="caravel" && !booked.pricing_items_snapshot) {
     if(!booked.api_quote_id) throw new Error("CARAVEL_VOUCHER_QUOTE_NOT_FOUND");
     const {data:q,error:qe}=await admin.from("api_quotes")
@@ -1036,6 +1064,56 @@ async function markVoucherError(
   if (error) console.error("generate-voucher error status write failed");
 }
 
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function consumeRegenerationToken(
+  admin: AdminClient,
+  bookingId: string,
+  token: unknown,
+): Promise<boolean> {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return false;
+  const { data, error } = await admin
+    .from("voucher_regeneration_requests")
+    .update({ consumed_at: new Date().toISOString() })
+    .eq("booking_id", bookingId)
+    .eq("token_hash", await sha256Hex(token))
+    .is("consumed_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .select("id")
+    .maybeSingle();
+  return !error && Boolean(data);
+}
+
+// Re-renders an already issued voucher into the same storage object. It never
+// creates a voucher, never changes its status and never queues a notification.
+async function regenerateExistingVoucher(
+  admin: AdminClient,
+  booking: BookingRow,
+): Promise<Record<string, unknown>> {
+  const existing = await loadVoucher(admin, booking.id);
+  const path = `vouchers/${booking.reservation_code}.pdf`;
+  if (existing?.status !== "ready" || existing.pdf_path !== path) {
+    throw new Error("VOUCHER_REGENERATION_NOT_ALLOWED");
+  }
+  const pdfBytes = await createVoucherPdf(admin, booking);
+  const { error: uploadError } = await admin.storage
+    .from(VOUCHERS_BUCKET)
+    .upload(path, pdfBytes, {
+      contentType: "application/pdf",
+      cacheControl: "private, max-age=0, no-store",
+      upsert: true,
+    });
+  if (uploadError) throw new Error("VOUCHER_UPLOAD_FAILED");
+  const { error } = await admin.from("vouchers")
+    .update({ generated_at: new Date().toISOString() })
+    .eq("id", existing.id).eq("booking_id", booking.id).eq("status", "ready");
+  if (error) throw new Error("VOUCHER_SAVE_FAILED");
+  return { success: true, regenerated: true, reservation_code: booking.reservation_code };
+}
+
 async function queueConfirmationEmail(
   admin: AdminClient,
   bookingId: string,
@@ -1077,12 +1155,26 @@ serve(async (req) => {
   let bookingId: string | null = null;
   let claimedVoucherId: string | null = null;
   let uploadedPath: string | null = null;
+  let regeneration = false;
 
   try {
-    requireSecret(req, "x-internal-secret", "RIDE24_INTERNAL_SECRET");
-    authorized = true;
-
     const body = await readJsonObject(req) as RequestBody;
+    // Regeneration of an EXISTING voucher (same file, no e-mail) is authorised
+    // by a single-use, short-lived token whose hash only the database owner
+    // (service role) can insert. Every other request needs the internal secret.
+    if (body.regeneration_token !== undefined) {
+      if (!isUuid(body.booking_id)) {
+        return jsonResponse(req, { error: "Nieprawidłowy booking_id" }, 400);
+      }
+      if (!(await consumeRegenerationToken(serviceClient(), body.booking_id, body.regeneration_token))) {
+        return jsonResponse(req, { error: "FORBIDDEN" }, 403);
+      }
+      regeneration = true;
+    } else {
+      requireSecret(req, "x-internal-secret", "RIDE24_INTERNAL_SECRET");
+      authorized = true;
+    }
+
     if (!isUuid(body.booking_id)) {
       return jsonResponse(req, { error: "Nieprawidłowy booking_id" }, 400);
     }
@@ -1124,6 +1216,10 @@ serve(async (req) => {
         { error: "Brak potwierdzonej płatności rezerwacji" },
         409,
       );
+    }
+
+    if (regeneration) {
+      return jsonResponse(req, await regenerateExistingVoucher(admin, booking));
     }
 
     const claim = await claimVoucherGeneration(admin, booking.id);

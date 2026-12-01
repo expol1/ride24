@@ -1,3 +1,4 @@
+import * as kayfleetContract from '../../supabase/functions/_shared/kayfleet-contract.mjs';
 import * as arventContract from '../../supabase/functions/_shared/arvent-kolaycar-contract.mjs';
 import * as caravelHold from '../../supabase/functions/_shared/caravel-production-hold.mjs';
 import test from 'node:test';
@@ -52,6 +53,7 @@ function fixture(change=()=>{},flags={}){
  const require=n=>n.includes('provider-services')?services:n.includes('api-payment-flow')?flow
   :n.includes('arvent-driver-eligibility')?license
   :n.includes('caravel-paid-fulfillment')?{caravelPaidFulfillmentApproved:()=>false}
+  :n.includes('kayfleet-paid-fulfillment')?{kayfleetPaymentApproved:()=>false}
   :n.includes('arvent-kolaycar-contract')?arventContract:n.includes('arvent-kolaycar')?arvent:n.includes('renteon-aggregator')?renteon
   :(()=>{throw Error('Unexpected import: '+n)})();
  const sandbox={exports:{},require,console,
@@ -204,6 +206,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
    if(name.includes('api-payment-runtime'))return {apiPaymentEnabled:async()=>true};
    if(name.includes('api-provider-fulfillment'))return {hasPaidFulfillmentAdapter:()=>true,
     revalidatePaidProvider:async()=>{calls.push('revalidate');return {};}};
+   if(name.includes('kayfleet-contract'))return kayfleetContract;
    if(name.includes('arvent-kolaycar-contract'))return arventContract;
    if(name.includes('arvent-kolaycar'))return {arventVerifyCheckout:async()=>{
     calls.push('extras');if(!verified)throw Error('unverified');}};

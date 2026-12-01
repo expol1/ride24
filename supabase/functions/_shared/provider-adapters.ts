@@ -25,6 +25,7 @@ import {cancelCaravelBooking} from "./caravel-paid-fulfillment.ts";
 export type ProviderKey =
   | "ride24_standard_v1"
   | "custom"
+  | "kayfleet"
   | "renteon"
   | "renteon_aggregator"
   | "easy_web_rent"
@@ -233,7 +234,7 @@ function normalizeCurrency(value: unknown): string | null {
 
 function safeProvider(provider: unknown): ProviderKey {
   const key = String(provider || "custom").trim().toLowerCase();
-  if (["ride24_standard_v1", "custom", "renteon", "renteon_aggregator", "easy_web_rent", "arvent_kolaycar"].includes(key)) return key as ProviderKey;
+  if (["ride24_standard_v1", "custom", "kayfleet", "renteon", "renteon_aggregator", "easy_web_rent", "arvent_kolaycar"].includes(key)) return key as ProviderKey;
   throw new Error('PARTNER_API_ERROR:UNSUPPORTED_PROVIDER');
 }
 
@@ -979,6 +980,10 @@ export async function testProviderConnection(
     return;
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetLocations } = await import("./kayfleet-adapter.ts");
+    await kayfleetLocations(credentials);
+  }
   if (provider === "arvent_kolaycar") return await arventTestConnection(credentials);
   if (provider === "renteon_aggregator") {
     return await aggregatorTest(credentials);
@@ -1007,6 +1012,10 @@ export async function fetchProviderLocations(
     return domesticLocations((await (await premtimiClient(credentials)).locations()).data);
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetLocations } = await import("./kayfleet-adapter.ts");
+    return await kayfleetLocations(credentials);
+  }
   if (provider === "arvent_kolaycar") return await arventFetchLocations(credentials);
   if (provider === "renteon_aggregator") {
     return await aggregatorLocations(credentials);
@@ -1042,6 +1051,10 @@ export async function fetchProviderGroups(
     return modelGroups((await (await premtimiClient(credentials)).vehicles()).data);
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetGroups } = await import("./kayfleet-adapter.ts");
+    return await kayfleetGroups(credentials);
+  }
   if (provider === "arvent_kolaycar") return await arventFetchGroups(credentials);
   if (provider === "renteon_aggregator") {
     return await aggregatorGroups(credentials);
@@ -1073,12 +1086,9 @@ export async function searchProvider(
   input: ProviderSearchInput,
 ): Promise<ApiVehicleGroup[]> {
   if (credentials.partner_id === PREMTIMI_ID) {
-    if (input.pickup_location_id !== input.dropoff_location_id) return [];
     const client = await premtimiClient(credentials);
-    const { domesticLocations, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
-    const locations = domesticLocations((await client.locations()).data);
-    if (![input.pickup_location_id,input.dropoff_location_id].every(id =>
-      locations.some((row: ApiLocation) => row.external_id === id))) return [];
+    const { allowedPremtimiRoute, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
+    if (!allowedPremtimiRoute((await client.locations()).data, input.pickup_location_id, input.dropoff_location_id)) return [];
     const query = {pickup_at:shopTime(input.pickup_date,input.pickup_time),
       return_at:shopTime(input.return_date,input.return_time),pickup_location:Number(input.pickup_location_id),
       return_location:Number(input.dropoff_location_id),border:"none"};
@@ -1086,6 +1096,10 @@ export async function searchProvider(
     return modelGroups(catalogue.data,quote.data);
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetSearch } = await import("./kayfleet-adapter.ts");
+    return await kayfleetSearch(credentials, input);
+  }
   if (provider === "arvent_kolaycar") return await arventSearch(credentials, input);
   if (provider === "renteon_aggregator") {
     return await aggregatorAvailability(credentials, input);
@@ -1185,6 +1199,10 @@ export async function createProviderBooking(
     throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetCreateBooking } = await import("./kayfleet-adapter.ts");
+    return await kayfleetCreateBooking();
+  }
   if (provider === "arvent_kolaycar") {
     const {pickup_location_id,dropoff_location_id}=input;
     if (!pickup_location_id || !dropoff_location_id) throw Error("PARTNER_API_ERROR:ARVENT_LOCATION_ID_INVALID");
@@ -1398,6 +1416,10 @@ export async function getProviderBookingStatus(
     return {reference:row.reference,status:row.status,status_updated_at:row.changed_at};
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetBookingStatus } = await import("./kayfleet-adapter.ts");
+    return await kayfleetBookingStatus(credentials, externalReference);
+  }
   if (provider === "arvent_kolaycar") return await arventBookingStatus(credentials, externalReference);
   if (provider === "renteon_aggregator") {
     return await aggregatorStatus(credentials, externalReference);
@@ -1449,6 +1471,10 @@ export async function cancelProviderBooking(
     return {reference:row.reference,status:row.status};
   }
   const provider = safeProvider(providerValue);
+  if (provider === "kayfleet") {
+    const { kayfleetCancel } = await import("./kayfleet-adapter.ts");
+    return await kayfleetCancel(credentials, externalReference, typeof body.reason === "string" ? body.reason : undefined);
+  }
   if (provider === "arvent_kolaycar") return await arventCancelBooking(credentials, externalReference, body);
   if (provider === "renteon_aggregator") {
     return await aggregatorCancel(credentials, externalReference);

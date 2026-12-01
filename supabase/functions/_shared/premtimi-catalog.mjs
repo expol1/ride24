@@ -11,7 +11,7 @@ export function modelGroups(models, quote = null) {
     // Stock photos require adjacent credit. Until both clients render it,
     // use only supplier-owned pictures. Keep original credit in the catalogue.
     const image = model.photos?.find(p => p.credit === null && /^https:\/\//i.test(p.url))?.url ?? null;
-    return [{external_id:model.code, class_code:classCode, example_model:model.name,
+    return [{external_id:model.code, class_code:classCode, example_model:model.name.replace(/\s+or similar$/i, '').trim(),
       transmission:{manual:'Manual',automatic:'Automatic'}[model.transmission] ?? null,
       fuel_type:model.fuel,seats:model.seats,image,deposit_amount:0,active:true,currency:'EUR',
       features:{doors:model.doors, category_name:model.category,noCreditCard:true,noCardHold:true},
@@ -20,6 +20,19 @@ export function modelGroups(models, quote = null) {
         model:model.code,days:offer.days,border:quote.border,total:offer.total,extras:offer.extras ?? []
       }} : {})}];
   });
+}
+
+// Use the supplier catalogue, never the translated client label, to authorize a route.
+export function allowedPremtimiRoute(rows, pickupId, returnId) {
+  const domestic = rows.filter(row => row.country === 'XK' && Number.isSafeInteger(row.id) && row.id > 0);
+  const pickup = domestic.find(row => String(row.id) === String(pickupId));
+  const dropoff = domestic.find(row => String(row.id) === String(returnId));
+  if (!pickup || !dropoff) return false;
+  if (pickup === dropoff) return true;
+  if (pickup.airport !== false || dropoff.airport !== false) return false;
+  const city = name => ['Pristina', 'Prishtina City'].includes(name);
+  return (city(pickup.name) && dropoff.name === 'Prishtina Bus Station') ||
+    (city(dropoff.name) && pickup.name === 'Prishtina Bus Station');
 }
 
 export function domesticLocations(rows) {
