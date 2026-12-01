@@ -127,7 +127,7 @@ test('LIVE preparation uses the production reference and allows real customer e-
     pickup_location: 1, return_location: 2, border: 'none'};
   const offer = {model: 'golf', available: true, total: 93.98, currency: 'EUR', days: 2, extras: []};
   const q = {id: 'q1', booking_id: 'b1', partner_id: id, car_class_id: 'c', external_group_id: 'golf', currency: 'EUR',
-    raw_response: {premtimi: {query, offer, extras: [], birth: '1990-01-02'},
+    raw_response: {premtimi: {environment:'live', query, offer, extras: [], birth: '1990-01-02'},
       ride24_options: {snapshot: {partner_cents: 9398, online_pln_cents: 5000}}}};
   const booking = {id: 'b1', partner_id: id, api_quote_id: 'q1', car_class_id: 'c', partner_currency: 'EUR',
     partner_terms_snapshot: 't', partner_rules_snapshot: 'r', partners: {rental_terms_url: 't', rental_rules_url: 'r'},
@@ -140,6 +140,17 @@ test('LIVE preparation uses the production reference and allows real customer e-
   assert.equal(prepared.request.return_location, 2);
   assert.equal(prepared.request.total, 93.98);
   assert.ok(!prepared.request.extras.some(x => x.code === 'return_to_a_different_location'));
+  await assert.rejects(preparePremtimi(api, booking, q, sandbox), /ACCEPTED_QUOTE_MISMATCH/);
+  delete q.raw_response.premtimi.environment;
+  await assert.rejects(preparePremtimi(api, booking, q, live), /ACCEPTED_QUOTE_MISMATCH/);
   await assert.rejects(preparePremtimi(api, booking, q, sandbox), /SANDBOX_TEST_DRIVER_REQUIRED/);
   await assert.rejects(preparePremtimi(api, booking, q), /ENVIRONMENT_REQUIRED/);
+});
+
+test('airport route approval belongs to a single environment, including legacy sandbox approval',async()=>{
+  const {premtimiAirportRoutesEnabled}=await import('../supabase/functions/_shared/premtimi-environment.mjs');
+  for(const [setting,sandbox,live] of [[undefined,false,false],['true',true,false],['sandbox',true,false],['live',false,true]]) {
+    assert.equal(premtimiAirportRoutesEnabled('sandbox',()=>setting),sandbox);
+    assert.equal(premtimiAirportRoutesEnabled('live',()=>setting),live);
+  }
 });

@@ -21,6 +21,7 @@ export function buildAcceptedRequest(accepted,person,partnerReference,acceptedTo
 export async function preparePremtimi(api,booking,q,environment) {
   if(!environment?.provider||!environment.referencePrefix) throw Error('PREMTIMI_ENVIRONMENT_REQUIRED');
   const accepted=q?.raw_response?.premtimi;
+  if ((accepted?.environment ?? 'sandbox') !== environment.name) throw Error('ACCEPTED_QUOTE_MISMATCH');
   const snapshot=q?.raw_response?.ride24_options?.snapshot;
   const cents=n=>Math.round(Number(n)*100);
   if(!accepted||!snapshot||booking.partner_id!==partnerId||q.partner_id!==partnerId||

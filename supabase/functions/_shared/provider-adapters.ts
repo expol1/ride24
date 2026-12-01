@@ -1092,15 +1092,16 @@ export async function searchProvider(
   input: ProviderSearchInput,
 ): Promise<ApiVehicleGroup[]> {
   if (credentials.partner_id === PREMTIMI_ID) {
-    const client = await premtimiClient(credentials);
+    const {api: client, environment} = await premtimiBinding(credentials);
+    const {premtimiAirportRoutesEnabled} = await import("./premtimi-environment.mjs");
     const { allowedPremtimiRoute, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
     if (!allowedPremtimiRoute((await client.locations()).data, input.pickup_location_id, input.dropoff_location_id,
-      { airportOneWay: Deno.env.get("PREMTIMI_AIRPORT_ONE_WAY_ENABLED") === "true" })) return [];
+      { airportOneWay: premtimiAirportRoutesEnabled(environment.name) })) return [];
     const query = {pickup_at:shopTime(input.pickup_date,input.pickup_time),
       return_at:shopTime(input.return_date,input.return_time),pickup_location:Number(input.pickup_location_id),
       return_location:Number(input.dropoff_location_id),border:"none"};
     const [catalogue, quote] = await Promise.all([client.vehicles(),client.offers(query)]);
-    return modelGroups(catalogue.data,quote.data);
+    return modelGroups(catalogue.data,quote.data,environment.name);
   }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {

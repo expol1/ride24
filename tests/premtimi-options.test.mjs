@@ -96,3 +96,13 @@ test('city returns keep the quoted rental and included insurance, and reject a s
     await assert.rejects(premtimiOptions({...args,body:{...args.body,extras:[{id:'return_to_a_different_location',quantity:1}]}}));
   }
 });
+
+test('a search quote cannot be repriced after a switch of the Premtimi environment', async () => {
+  for (const [source, target] of [[undefined, 'live'], ['sandbox','live'], ['live','sandbox']]) {
+    const quote = {...searchQuote, raw_response:{...searchQuote.raw_response,provider_quote_data:{environment:source}}};
+    const admin = {from(){return {select(){return this;},eq(){return this;},limit:async()=>({data:[]}),
+      maybeSingle:async()=>({data:quote})};}};
+    await assert.rejects(premtimiOptions({admin,car:{partner_id:partnerId,id:'g'},body,environment:target}),
+      err => err.code === 'QUOTE_CHANGED');
+  }
+});

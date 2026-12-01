@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {allowedPremtimiRoute, expectedPlaceFees, modelGroups} from '../supabase/functions/_shared/premtimi-catalog.mjs';
+import {allowedPremtimiRoute, auditPlaceFees, expectedPlaceFees, modelGroups} from '../supabase/functions/_shared/premtimi-catalog.mjs';
 import {supplierTotal} from '../supabase/functions/_shared/premtimi-sandbox.mjs';
 
 const airport = {id: 1, name: 'Prishtina International Airport', country: 'XK', airport: true};
@@ -64,10 +64,29 @@ test('after confirmation the flag opens only airport <-> city/bus station, never
 const audit = process.env.PREMTIMI_PLACE_FEE_AUDIT;
 test('sandbox place-fee audit matches the agreed table', {skip: !audit && 'awaiting partner sandbox confirmation'}, async () => {
   const result = JSON.parse(await readFile(audit, 'utf8'));
-  assert.ok(result.checks.length >= 15);
+  const keys = new Set(result.checks.map(c => JSON.stringify([c.pickup,c.dropoff,c.days])));
+  const cityName = result.checks.some(c => c.pickup === 'Pristina') ? 'Pristina' : 'Prishtina City';
+  assert.equal(result.checks.length,27);
+  for (const days of [1,4,5]) for (const pickup of [airport.name,cityName,bus.name])
+    for (const dropoff of [airport.name,cityName,bus.name]) assert.ok(keys.has(JSON.stringify([pickup,dropoff,days])));
   for (const c of result.checks) {
-    assert.equal(c.place_fees, c.expected, `${c.pickup} > ${c.dropoff}, ${c.days} days`);
-    assert.equal(c.oneWayExtraOffered, false);
+    assert.equal(c.pass,true);
+    assert.ok(c.offers.length);
+    for (const offer of c.offers) {
+      assert.equal(offer.place_fees,c.expected);
+      assert.equal(offer.oneWayExtraOffered,false);
+      assert.equal(offer.pass,true);
+    }
   }
   assert.equal(result.passed, true);
+});
+
+test('tariff evidence checks all available models and reconciles the complete supplier total', () => {
+  const offer={model:'a',available:true,days:4,currency:'EUR',total:113.98,extras:[],
+    breakdown:{rental:80,kasko:13.98,place_fees:20,border_fee:0}};
+  const audit=offers=>auditPlaceFees(offers,airport,airport,4).pass;
+  assert.equal(audit([offer]),true);
+  assert.equal(audit([]),false);
+  for (const bad of [{days:5},{total:133.98},{extras:undefined},{currency:'USD'},
+    {extras:[{code:'return_to_a_different_location'}]}]) assert.equal(audit([offer,{...offer,...bad}]),false);
 });

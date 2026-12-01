@@ -1,6 +1,6 @@
 // Certification writes a fictional supplier booking. Restrict invocation to service_role.
 import {certifyPremtimi,officeScenarios} from "../_shared/premtimi-certification.mjs";
-import {allowedPremtimiRoute,expectedPlaceFees,shopTime} from "../_shared/premtimi-catalog.mjs";
+import {allowedPremtimiRoute,auditPlaceFees,shopTime} from "../_shared/premtimi-catalog.mjs";
 import {premtimiSandbox} from "../_shared/premtimi-sandbox.mjs";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {reconcilePremtimi} from "../_shared/premtimi-reconcile.mjs";
@@ -63,22 +63,17 @@ Deno.serve(async req => {
     if(body.action === "place-fee-audit") {
       const api=premtimiSandbox(Deno.env.get("PREMTIMI_SANDBOX_API_KEY"));
       const rows=(await api.locations()).data.filter((r:any)=>r.country==="XK");
-      const airport=rows.find((r:any)=>r.airport===true);
+      const airport=rows.find((r:any)=>r.airport===true && r.name==="Prishtina International Airport");
       const city=rows.find((r:any)=>r.airport===false && ["Pristina","Prishtina City"].includes(r.name));
       const bus=rows.find((r:any)=>r.airport===false && r.name==="Prishtina Bus Station");
       if(!airport||!city||!bus) throw Error("CATALOGUE_INCOMPLETE");
       const dateAfter=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
       const checks=[];
-      for(const days of [1,4,5]) for(const [pickup,dropoff] of [[airport,airport],[airport,city],[city,airport],[bus,airport],[city,bus]]) {
+      for(const days of [1,4,5]) for(const [pickup,dropoff] of [[airport,airport],[airport,city],[city,airport],[airport,bus],[bus,airport],[city,bus],[bus,city],[city,city],[bus,bus]]) {
         const query={pickup_at:shopTime(dateAfter(60),"10:00"),return_at:shopTime(dateAfter(60+days),"10:00"),
           pickup_location:pickup.id,return_location:dropoff.id,border:"none"};
         const {data}=await api.offers(query);
-        const offer=data.offers.find((o:any)=>o.available);
-        const expected=expectedPlaceFees(pickup,dropoff,days);
-        const reported=offer?.breakdown?.place_fees;
-        checks.push({days,pickup:pickup.name,dropoff:dropoff.name,model:offer?.model??null,total:offer?.total??null,
-          place_fees:reported??null,expected,oneWayExtraOffered:!!offer?.extras?.some((e:any)=>e.code==="return_to_a_different_location"),
-          pass:!!offer && Number(reported??NaN)===expected && !offer.extras?.some((e:any)=>e.code==="return_to_a_different_location")});
+        checks.push(auditPlaceFees(data.offers,pickup,dropoff,days));
       }
       return Response.json({passed:checks.every(c=>c.pass),checks});
     }

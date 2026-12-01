@@ -1,6 +1,6 @@
 import { supplierTotal } from './premtimi-sandbox.mjs';
 const classes = {economy:'A',compact:'B',standard:'C',suv:'D',luxury:'E',van:'F'};
-export function modelGroups(models, quote = null) {
+export function modelGroups(models, quote = null, environment = 'sandbox') {
   const offers = new Map(quote?.offers?.map(o => [o.model,o]));
   return models.flatMap(model => {
     const classCode = classes[model.category];
@@ -17,7 +17,7 @@ export function modelGroups(models, quote = null) {
       features:{doors:model.doors, category_name:model.category,noCreditCard:true,noCardHold:true},
       public_price:offer ? offer.total / offer.days : 0,
       ...(offer ? {price_is_total:true,public_price_total:offer.total,provider_quote_data:{
-        model:model.code,days:offer.days,border:quote.border,total:offer.total,
+        environment,model:model.code,days:offer.days,border:quote.border,total:offer.total,
         // The supplier prices place fees into total. The one-way extra is never offered.
         extras:(offer.extras ?? []).filter(e => e?.code !== 'return_to_a_different_location'),
         place_fees:Number.isFinite(offer.breakdown?.place_fees) ? offer.breakdown.place_fees : null
@@ -109,4 +109,23 @@ export function expectedPlaceFees(pickup, dropoff, days) {
   if (!Number.isInteger(days) || days < 1) throw Error('INVALID_DAYS');
   if (days >= 5) return 0;
   return (pickup?.airport === true ? 10 : 0) + (dropoff?.airport === true ? 10 : 0);
+}
+
+// Read-only certification of every available model for a route and duration.
+export function auditPlaceFees(offers, pickup, dropoff, days) {
+  const expected = expectedPlaceFees(pickup, dropoff, days);
+  const available = offers.filter(offer => offer.available === true);
+  const findings = available.map(offer => {
+    const parts = offer.breakdown ?? {};
+    const amounts = [parts.rental, parts.kasko, parts.place_fees, parts.border_fee];
+    const validAmounts = amounts.every(n => Number.isFinite(n) && n >= 0);
+    const totalMatches = validAmounts && Number.isFinite(offer.total) &&
+      amounts.reduce((sum,n) => sum + Math.round(n * 100), 0) === Math.round(offer.total * 100);
+    const oneWayExtraOffered = offer.extras?.some(extra => extra.code === 'return_to_a_different_location');
+    return {model:offer.model, total:offer.total, place_fees:parts.place_fees, oneWayExtraOffered,
+      pass:offer.days === days && offer.currency === 'EUR' && parts.place_fees === expected &&
+        totalMatches && Array.isArray(offer.extras) && !oneWayExtraOffered};
+  });
+  return {days,pickup:pickup.name,dropoff:dropoff.name,expected,offers:findings,
+    pass:findings.length > 0 && findings.every(finding => finding.pass)};
 }

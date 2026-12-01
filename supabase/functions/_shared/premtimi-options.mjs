@@ -10,13 +10,14 @@ export const borders=['none','regional','serbia','regional_serbia','schengen'];
 const invalid=()=>new BookingOptionsError('QUOTE_CHANGED','Oferta uległa zmianie. Sprawdź aktualną cenę.',
   'The offer has changed. Please review the current price.',409);
 
-export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate,airportOneWay=false}) {
+export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate,environment='sandbox',airportOneWay=false}) {
   await assertApiPricingCompatible(admin,car.partner_id);
   const {data:q,error}=await admin.from('api_quotes').select('*').eq('id',body.api_quote_id)
     .eq('partner_id',car.partner_id).eq('car_class_id',car.id).maybeSingle();
   if(error||!q||q.booking_id||q.used_at||q.raw_response?.ride24_options||q.currency!=='EUR'||
     !(Date.parse(q.expires_at)>Date.now())||q.start_date!==body.start_date||q.end_date!==body.end_date||
     Number(q.partner_discount_percent)!==0) throw invalid();
+  if ((q.raw_response?.provider_quote_data?.environment ?? 'sandbox') !== environment) throw invalid();
   assertApiQuoteContext(q.raw_response,body);
   const border=body.premtimi_border??'none';
   if(!borders.includes(border)) throw invalid();
@@ -62,7 +63,7 @@ export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate
   const {data:saved,error:saveError}=await admin.from('api_quotes').insert({...original,partner_net_total:payable,
     commission_total:snapshot.commission_cents/100,final_total:snapshot.gross_cents/100,
     public_price_per_day:offer.total/days,raw_response:{...q.raw_response,ride24_options:{binding,snapshot,fingerprint},
-      premtimi:{query:{...query,border:response.data.border},offer,extras}}}).select('id').single();
+      premtimi:{environment,query:{...query,border:response.data.border},offer,extras}}}).select('id').single();
   if(saveError||!saved?.id) throw invalid();
   return {enabled:true,premtimi:{border:response.data.border},api_quote_id:saved.id,fingerprint,catalog,
     pricing:{...snapshot,pickup_payment_cents:snapshot.partner_cents}};

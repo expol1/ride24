@@ -61,6 +61,13 @@ export function premtimiEnvironment(credentials, env = defaultEnv) {
   return {...LIVE, base, token: liveKey};
 }
 
+// A sandbox tariff approval cannot open airport routes after a switch to LIVE.
+export function premtimiAirportRoutesEnabled(environment, env = defaultEnv) {
+  const approval = env('PREMTIMI_AIRPORT_ONE_WAY_ENABLED');
+  return (environment === 'sandbox' && (approval === 'true' || approval === 'sandbox')) ||
+    (environment === 'live' && approval === 'live');
+}
+
 // Identity check on GET /ping. The partner must be Ride24 and, when the
 // supplier reports an environment, it must match the one we expect.
 export function assertPremtimiIdentity(ping, environment) {
