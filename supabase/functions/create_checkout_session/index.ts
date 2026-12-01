@@ -4,6 +4,7 @@ import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayf
 // ale wiążącą kwotę zawsze pobiera z bazy po weryfikacji właściciela rezerwacji.
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { androidPaymentReturnUrl } from "../_shared/payment-return.mjs";
+import { leadTimeAllowed } from "../_shared/booking-lead-time.mjs";
 import {isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR} from "../_shared/caravel-production-hold.mjs";
 import {loadCaravelRelease} from "../_shared/caravel-release.ts";
 import { apiPaymentEnabled } from "../_shared/api-payment-runtime.ts";
@@ -80,7 +81,6 @@ serve(async (req) => {
       // Pay-first API bookings: re-check the partner's minimum lead time before Stripe.
       // (Local partners are paid after acceptance and are checked when the request is created.)
       {
-        const {leadTimeAllowed}=await import('../_shared/booking-lead-time.mjs');
         const {data:lead}=await admin.from('bookings')
           .select('start_date,pickup_time,pickup_location,partners!bookings_partner_id_fkey(id,provider_type,min_booking_lead_hours)')
           .eq('id',booking.id).maybeSingle();

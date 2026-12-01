@@ -774,7 +774,7 @@ let query = db
                 const leadBefore = cars.length;
                 if (window.Ride24LeadTime) cars = cars.filter(car => window.Ride24LeadTime.leadTimeAllowed(car.partners,
                     car.partners?.partner_locations?.[0]?.country || loc.country, filters.pickup_date, filters.pickup_time || "10:00"));
-                const leadHidden = leadBefore - cars.length;
+                window.ride24LeadHidden = leadBefore - cars.length;
 
                 // Partnerzy API zwracają te same grupy pojazdów i przechodzą przez
                 // ten sam mechanizm rabatu partnera oraz globalnej marży Ride24.
@@ -854,7 +854,7 @@ let query = db
                     link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
                 }
                 document.getElementById("lead-time-notice")?.remove();
-                if (leadHidden > 0) {
+                if ((window.ride24LeadHidden || 0) > 0) {
                     const notice = document.createElement("div");
                     notice.id = "lead-time-notice"; notice.setAttribute("role", "status");
                     notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
