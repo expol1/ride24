@@ -112,7 +112,19 @@ Pre-requisites: an isolated Supabase environment (branch or separate project) wi
 
 ## Regression
 
-REGRESSION_PLACEHOLDER
+Run on 1 December 2026 on the owner's Windows workstation, three LF checkouts (main fda98a3, previous head 11ffef8, new head), same globs (`tests/*.test.mjs`, `tests/backend-hardening/test-*.mjs`), Node 24.13.1:
+
+| Checkout | tests/backend-hardening | tests | Failing tests |
+| --- | --- | --- | --- |
+| main fda98a3 | 677 pass / 47 fail | 54 pass / 37 fail | 84 |
+| 11ffef8 | 678 / 48 | 69 / 37 | 85 |
+| this branch (place-fee commit) | 678 / 48 | 83 / 37 | 85 |
+
+- The failing set of this branch is **identical** to 11ffef8. The only difference from main is the Premtimi voucher test, which on Windows fails like every voucher test because `/usr/share/fonts/.../DejaVuSans.ttf` is absent; with `VOUCHER_FONT_REGULAR/BOLD` set to Arial the whole voucher-notice suite passes 16/16.
+- Windows-only failures (no PostgreSQL for the `*-db` suites, Linux font paths, Caravel suites needing their Linux fixtures) explain why these counts differ from Work's Linux run (1275/1286). The 11 failures Work reported on main (admin partner address 1, historical payment source snapshot 1, SEO mobile navigation 1, Stripe cancellation harness 8) are all inside the identical main/branch failing set here; none touches Premtimi code paths or blocks a safe Premtimi deployment, so they remain separate issues and were not changed.
+- GitHub Actions on the pushed head ce34e41 (Linux): 10/10 checks succeeded, including the API compatibility suite with the new `premtimi-environment` and `premtimi-place-fees` tests.
+- Premtimi suites: 29 pass, 1 pending (sandbox place-fee audit awaiting partner confirmation).
+- `deno check` of changed entry points: same 25 pre-existing diagnostics as main, none new.
 
 ## Partner actions still required
 
