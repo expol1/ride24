@@ -45,6 +45,15 @@ Branch head before: 11ffef8. Main: fda98a3 (no newer commits on either at 15:30 
 | Deployment drift | Deployed `premtimi-sandbox-certification` v12 contained code that was **not committed** in 11ffef8: actions `catalogue-audit`/`stripe-test`, module `premtimi-stripe-certification.mjs` and an early LIVE draft (`premtimiLive`, fixed host, `PREMTIMI_LIVE_ENABLED`). The two actions and the Stripe module are now committed verbatim. The LIVE draft is superseded by `premtimi-environment.mjs` (below) and was not committed. The certification function was not redeployed. |
 | Type check | `deno check` of the changed Edge entry points reports the same 25 pre-existing diagnostics on main and on this branch; none new. |
 
+## Status at pause (1 December 2026, 16:40 CET)
+
+Work on Premtimi is paused by the owner. PR 200 stays unmerged; production unchanged (`api_enabled=false`, `draft`, 0 bookings).
+
+- **PR-2026-0004 automatic expiry: PASS.** Webhook `event_id=3`, `expired`, changed_at 15:20:04 UTC (16:20:04 CET); `premtimi_sandbox.booking_state` identical; direct API read (pg_net 344274) HTTP 200 `expired`. PR-2026-0002 still `picked_up`, EUR 93.98; correction to `confirmed` and partner cancellation outstanding.
+- **Free isolated E2E environment: feasible, partly prepared.** Docker Desktop restored locally (engine 29.4.2). `supabase db dump --linked -s public,premtimi_sandbox` (schema only, no rows, no secrets found) restored into the cached `supabase/postgres:17.6.1.063` image with 0 errors and full parity with production: 82 tables, 142 functions (+188 btree_gist extension functions), 188 indexes, 3 views, 93 RLS policies, 36 triggers. Repository migrations alone cannot do this (production base tables predate the first migration, 2026-08-01). The 21 production cron jobs must not be copied (they call production URLs); workers are invoked manually locally. The dump is kept outside the repository (the repository is public).
+- Still needed for the local E2E: pulling the remaining free Supabase images (GoTrue, PostgREST, Kong, Storage, Mailpit; roughly 0.5–1 GB, owner approval for the download), a synthetic Premtimi config seed (partner row, credentials, locations, car classes; no customer data), and owner-supplied local secrets (`PREMTIMI_SANDBOX_API_KEY`, Stripe TEST key) because Edge secrets cannot be exported. Physical PUSH and the installed app cannot point at a local stack without a test build.
+- Android source: see the Android client work (separate branch/repository, not PR 200).
+
 ## Place fees agreed on 1 December 2026
 
 The partner confirmed final place fees: for rentals of 1–4 days, Prishtina Airport pick-up EUR 10 and airport return EUR 10 (EUR 20 for both); from 5 days free; Pristina city and Prishtina Bus Station always free. **The partner includes these fees in `total` and `breakdown.place_fees`; Ride24 never adds them.** The `return_to_a_different_location` extra is no longer offered.
