@@ -42,7 +42,8 @@ export async function preparePremtimi(api,booking,q,environment) {
   // Sandbox bookings must never carry a real customer's contact details.
   if(environment.name==='sandbox' && !/@example\.invalid$/i.test(request.driver.email))
     throw Error('PREMTIMI_SANDBOX_TEST_DRIVER_REQUIRED');
-  return {provider:environment.provider,environment:environment.name,ride24_booking_id:booking.id,request};
+  return {provider:environment.provider,environment:environment.name,ride24_booking_id:booking.id,
+    ride24_client_id:booking.client_id??null,request};
 }
 
 export function receipt(row,request) {

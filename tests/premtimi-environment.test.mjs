@@ -87,18 +87,22 @@ test('client sends the environment key only to the environment host', async () =
   assert.equal(clientFor(liveCreds, envOf()).environment.name, 'live');
 });
 
-test('paid fulfilment gates: sandbox needs Stripe TEST, LIVE needs approval, Stripe LIVE and a controlled e-mail', () => {
+const owner = '11111111-2222-4333-8444-555555555555';
+test('paid fulfilment gates: sandbox needs Stripe TEST, LIVE needs approval, Stripe LIVE and the server-named owner', () => {
   const sandbox = premtimiEnvironment(sandboxCreds, envOf());
   const live = premtimiEnvironment(liveCreds, envOf());
-  const g = (e, extra, email = 'ops@ride24.example') => premtimiFulfillmentAllowed(e, {client_email: email}, envOf(extra));
+  const g = (e, extra, client = owner) => premtimiFulfillmentAllowed(e, {client_id: client}, envOf(extra));
   assert.equal(g(sandbox, {PREMTIMI_SANDBOX_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'}), true);
   assert.equal(g(sandbox, {PREMTIMI_SANDBOX_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'}), false);
   assert.equal(g(sandbox, {STRIPE_SECRET_KEY: 'sk_test_x'}), false);
   const approved = {PREMTIMI_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_live_x',
-    PREMTIMI_LIVE_CONTROLLED_EMAILS: ' OPS@ride24.example , qa@ride24.example'};
+    PREMTIMI_CONTROLLED_USER_ID: owner.toUpperCase()};
   assert.equal(g(live, approved), true);
-  assert.equal(g(live, approved, 'customer@example.com'), false, 'public sales closed');
-  assert.equal(g(live, {...approved, PREMTIMI_LIVE_PUBLIC_SALES: 'true'}, 'customer@example.com'), true);
+  assert.equal(premtimiFulfillmentAllowed(live, {ride24_client_id: owner}, envOf(approved)), true, 'prepared workflow');
+  assert.equal(g(live, approved, '99999999-2222-4333-8444-555555555555'), false, 'public sales closed');
+  assert.equal(g(live, approved, null), false);
+  assert.equal(g(live, {...approved, PREMTIMI_CONTROLLED_USER_ID: undefined}), false, 'no owner named');
+  assert.equal(g(live, {...approved, PREMTIMI_LIVE_PUBLIC_SALES: 'true'}, '99999999-2222-4333-8444-555555555555'), true);
   assert.equal(g(live, {...approved, STRIPE_SECRET_KEY: 'sk_test_x'}), false, 'LIVE never with Stripe TEST');
   assert.equal(g(live, {...approved, PREMTIMI_LIVE_FULFILLMENT_APPROVED: undefined}), false);
   assert.equal(g(live, {...approved, PREMTIMI_SANDBOX_CHECKOUT_ENABLED: 'true'}), true, 'sandbox flag is irrelevant to LIVE');

@@ -73,7 +73,7 @@ After partner confirmation: deploy `premtimi-sandbox-certification`, run `place-
 | Webhook signing secret (Vault) | `PREMTIMI_SANDBOX_WEBHOOK_SECRET` | `PREMTIMI_LIVE_WEBHOOK_SECRET` (separate; LIVE receiver not built, see below) |
 | Ride24 partner reference | `R24-SBX-<booking id>` | `R24-PRM-<booking id>` |
 | Workflow provider | `premtimi_sandbox` | `premtimi_live` |
-| Paid fulfilment gate | `PREMTIMI_SANDBOX_CHECKOUT_ENABLED=true` + `sk_test_` Stripe + `@example.invalid` driver | `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true` + `sk_live_` Stripe; while `PREMTIMI_LIVE_PUBLIC_SALES` is not `true`, only e-mails in `PREMTIMI_LIVE_CONTROLLED_EMAILS` may pay |
+| Paid fulfilment gate | `PREMTIMI_SANDBOX_CHECKOUT_ENABLED=true` + `sk_test_` Stripe + `@example.invalid` driver | `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true` + `sk_live_` Stripe; while `PREMTIMI_LIVE_PUBLIC_SALES` is not `true`, only the booking client equal to `PREMTIMI_CONTROLLED_USER_ID` may pay |
 
 Further guarantees:
 - **Partner identity**: `testProviderConnection` calls `GET /ping`; `data.partner` must be `ride24`; if the supplier reports `data.environment`, it must match (sandbox ↔ live/production). Without it, the pinned host and separate key are the binding.
@@ -85,6 +85,31 @@ Further guarantees:
 - Sandbox protections (certification function pinned to the sandbox host, test-driver e-mail, Stripe TEST requirement) are unchanged.
 - Tests: `tests/premtimi-environment.test.mjs` (10 tests, in CI) covers key separation, host allow-list, environment mismatch, identity, gates, controlled e-mails and switch protection.
 
+## Controlled access for an owner-only LIVE booking (prepared, OFF)
+
+Premtimi-only gate that lets **one server-named owner account** search, quote, add extras, book and pay while public sales are closed (`partners.api_enabled=false`). Everyone else, including anonymous users, continues to see no Premtimi offers. Module: `_shared/premtimi-controlled-access.mjs`. It reuses the existing Supabase JWT check (`auth.getUser`) and the existing Ride24 admin role (`profiles.role='admin'`, as in `requireAdmin`).
+
+Access is granted only when **all** hold:
+1. Edge secret `PREMTIMI_CONTROLLED_ACCESS_ENABLED=true`;
+2. Edge secret `PREMTIMI_CONTROLLED_USER_ID` = the owner's auth user UUID (the server names the account; nothing comes from the client);
+3. the caller's verified JWT belongs to that user and `profiles.role='admin'`;
+4. `partners.api_settings.premtimi_controlled_live = true` (database switch);
+5. Premtimi partner row active, `api_enabled=false`, environment binding valid.
+
+| Step | Server-side check |
+| --- | --- |
+| Search (`search-api`) | Extra location set for partner 510e5ce5-… with `api_enabled=false` is read only after the gate passes; the public query (`api_enabled=true`) is unchanged. With the mode off there is no extra work at all. |
+| Quote, extras, border, DOB (`booking-options`) | For Premtimi with closed sales the gate must pass (previously any authenticated user holding a quote id could call it). |
+| Booking (`create-booking-request`) | Premtimi with closed sales requires the gate **and** the LIVE environment (`canBook`). In sandbox the owner may only browse and quote. |
+| Checkout (`create_checkout_session`) | Same as booking, checked again before any Stripe session. |
+| Payment workflow (`api-provider-fulfillment`) | LIVE requires approval + Stripe LIVE + booking client = `PREMTIMI_CONTROLLED_USER_ID` (replaces the earlier e-mail list). |
+
+**Immediate switch-off**: `update partners set api_settings = jsonb_set(coalesce(api_settings,'{}'), '{premtimi_controlled_live}', 'false') where id='510e5ce5-60e7-4c51-82d5-0308bcf9b446';` (or unset `PREMTIMI_CONTROLLED_ACCESS_ENABLED`). Search, options, booking and checkout close at once. A controlled booking that is already paid still completes or refunds through the normal workflow; to stop dispatch too, unset `PREMTIMI_LIVE_FULFILLMENT_APPROVED`.
+
+Tests: `tests/premtimi-controlled-access.test.mjs` (7) — owner admin LIVE allowed and can book; owner in sandbox browse-only; off by default and closed by each switch; other account, another admin, non-admin owner id, anonymous, anon key, forged/Basic token refused; public sales open, inactive partner, failed lookups refused; source wiring in all four entry points with the public query unchanged. Payment gate covered in `premtimi-environment.test.mjs`. `deno check` of the four entry points: same diagnostic counts as main.
+
+Limits: Premtimi location names may still be visible wherever the clients read `partner_locations` directly (not offers or prices). The gate only applies while `api_enabled=false`; once public sales open it is inert.
+
 ## Full E2E and Android: status
 
 **Full linked E2E (search → options → driver/DOB/licence → quote → Stripe TEST checkout → Ride24 booking → supplier create → confirmation → voucher → e-mail → PUSH → cancel/reject → single refund): NOT executed — BLOCKED.** Reasons:
@@ -94,7 +119,7 @@ Further guarantees:
 
 What is covered instead: real supplier calls (16/16, 30 Nov), real city offers in both directions (above), Stripe TEST intents/refund on the two fixtures, shared workflow and duplicate-protection unit tests (one voucher per confirmation, one refund per rejection/expiry, no re-create after an ambiguous dispatch, duplicate/older webhook observations without effects).
 
-**Android: NOT tested on a device.** No Ride24 Android source exists in the repository or on this workstation (only the SDK and a Pixel_8 emulator). The latest known binary is `Ride24_Klient_1.0.27_TEST.apk` in the owner's Drive; it was not downloaded. Even installed, it cannot display Premtimi today because the partner is draft/disabled and production `search-api` has no Premtimi code. No APK could be built and none is claimed. Owner scenario: see "Owner test scenario" below.
+**Android: NOT tested on a device.** No Ride24 Android source exists in the repository or on this workstation (only the SDK and a Pixel_8 emulator). Google Drive holds one Ride24 build, `Ride24_Klient_1.0.27_TEST.apk` (5,332,060 bytes, 14 Nov 2026, file id 1YrnT3XxPYOx6I-0___PeZYIR5WdhNUGH); it was not downloaded. Assessment of reusing it later: after this PR is deployed and the controlled mode is on for the owner account, 1.0.27 can be installed on the Pixel_8 emulator or a phone to check Premtimi search results (categories, model names, photos, locations, PL/EN, prices) — provided the app sends the signed-in user's JWT to `search-api` (to verify on first run). It predates Premtimi, so it cannot send the required full birth date (`premtimi_birth_date`) or the border choice; booking from 1.0.27 is refused server-side (`PREMTIMI_DRIVER_OR_QUOTE_INVALID`) before any payment. Options, extras, border, DOB, payment redirects, voucher, PUSH and cancellation on Android need a newer client build (source not available here). No APK was built and none is claimed.
 
 **E-mail and PUSH**: unchanged shared paths (`email-worker`, `client-push`, `generate-voucher`). Delivery for a Premtimi booking has not been observed in this continuation (no Ride24 Premtimi booking exists).
 
@@ -119,11 +144,12 @@ Run on 1 December 2026 on the owner's Windows workstation, three LF checkouts (m
 | main fda98a3 | 677 pass / 47 fail | 54 pass / 37 fail | 84 |
 | 11ffef8 | 678 / 48 | 69 / 37 | 85 |
 | this branch (place-fee commit) | 678 / 48 | 83 / 37 | 85 |
+| this branch (controlled-access commit) | 678 / 48 | 90 / 37 | 85 (identical set) |
 
 - The failing set of this branch is **identical** to 11ffef8. The only difference from main is the Premtimi voucher test, which on Windows fails like every voucher test because `/usr/share/fonts/.../DejaVuSans.ttf` is absent; with `VOUCHER_FONT_REGULAR/BOLD` set to Arial the whole voucher-notice suite passes 16/16.
 - Windows-only failures (no PostgreSQL for the `*-db` suites, Linux font paths, Caravel suites needing their Linux fixtures) explain why these counts differ from Work's Linux run (1275/1286). The 11 failures Work reported on main (admin partner address 1, historical payment source snapshot 1, SEO mobile navigation 1, Stripe cancellation harness 8) are all inside the identical main/branch failing set here; none touches Premtimi code paths or blocks a safe Premtimi deployment, so they remain separate issues and were not changed.
 - GitHub Actions on the pushed head ce34e41 (Linux): 10/10 checks succeeded, including the API compatibility suite with the new `premtimi-environment` and `premtimi-place-fees` tests.
-- Premtimi suites: 29 pass, 1 pending (sandbox place-fee audit awaiting partner confirmation).
+- Premtimi suites: 36 pass, 1 pending (sandbox place-fee audit awaiting partner confirmation).
 - `deno check` of changed entry points: same 25 pre-existing diagnostics as main, none new.
 
 ## Partner actions still required
@@ -146,13 +172,12 @@ Only after: partner items 3–5, a passed isolated E2E (scenario above), owner a
 3. Set Edge secrets: `PREMTIMI_LIVE_API_KEY`, `PREMTIMI_LIVE_API_URL` (exact base URL). Create Vault secret `PREMTIMI_LIVE_WEBHOOK_SECRET` only if a LIVE webhook will be used. Do not set `PREMTIMI_LIVE_FULFILLMENT_APPROVED` yet.
 4. Switch configuration in one transaction: `partner_api_credentials.api_url` = LIVE base URL and `partners.api_settings.premtimi_environment = 'live'`. Sales remain closed.
 5. Read-only LIVE checks via the admin connection test: ping identity, locations (city + bus station present), vehicles, city-pair offers in both directions and one airport same-point offer; compare totals with the partner price list.
-6. Controlled booking: set `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true` and `PREMTIMI_LIVE_CONTROLLED_EMAILS=<operator e-mail>`; make one real booking as that operator; verify quote, PLN payment, supplier `PR-…`, confirmation, voucher, e-mail, PUSH; then cancel per agreement and verify the single refund.
-   Visibility and owner-only booking (checked 1 Dec 2026): `search-api` and booking creation only offer partners with `api_enabled=true`, and there is no per-user visibility switch. The payment gate guarantees that nobody outside `PREMTIMI_LIVE_CONTROLLED_EMAILS` can pay, but other users could see offers during the controlled window. A booking strictly limited to the owner's test account, without exposing offers, is **not possible with the current code**: `search-api` filters `partners.api_enabled=true` and `create-booking-request` refuses API partners with `api_enabled !== true`; neither has per-user visibility for API partners. The existing access-control mechanism to reuse is `profiles.role = 'admin'` (`requireAdmin` in `_shared/ride24-security.ts`). Minimal Premtimi-only design (needs owner approval because it touches the shared `search-api` and `create-booking-request`): while Premtimi has `api_enabled=false` and `api_settings.premtimi_controlled_live=true`, include Premtimi offers and allow its booking only when the caller's JWT belongs to a `profiles.role='admin'` account; the payment gate additionally requires the booking client to be in `PREMTIMI_LIVE_CONTROLLED_EMAILS`. All other users and partners are unaffected. Alternative without code: a short announced window with `api_enabled=true` (non-allow-listed checkouts are refused before Stripe, but offers are visible).
+6. Controlled booking (owner only, offers stay hidden from everyone else): set `PREMTIMI_CONTROLLED_USER_ID=<owner auth user UUID>` (account with `profiles.role='admin'`), `PREMTIMI_CONTROLLED_ACCESS_ENABLED=true`, `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true`, and `api_settings.premtimi_controlled_live=true`, keeping `api_enabled=false`. Sign in as the owner, search, quote, book and pay one real booking; verify quote, PLN payment, supplier `PR-…`, confirmation, voucher, e-mail, PUSH; cancel per agreement and verify the single refund. Check from a second, non-owner account and logged out that no Premtimi offer appears. Then switch the controlled mode off.
 7. Open public sales only with explicit release approval: `PREMTIMI_LIVE_PUBLIC_SALES=true`, `api_enabled=true`, `api_status` per the existing release convention.
 
 ## Rollback
 
-1. Close new sales: `api_enabled=false` (and `api_status=draft`), unset `PREMTIMI_LIVE_PUBLIC_SALES` and `PREMTIMI_LIVE_FULFILLMENT_APPROVED`. New payments stop at the checkout gate (`ADAPTER_NOT_READY` / `API_PAYMENT_FLOW_PAUSED`).
+1. Close new sales: `api_enabled=false` (and `api_status=draft`), set `api_settings.premtimi_controlled_live=false`, unset `PREMTIMI_CONTROLLED_ACCESS_ENABLED`, `PREMTIMI_LIVE_PUBLIC_SALES` and `PREMTIMI_LIVE_FULFILLMENT_APPROVED`. New payments stop at the checkout gate (`ADAPTER_NOT_READY` / `API_PAYMENT_FLOW_PAUSED`).
 2. Keep `PREMTIMI_LIVE_API_KEY`, `PREMTIMI_LIVE_API_URL` and the LIVE configuration while any LIVE workflow is open: status reads for in-flight bookings do not depend on the sales gates and continue through the existing workflow.
 3. Only when no LIVE workflow remains, return `api_url` to the sandbox URL and `premtimi_environment` to `sandbox`. Any workflow from the other environment then stops with `PREMTIMI_ENVIRONMENT_SWITCHED` (manual review) instead of reaching the wrong supplier.
 4. Compare pending and paid bookings individually with supplier status and Stripe before any cancellation or refund. Never replay a supplier create to resolve an uncertain response.

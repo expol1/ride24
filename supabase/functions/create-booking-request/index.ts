@@ -1201,8 +1201,15 @@ serve(async (req) => {
 
     if (car.partner.provider_type === "api") {
       if (!await apiPaymentEnabled(admin)) return jsonResponse(req, {error:"Rezerwacje API są chwilowo wstrzymane podczas weryfikacji płatności.",code:"API_PAYMENT_FLOW_PAUSED"},503);
+      // Premtimi only: with public sales closed, the server-named owner admin
+      // may book in the LIVE environment (controlled booking). Off by default.
+      let premtimiControlled = false;
+      if (isPremtimiBooking && car.partner.api_enabled !== true) {
+        const { premtimiControlledAccess } = await import("../_shared/premtimi-controlled-access.mjs");
+        premtimiControlled = (await premtimiControlledAccess(admin, user.id)).canBook === true;
+      }
       if (
-        car.partner.api_enabled !== true
+        (car.partner.api_enabled !== true && !premtimiControlled)
         || !isUuid(body.api_quote_id)
       ) {
         return jsonResponse(

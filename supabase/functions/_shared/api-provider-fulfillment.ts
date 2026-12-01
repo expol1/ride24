@@ -239,7 +239,7 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
 }
 export async function createPaidProvider(credentials:any,input:any) {
  if(PREMTIMI_PROVIDERS.includes(input?.provider)) {
-   const {api,ops}=await premtimiOperations(credentials,{client_email:input.request?.driver?.email},input);
+   const {api,ops}=await premtimiOperations(credentials,{client_id:input.ride24_client_id},input);
    try {return ops.receipt((await api.create(input.request)).data,input.request);}
    catch(e) {
      if(e && typeof e==='object' && 'status' in e && e.status===409 && 'reason' in e && ['price_changed','not_available','too_late'].includes(String(e.reason)))

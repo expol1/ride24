@@ -77,8 +77,8 @@ export function assertPremtimiIdentity(ping, environment) {
 }
 
 // Paid fulfilment gates. Sandbox needs Stripe TEST and an explicit test flag.
-// LIVE needs Stripe LIVE, an explicit operator approval and, while public
-// sales are closed, an allow-listed operator e-mail (controlled booking).
+// LIVE needs an explicit operator approval, Stripe LIVE and, while public
+// sales are closed, the server-named owner account (controlled booking).
 export function premtimiFulfillmentAllowed(environment, booking, env = defaultEnv) {
   const stripe = env('STRIPE_SECRET_KEY') || '';
   if (environment.name === 'sandbox')
@@ -86,10 +86,16 @@ export function premtimiFulfillmentAllowed(environment, booking, env = defaultEn
   if (environment.name !== 'live' || env('PREMTIMI_LIVE_FULFILLMENT_APPROVED') !== 'true' || !/^sk_live_/.test(stripe))
     return false;
   if (env('PREMTIMI_LIVE_PUBLIC_SALES') === 'true') return true;
-  const allowed = String(env('PREMTIMI_LIVE_CONTROLLED_EMAILS') || '').toLowerCase().split(',')
-    .map(x => x.trim()).filter(Boolean);
-  const email = String(booking?.client_email || '').trim().toLowerCase();
-  return !!email && allowed.includes(email);
+  return premtimiControlledPayer(booking, env);
+}
+
+// While public sales are closed only the server-named owner account may pay.
+// Switching the controlled mode off stops new entries (search, options,
+// booking, checkout); an already paid controlled booking still completes.
+export function premtimiControlledPayer(booking, env = defaultEnv) {
+  const owner = String(env('PREMTIMI_CONTROLLED_USER_ID') || '').trim().toLowerCase();
+  const client = String(booking?.client_id ?? booking?.ride24_client_id ?? '').toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(owner) && client === owner;
 }
 
 // Which environment a payment workflow was prepared for. A workflow prepared

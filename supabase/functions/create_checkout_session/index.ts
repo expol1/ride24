@@ -81,6 +81,16 @@ serve(async (req) => {
       if(we||w?.paid_at||(w&&!['awaiting_payment'].includes(w.state)))
         return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
       const premtimi=booking.partner_id==='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
+      if(premtimi) {
+        // Public sales closed: only the server-named owner admin may pay (LIVE).
+        const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled').eq('id',booking.partner_id).maybeSingle();
+        let allowed=!salesError&&sales?.api_enabled===true;
+        if(!allowed&&!salesError) {
+          const {premtimiControlledAccess}=await import('../_shared/premtimi-controlled-access.mjs');
+          allowed=(await premtimiControlledAccess(admin,user.id)).canBook===true;
+        }
+        if(!allowed) return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
+      }
       if(premtimi || booking.partners?.api_provider==='arvent_kolaycar') {
         // Bind the server-owned SIPP quote before returning even a reused Stripe URL.
         const {data:cart,error:cartError}=await admin.from('bookings')
