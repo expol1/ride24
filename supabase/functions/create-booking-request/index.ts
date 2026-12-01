@@ -1171,7 +1171,7 @@ serve(async (req) => {
       const leadHours = effectiveLeadHours(car.partner);
       if (leadHours > 0) {
         const { data: leadLocation } = await admin.from("partner_locations").select("country")
-          .eq("partner_id", car.partner_id).eq("location_name", cleanText(body.pickup_location, 250)).limit(1).maybeSingle();
+          .eq("partner_id", car.partner_id).eq("location_name", cleanText(body.pickup_location, 250)).maybeSingle();
         if (!leadTimeAllowed(car.partner, leadLocation?.country, startDate.text, pickupTime)) {
           const m = leadTimeMessage(leadHours);
           return jsonResponse(req, { code: "BOOKING_MIN_LEAD_TIME", min_lead_hours: leadHours, error: m.pl, error_en: m.en }, 400);

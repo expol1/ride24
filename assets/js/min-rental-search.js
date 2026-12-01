@@ -262,6 +262,21 @@
 
   // Capture the click before the existing search button handler. Its original
   // handler is NEVER edited, replaced or copied. Replay only once after validation.
+  // Calendar: block days no partner on the selected route can serve
+  // (least restrictive partner wins). Time-of-day is handled by the dialog.
+  document.addEventListener("focusin", async event => {
+    if (event.target?.id !== "pickup-date" || !window.collectSearchData || !window.ride24DateRangePicker) return;
+    try {
+      const search = window.collectSearchData();
+      if (!search?.pickup_location) return;
+      const rules = await rulesAtLocation(search);
+      if (!rules?.advance) { window.ride24DateRangePicker.set("minDate", "today"); return; }
+      const earliest = advanceProposal({...search, pickup_date: new Date().toISOString().slice(0,10), pickup_time: "00:00",
+        drop_date: new Date().toISOString().slice(0,10), drop_time: "00:00"}, rules);
+      if (earliest) window.ride24DateRangePicker.set("minDate", earliest.pickup_date);
+    } catch (_) { /* never block the form on a lookup failure; the server still enforces */ }
+  });
+
   document.addEventListener("click", async event => {
     const button = event.target?.closest?.("#searchBtn");
     if (!button || bypass || button.disabled) return;

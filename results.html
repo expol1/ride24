@@ -227,6 +227,7 @@
     <script src="assets/helper/supabaseConfig.js"></script>
 <script src="assets/js/location-names.js?v=20261118dictionary1"></script>
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
+<script src="assets/js/booking-lead-time.js?v=20261201-lead"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/results-location-pricing.js?v=20261110a"></script>
 <script src="assets/js/car-location-scope.js?v=20261118"></script>
@@ -625,6 +626,7 @@ let query = db
             min_rental_days,
             seasonal_min_rental_days,
             seasonal_min_rental_months,
+            min_booking_lead_hours,
             provider_type,
             api_enabled,
             partner_locations!inner(
@@ -767,6 +769,12 @@ let query = db
                             car.partners, filters.pickup_date
                         ).days
                     ));
+                // Minimum booking lead time (same rule as backend): hide local offers
+                // whose partner cannot serve this pickup; others stay visible.
+                const leadBefore = cars.length;
+                if (window.Ride24LeadTime) cars = cars.filter(car => window.Ride24LeadTime.leadTimeAllowed(car.partners,
+                    car.partners?.partner_locations?.[0]?.country || loc.country, filters.pickup_date, filters.pickup_time || "10:00"));
+                const leadHidden = leadBefore - cars.length;
 
                 // Partnerzy API zwracają te same grupy pojazdów i przechodzą przez
                 // ten sam mechanizm rabatu partnera oraz globalnej marży Ride24.
@@ -844,6 +852,19 @@ let query = db
                     notice.textContent=initialLang==="en"? "Some offers require at least 48 hours' advance notice. Choose a later pickup date and time.":"Część ofert wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.";
                     const link=document.createElement("a");link.href="index.html";
                     link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
+                }
+                document.getElementById("lead-time-notice")?.remove();
+                if (leadHidden > 0) {
+                    const notice = document.createElement("div");
+                    notice.id = "lead-time-notice"; notice.setAttribute("role", "status");
+                    notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    notice.textContent = initialLang === "en"
+                        ? "Some offers require at least 48 hours' advance booking and are hidden for this pickup time. "
+                        : "Część ofert wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem i jest ukryta dla tego terminu odbioru. ";
+                    const urgent = document.createElement("a");
+                    urgent.href = "mailto:kontakt@ride24.pl?subject=" + encodeURIComponent(initialLang === "en" ? "Urgent rental" : "Pilny wynajem");
+                    urgent.textContent = initialLang === "en" ? "Ask about an urgent rental" : "Zapytaj o pilny wynajem";
+                    notice.append(urgent); container.before(notice);
                 }
                 // A short rental is a restriction, not a supplier inventory failure.
                 document.getElementById("kayfleet-minimum-notice")?.remove();
