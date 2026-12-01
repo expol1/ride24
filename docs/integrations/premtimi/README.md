@@ -14,7 +14,7 @@ The office confirmed PR-2026-0002 and rejected PR-2026-0003. At 15:33:44 UTC all
 
 Use action read-office for direct reads and changed_since with no supplier writes. Use poll to persist current states. Office action creates the three fixed certification references only if absent. Cycle creates a new fictional booking on each deliberate invocation. Existing api-booking-status-sync supports an opt-in sandbox poll in the PR. Shared production functions have not been deployed. The running sandbox receiver and certification function can be invoked independently.
 
-The return-time change has been verified. Await one office transition at a time: picked_up, correction to confirmed, then cancellation. Compare the direct GET, changed_since, the webhook delivery and Ride24 state after each transition. The office expects PR-2026-0004 to expire on 1 December at about 16:17 CET (15:17 UTC). An existing monitor checks expiry.
+The return-time change, pickup and automatic expiry have passed. The next office step is the requested correction of PR-2026-0002 to confirmed. Verify that correction before requesting cancellation.
 
 ## Ride24 checkout, coverage and remaining tests
 
@@ -53,6 +53,10 @@ Work on Premtimi is paused by the owner. PR 200 stays unmerged; production uncha
 - **Free isolated E2E environment: feasible, partly prepared.** Docker Desktop restored locally (engine 29.4.2). `supabase db dump --linked -s public,premtimi_sandbox` (schema only, no rows, no secrets found) restored into the cached `supabase/postgres:17.6.1.063` image with 0 errors and full parity with production: 82 tables, 142 functions (+188 btree_gist extension functions), 188 indexes, 3 views, 93 RLS policies, 36 triggers. Repository migrations alone cannot do this (production base tables predate the first migration, 2026-08-01). The 21 production cron jobs must not be copied (they call production URLs); workers are invoked manually locally. The dump is kept outside the repository (the repository is public).
 - Still needed for the local E2E: pulling the remaining free Supabase images (GoTrue, PostgREST, Kong, Storage, Mailpit; roughly 0.5–1 GB, owner approval for the download), a synthetic Premtimi config seed (partner row, credentials, locations, car classes; no customer data), and owner-supplied local secrets (`PREMTIMI_SANDBOX_API_KEY`, Stripe TEST key) because Edge secrets cannot be exported. Physical PUSH and the installed app cannot point at a local stack without a test build.
 - Android source: see the Android client work (separate branch/repository, not PR 200).
+
+## Handoff verification on 1 December 2026 at 20:29 CET
+
+On commit 008e73b, all seven GitHub Actions workflow runs returned for this revision had succeeded, including API Compatibility QA and the Caravel sandbox checks. Direct supplier reads and GET changed_since agreed (pg_net 344481, HTTP 200). PR-2026-0002 remained picked_up with return on 27 December at 11:00 CET and total EUR 93.98. PR-2026-0003 remained rejected and PR-2026-0004 expired. The independent poll (344482, HTTP 200) observed one record and applied zero updates. The delivery table contained supplier events 1, 2 and 3 after excluding synthetic event -21. The partner row remained draft with API disabled, no controlled-mode setting and zero Ride24 bookings.
 
 ## Place fees agreed on 1 December 2026
 
@@ -165,17 +169,16 @@ Run on 1 December 2026 on the owner's Windows workstation, three LF checkouts (m
 ## Partner actions still required
 
 1. Continue the agreed office sequence on PR-2026-0002: correction back to `confirmed` (requested), then cancellation by the partner. `picked_up` passed: webhook event_id=2 at 14:35:10 UTC, confirmed independently via Supabase and GET API, price still EUR 93.98.
-2. Confirm PR-2026-0004 expired as scheduled (~16:17 CET).
-3. Provide the LIVE API base URL (exact host) and the LIVE API key through the normal secret channel.
-4. Confirm the LIVE account identity: `GET /ping` returning `partner: ride24`, ideally with `environment: production`.
-5. Provide the LIVE webhook signing secret and confirm the same signature contract (or confirm LIVE may run polling-only at launch).
-6. Confirm that the agreed place fees (1 Dec) are live in sandbox and `return_to_a_different_location` is no longer offered; until then airport one-way stays closed. International returns stay closed.
-7. Confirm that LIVE prices, Kasko inclusion, free city/bus-station returns and the 18–67 / 1-year licence rules equal sandbox.
-8. Process one controlled LIVE reservation from Ride24 after owner approval.
+2. Provide the LIVE API base URL (exact host) and the LIVE API key through the normal secret channel.
+3. Confirm the LIVE account identity: `GET /ping` returning `partner: ride24`, ideally with `environment: production`.
+4. Provide the LIVE webhook signing secret and confirm the same signature contract (or confirm LIVE may run polling-only at launch).
+5. Confirm that the agreed place fees (1 Dec) are live in sandbox and `return_to_a_different_location` is no longer offered; until then airport one-way stays closed. International returns stay closed.
+6. Confirm that LIVE prices, Kasko inclusion, free city/bus-station returns and the 18–67 / 1-year licence rules equal sandbox.
+7. Process one controlled LIVE reservation from Ride24 after owner approval.
 
 ## Production activation procedure
 
-Only after: partner items 3–5, a passed isolated E2E (scenario above), owner approval of this PR and a separate owner approval for LIVE.
+Only after: partner items 2–4, a passed isolated E2E (scenario above), owner approval of this PR and a separate owner approval for LIVE.
 
 1. Record current state: deployed versions of `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, `stripe-webhook`, `api-booking-dispatch`, `api-booking-status-sync`; the Premtimi `partners` and `partner_api_credentials` rows; list of pending/paid Premtimi workflows (expected: none).
 2. Merge PR 200 (owner) and deploy the shared functions from the merged revision with Premtimi still `api_enabled=false`, `api_status=draft`. Run the existing smoke checks for AVIA, Arvent, Caravel, Fast, Renteon and a local partner.
