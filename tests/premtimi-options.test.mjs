@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {premtimiOptions} from '../supabase/functions/_shared/premtimi-options.mjs';
 import {apiQuoteContext} from '../supabase/functions/_shared/api-quote-contract.mjs';
 import {preparePremtimi,receipt,partnerId} from '../supabase/functions/_shared/premtimi-fulfillment.mjs';
+import {PREMTIMI_ENVIRONMENTS} from '../supabase/functions/_shared/premtimi-environment.mjs';
+const sandboxEnv=PREMTIMI_ENVIRONMENTS.sandbox;
 
 const area='Prishtina airport';
 const query={pickupTime:'10:00',returnTime:'10:00',pickupName:area,returnName:area};
@@ -37,10 +39,10 @@ test('shared booking options bind authoritative border, free extras, fee and typ
     partner_net_price_snapshot:244.97,online_payment_pln:options.pricing.online_pln_cents/100,
     main_driver_name:'Test Driver',client_email:'demo@example.invalid',client_phone:'+12025550142',
     main_driver_license_since:'2015-01-01',add_driver_name:'Second Driver'};
-  const prepared=await preparePremtimi(api,booking,saved);
+  const prepared=await preparePremtimi(api,booking,saved,sandboxEnv);
   assert.equal(prepared.request.driver.date_of_birth,'1994-05-03');
   assert.equal(prepared.request.total,244.97);
-  await assert.rejects(preparePremtimi({...api,offers:async()=>({data:{border:'schengen',offers:[{...offer,total:225}]}})},booking,saved),/PRICE_CHANGED/);
+  await assert.rejects(preparePremtimi({...api,offers:async()=>({data:{border:'schengen',offers:[{...offer,total:225}]}})},booking,saved,sandboxEnv),/PRICE_CHANGED/);
   const row={...prepared.request,reference:'PR-2',model:{code:'golf'},currency:'EUR',status:'pending',extras:[{code:'roof_box',quantity:1}]};
   assert.equal(receipt(row,prepared.request).needs_manual_review,false);
   assert.equal(receipt({...row,total:245},prepared.request).needs_manual_review,true);

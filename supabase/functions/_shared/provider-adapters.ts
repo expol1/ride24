@@ -963,11 +963,16 @@ async function providerRequest<T>(
 
 const PREMTIMI_ID = "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
 
+// Environment (sandbox or LIVE) is derived from server-owned configuration
+// only: partner row URL + api_settings + the matching Edge secret.
+async function premtimiBinding(credentials: PartnerApiCredentials) {
+  const { premtimiEnvironment } = await import("./premtimi-environment.mjs");
+  const { premtimiClient } = await import("./premtimi-sandbox.mjs");
+  const environment = premtimiEnvironment(credentials, (k: string) => Deno.env.get(k));
+  return { environment, api: premtimiClient(environment) };
+}
 async function premtimiClient(credentials: PartnerApiCredentials) {
-  if (credentials.api_url.replace(/\/$/, "") !== "https://sandbox.rentacarpremtimi.com/api/partner/v1")
-    throw Error("PREMTIMI_SANDBOX_URL_REQUIRED");
-  const { premtimiSandbox } = await import("./premtimi-sandbox.mjs");
-  return premtimiSandbox(Deno.env.get("PREMTIMI_SANDBOX_API_KEY"));
+  return (await premtimiBinding(credentials)).api;
 }
 
 export async function testProviderConnection(
@@ -975,8 +980,9 @@ export async function testProviderConnection(
   credentials: PartnerApiCredentials,
 ): Promise<void> {
   if (credentials.partner_id === PREMTIMI_ID) {
-    const result = await (await premtimiClient(credentials)).ping();
-    if (result.data.partner !== "ride24") throw Error("PREMTIMI_PARTNER_MISMATCH");
+    const { environment, api } = await premtimiBinding(credentials);
+    const { assertPremtimiIdentity } = await import("./premtimi-environment.mjs");
+    assertPremtimiIdentity(await api.ping(), environment);
     return;
   }
   const provider = safeProvider(providerValue);
@@ -1463,9 +1469,9 @@ export async function cancelProviderBooking(
   if (String(providerValue || "").trim().toLowerCase() === "caravel")
     return await cancelCaravelBooking(credentials, externalReference, body);
   if (credentials.partner_id === PREMTIMI_ID) {
-    const api=await premtimiClient(credentials);
+    const { environment, api } = await premtimiBinding(credentials);
     const previous=(await api.booking(externalReference)).data;
-    if(previous.reference!==externalReference || !previous.partner_reference?.startsWith("R24-SBX-"))
+    if(previous.reference!==externalReference || !previous.partner_reference?.startsWith(environment.referencePrefix))
       throw Error("PREMTIMI_REFERENCE_MISMATCH");
     const row=(await api.cancel(externalReference)).data;
     return {reference:row.reference,status:row.status};

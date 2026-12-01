@@ -1,5 +1,6 @@
 // Certification writes a fictional supplier booking. Restrict invocation to service_role.
 import {certifyPremtimi,officeScenarios} from "../_shared/premtimi-certification.mjs";
+import {allowedPremtimiRoute,shopTime} from "../_shared/premtimi-catalog.mjs";
 import {premtimiSandbox} from "../_shared/premtimi-sandbox.mjs";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {reconcilePremtimi} from "../_shared/premtimi-reconcile.mjs";
@@ -11,6 +12,52 @@ Deno.serve(async req => {
   const evidence={requests:[],prices:[]};
   try {
     const body = await req.json();
+    // Sandbox-only. Never reads or writes LIVE: premtimiSandbox() is pinned to the sandbox host.
+    if(body.action === "stripe-test") {
+      const {stripeCertification}=await import("../_shared/premtimi-stripe-certification.mjs");
+      const key=["STRIPE_TEST_SECRET_KEY","STRIPE_SECRET_KEY_TEST","STRIPE_TEST_KEY","STRIPE_SECRET_KEY"]
+        .map(name=>Deno.env.get(name)).find(k=>/^(sk|rk)_test_/.test(k||""));
+      return Response.json(await stripeCertification(premtimiSandbox(Deno.env.get("PREMTIMI_SANDBOX_API_KEY")),key));
+    }
+    if(body.action === "catalogue-audit") {
+      const api=premtimiSandbox(Deno.env.get("PREMTIMI_SANDBOX_API_KEY"));
+      const [models,locations,extras]=await Promise.all([api.vehicles(),api.locations(),api.extras()]);
+      const cityQuotes=[];
+      if(body.city_quotes === true) {
+        const dateAfter=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+        const pickup_at=shopTime(dateAfter(60),"10:00");
+        const return_at=shopTime(dateAfter(62),"10:00");
+        const city=locations.data.find((r:any)=>r.country==="XK" && r.airport===false && ["Pristina","Prishtina City"].includes(r.name));
+        const bus=locations.data.find((r:any)=>r.country==="XK" && r.airport===false && r.name==="Prishtina Bus Station");
+        if(!city || !bus) throw Error("CITY_CATALOGUE_INCOMPLETE");
+        for(const [pickup,dropoff] of [[city,city],[bus,bus],[city,bus],[bus,city]]) {
+          if(!allowedPremtimiRoute(locations.data,pickup.id,dropoff.id)) throw Error("CITY_ROUTE_UNAVAILABLE");
+          const query={pickup_at,return_at,pickup_location:pickup.id,return_location:dropoff.id,border:"none"};
+          const {data}=await api.offers(query);
+          cityQuotes.push({pickup:pickup.name,dropoff:dropoff.name,pickup_at,return_at,
+            offers:data.offers.filter((o:any)=>o.available).map((o:any)=>({model:o.model,days:o.days,
+              currency:o.currency,total:o.total,kasko:o.breakdown?.kasko}))});
+        }
+      }
+      const images=[];
+      for(const model of models.data) {
+        const photo=model.photos?.find((p:any)=>p.credit===null && /^https:\/\//.test(p.url));
+        if(!photo) continue;
+        const uri=new URL(photo.url);
+        if(uri.username||uri.password||!(uri.hostname==="rentacarpremtimi.com"||uri.hostname.endsWith(".rentacarpremtimi.com"))) {
+          images.push({model:model.code,status:"outside_supplier_host"}); continue;
+        }
+        const res=await fetch(uri,{method:"HEAD",redirect:"error",signal:AbortSignal.timeout(4000)});
+        images.push({model:model.code,status:res.status,type:res.headers.get("content-type")});
+      }
+      const testKeys=["STRIPE_TEST_SECRET_KEY","STRIPE_SECRET_KEY_TEST","STRIPE_TEST_KEY","STRIPE_SECRET_KEY"];
+      return Response.json({images,cityQuotes,testStripeAvailable:testKeys.some(name=>/^(sk|rk)_test_/.test(Deno.env.get(name)||"")),
+        models:models.data.map((m:any)=>({code:m.code,name:m.name,category:m.category,
+          ownPhotos:m.photos?.filter((p:any)=>p.credit===null && /^https:\/\//.test(p.url)).length??0,
+          creditedPhotos:m.photos?.filter((p:any)=>p.credit!=null).length??0})),
+        locations:locations.data.map((x:any)=>({name:x.name,country:x.country,airport:x.airport})),
+        extras:extras.data.extras});
+    }
     if(body.action === "read-office") {
       const api=premtimiSandbox(Deno.env.get("PREMTIMI_SANDBOX_API_KEY"));
       const refs=["PR-2026-0002","PR-2026-0003","PR-2026-0004"];

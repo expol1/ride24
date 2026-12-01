@@ -16,6 +16,7 @@ export type PartnerApiCredentials = {
   extra_headers?: Record<string, string> | null;
   endpoints?: Record<string, string> | null;
   timeout_ms?: number | null;
+  premtimi_environment?: "sandbox" | "live";
 };
 
 export type ApiLocation = {
@@ -388,6 +389,19 @@ export async function loadPartnerCredentials(
       runtime_refresh_token: null,
       extra_headers: {},
       endpoints: {},
+    } as PartnerApiCredentials;
+  }
+  if (normalizedPartnerId === "510e5ce5-60e7-4c51-82d5-0308bcf9b446") {
+    // Premtimi: keys live only in Edge secrets (PREMTIMI_SANDBOX_API_KEY /
+    // PREMTIMI_LIVE_API_KEY). Never forward database tokens. The declared
+    // environment is checked against the URL and pinned host by
+    // premtimi-environment.mjs before any supplier call.
+    const declared = partner.api_settings?.premtimi_environment ?? "sandbox";
+    if (!["sandbox", "live"].includes(declared)) throw new Error("PARTNER_API_ERROR:PREMTIMI_ENVIRONMENT_INVALID");
+    return {
+      ...data, api_url: safeUrl, auth_type: "bearer", api_key: null, api_secret: null, username: null,
+      password: null, bearer_token: null, runtime_access_token: null, runtime_refresh_token: null,
+      extra_headers: {}, endpoints: {}, premtimi_environment: declared,
     } as PartnerApiCredentials;
   }
   if (partner.api_provider === "renteon_aggregator") {

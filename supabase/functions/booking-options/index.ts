@@ -46,9 +46,11 @@ serve(async(req: Request)=>{
     }
     if (partner.provider_type === 'api' && car.partner_id === '510e5ce5-60e7-4c51-82d5-0308bcf9b446') {
       const {premtimiOptions}=await import('../_shared/premtimi-options.mjs');
-      const {premtimiSandbox}=await import('../_shared/premtimi-sandbox.mjs');
-      return jsonResponse(req,await premtimiOptions({admin,user,car,body,ages:driverAges,
-        api:premtimiSandbox(Deno.env.get('PREMTIMI_SANDBOX_API_KEY')),exchangeRate}));
+      const {loadPartnerCredentials}=await import('../_shared/partner-api.ts');
+      const {clientFor}=await import('../_shared/premtimi-fulfillment.mjs');
+      // Same environment binding as search and checkout (sandbox or pinned LIVE).
+      const {api}=clientFor(await loadPartnerCredentials(admin,car.partner_id),(k:string)=>Deno.env.get(k));
+      return jsonResponse(req,await premtimiOptions({admin,user,car,body,ages:driverAges,api,exchangeRate}));
     }
     if(partner.provider_type==='api' && partner.api_provider==='arvent_kolaycar') {
       // Arvent-only supplier-priced selections. Do not change Renteon or local extras.

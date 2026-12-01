@@ -1,5 +1,5 @@
 // All entry points are server-side. Never accept a host from an offer or booking.
-const base = 'https://sandbox.rentacarpremtimi.com/api/partner/v1/';
+import {PREMTIMI_SANDBOX_BASE} from './premtimi-environment.mjs';
 const referencePath = reference => {
   if (typeof reference !== 'string' || !/^[a-z0-9_-]{1,64}$/i.test(reference)) throw Error('INVALID_REFERENCE');
   return 'bookings/' + encodeURIComponent(reference);
@@ -18,7 +18,18 @@ export class PremtimiError extends Error {
 }
 
 export function premtimiSandbox(token, transport = fetch) {
-  if (typeof token !== 'string' || !token.trim()) throw Error('PREMTIMI_SANDBOX_API_KEY_REQUIRED');
+  return premtimiApi(PREMTIMI_SANDBOX_BASE, token, transport, 'PREMTIMI_SANDBOX_API_KEY_REQUIRED');
+}
+
+// Environment-bound client. `environment` must come from premtimiEnvironment().
+export function premtimiClient(environment, transport = fetch) {
+  if (!environment?.base || !environment.token) throw Error('PREMTIMI_ENVIRONMENT_REQUIRED');
+  return premtimiApi(environment.base, environment.token, transport, 'PREMTIMI_API_KEY_REQUIRED');
+}
+
+function premtimiApi(root, token, transport, missing) {
+  if (typeof token !== 'string' || !token.trim()) throw Error(missing);
+  const base = root.replace(/\/+$/, '') + '/';
   async function call(method, path, body, query) {
     const url = new URL(path, base);
     if (query) url.search = new URLSearchParams(query).toString();

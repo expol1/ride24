@@ -19,17 +19,25 @@ function arventPaymentApproved():boolean {
    &&Deno.env.get('ARVENT_STRIPE_FIRST_APPROVED')==='true';
 }
 const PREMTIMI_ID='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
-function premtimiTestEnabled() {
- return typeof Deno!=='undefined' && Deno.env.get('PREMTIMI_SANDBOX_CHECKOUT_ENABLED')==='true'
-   && /^sk_test_/.test(Deno.env.get('STRIPE_SECRET_KEY')||'');
+const PREMTIMI_PROVIDERS=['premtimi_sandbox','premtimi_live'];
+const env=(k:string)=>typeof Deno!=='undefined'?Deno.env.get(k):undefined;
+// Coarse gate for the checkout entry point. The exact environment, its key,
+// pinned host and controlled-booking allow-list are enforced per booking below.
+function premtimiPaymentPossible() {
+ const stripe=env('STRIPE_SECRET_KEY')||'';
+ return (env('PREMTIMI_SANDBOX_CHECKOUT_ENABLED')==='true'&&/^sk_test_/.test(stripe))
+   ||(env('PREMTIMI_LIVE_FULFILLMENT_APPROVED')==='true'&&/^sk_live_/.test(stripe));
 }
-async function premtimiOperations(credentials:any) {
- if(!premtimiTestEnabled()) fail('ADAPTER_NOT_READY');
+async function premtimiOperations(credentials:any,booking?:any,prepared?:any) {
  const ops=await import('./premtimi-fulfillment.mjs');
- return {api:ops.clientFor(credentials,Deno.env.get('PREMTIMI_SANDBOX_API_KEY')),ops};
+ const gates=await import('./premtimi-environment.mjs');
+ const {api,environment}=ops.clientFor(credentials,env);
+ if(prepared) gates.assertPreparedEnvironment(prepared,environment);
+ if(!gates.premtimiFulfillmentAllowed(environment,booking,env)) fail('ADAPTER_NOT_READY');
+ return {api,ops,environment};
 }
 export function hasPaidFulfillmentAdapter(provider:unknown,partnerId?:unknown) {
- if(partnerId===PREMTIMI_ID) return premtimiTestEnabled();
+ if(partnerId===PREMTIMI_ID) return premtimiPaymentPossible();
  return (provider==='kayfleet'&&kayfleetPaymentApproved())
   ||provider==='renteon_aggregator'
   ||(provider==='arvent_kolaycar'&&arventPaymentApproved())
@@ -51,8 +59,8 @@ function servicesContract(model:any) {
 }
 export async function revalidatePaidProvider(credentials:any,booking:any,quote:any) {
  if(booking.partner_id===PREMTIMI_ID) {
-   const {api,ops}=await premtimiOperations(credentials);
-   try {return await ops.preparePremtimi(api,booking,quote);}
+   const {api,ops,environment}=await premtimiOperations(credentials,booking);
+   try {return await ops.preparePremtimi(api,booking,quote,environment);}
    catch(e) {
      if(e instanceof Error && ['ACCEPTED_QUOTE_MISMATCH','PREMTIMI_PRICE_CHANGED','PREMTIMI_SANDBOX_TEST_DRIVER_REQUIRED'].includes(e.message)) fail(e.message);
      throw e;
@@ -230,8 +238,8 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
  };
 }
 export async function createPaidProvider(credentials:any,input:any) {
- if(input?.provider==='premtimi_sandbox') {
-   const {api,ops}=await premtimiOperations(credentials);
+ if(PREMTIMI_PROVIDERS.includes(input?.provider)) {
+   const {api,ops}=await premtimiOperations(credentials,{client_email:input.request?.driver?.email},input);
    try {return ops.receipt((await api.create(input.request)).data,input.request);}
    catch(e) {
      if(e && typeof e==='object' && 'status' in e && e.status===409 && 'reason' in e && ['price_changed','not_available','too_late'].includes(String(e.reason)))
@@ -261,8 +269,12 @@ export async function cancelPaidProviderAfterTimeout(credentials:any,reference:s
  return arventCancelBooking(credentials,reference,{reason:'Ride24: not approved within the agreed time limit'},prepared.ride24_booking_id);
 }
 export async function readPaidProviderStatus(credentials:any,reference:string,prepared:any) {
- if(prepared?.provider==='premtimi_sandbox') {
-   const {api,ops}=await premtimiOperations(credentials);
+ if(PREMTIMI_PROVIDERS.includes(prepared?.provider)) {
+   // Reads continue for in-flight bookings even after new sales are closed.
+   const ops=await import('./premtimi-fulfillment.mjs');
+   const gates=await import('./premtimi-environment.mjs');
+   const {api,environment}=ops.clientFor(credentials,env);
+   gates.assertPreparedEnvironment(prepared,environment);
    return ops.receipt((await api.booking(reference)).data,prepared.request);
  }
  if(prepared?.provider==='kayfleet')return readPaidKayfleetStatus(credentials,reference,prepared);

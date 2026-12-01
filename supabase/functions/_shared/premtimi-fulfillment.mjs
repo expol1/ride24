@@ -1,12 +1,12 @@
 import {bookingRequest} from './premtimi-catalog.mjs';
-import {premtimiSandbox,supplierTotal} from './premtimi-sandbox.mjs';
+import {premtimiClient,supplierTotal} from './premtimi-sandbox.mjs';
+import {PREMTIMI_PARTNER_ID,premtimiEnvironment} from './premtimi-environment.mjs';
 
-export const partnerId='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
-export function clientFor(credentials,token) {
-  if(credentials?.partner_id!==partnerId ||
-    credentials.api_url?.replace(/\/$/,'')!=='https://sandbox.rentacarpremtimi.com/api/partner/v1')
-    throw Error('PREMTIMI_SANDBOX_REQUIRED');
-  return premtimiSandbox(token);
+export const partnerId=PREMTIMI_PARTNER_ID;
+// Returns the API client bound to the environment the credentials resolve to.
+export function clientFor(credentials,env) {
+  const environment=premtimiEnvironment(credentials,env);
+  return {api:premtimiClient(environment),environment};
 }
 
 export function buildAcceptedRequest(accepted,person,partnerReference,acceptedTotal) {
@@ -18,7 +18,8 @@ export function buildAcceptedRequest(accepted,person,partnerReference,acceptedTo
     additionalDriver:person.additional?{name:person.additional}:null});
 }
 
-export async function preparePremtimi(api,booking,q) {
+export async function preparePremtimi(api,booking,q,environment) {
+  if(!environment?.provider||!environment.referencePrefix) throw Error('PREMTIMI_ENVIRONMENT_REQUIRED');
   const accepted=q?.raw_response?.premtimi;
   const snapshot=q?.raw_response?.ride24_options?.snapshot;
   const cents=n=>Math.round(Number(n)*100);
@@ -37,9 +38,11 @@ export async function preparePremtimi(api,booking,q) {
     cents(supplierTotal(offer,accepted.extras))!==snapshot.partner_cents) throw Error('PREMTIMI_PRICE_CHANGED');
   const request=buildAcceptedRequest({...accepted,offer},{name:booking.main_driver_name,email:booking.client_email,
     phone:booking.client_phone,birth:accepted.birth,licence:booking.main_driver_license_since,
-    additional:booking.add_driver_name},'R24-SBX-'+booking.id,snapshot.partner_cents/100);
-  if(!/@example\.invalid$/i.test(request.driver.email)) throw Error('PREMTIMI_SANDBOX_TEST_DRIVER_REQUIRED');
-  return {provider:'premtimi_sandbox',ride24_booking_id:booking.id,request};
+    additional:booking.add_driver_name},environment.referencePrefix+booking.id,snapshot.partner_cents/100);
+  // Sandbox bookings must never carry a real customer's contact details.
+  if(environment.name==='sandbox' && !/@example\.invalid$/i.test(request.driver.email))
+    throw Error('PREMTIMI_SANDBOX_TEST_DRIVER_REQUIRED');
+  return {provider:environment.provider,environment:environment.name,ride24_booking_id:booking.id,request};
 }
 
 export function receipt(row,request) {

@@ -45,9 +45,12 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
      // Never interpret an empty search or an absent reference as permission to retry.
      if(w.last_error==='ARVENT_RECONCILIATION_REQUIRED')return null;
      if(!w.provider_reference){
-       if(w.prepared_quote?.provider==='premtimi_sandbox' && w.prepared_quote.ride24_booking_id===id) {
+       const premtimiRef=w.prepared_quote?.request?.partner_reference;
+       if(['premtimi_sandbox','premtimi_live'].includes(w.prepared_quote?.provider) && w.prepared_quote.ride24_booking_id===id
+         && typeof premtimiRef==='string' && premtimiRef.endsWith('-'+id)) {
+         // Read-only lookup by the idempotent Ride24 reference. Never re-create.
          await load();
-         return readPaidProviderStatus(credentials,'R24-SBX-'+id,w.prepared_quote);
+         return readPaidProviderStatus(credentials,premtimiRef,w.prepared_quote);
        }
        if(w.prepared_quote?.provider!=='arvent_kolaycar' || w.prepared_quote.ride24_booking_id!==id)return null;
        await load();
