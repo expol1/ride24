@@ -214,6 +214,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
    if(name.includes('payment-return'))return {androidPaymentReturnUrl:(_u,id,kind)=>'https://example.invalid/functions/v1/payment-return?b='+id+'&r='+kind};
    if(name.includes('caravel-production-hold'))return caravelHold;
    if(name.includes('caravel-release'))return {loadCaravelRelease:async()=>{throw Error('Arvent checkout entered Caravel release flow');}};
+   if(name.includes('booking-lead-time'))return {leadTimeAllowed:()=>true};
    throw Error('Unexpected import '+name);
   };
   vm.runInNewContext(compiled.outputText,{exports:{},require,Deno:{env:{get:()=>''}},Response,console});

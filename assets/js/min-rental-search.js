@@ -74,7 +74,9 @@
     // no partner on this route can serve it.
     const lead = window.Ride24LeadTime;
     const country = pickup[0]?.country || search.pickup_location?.country || "";
-    let advance = 0, zone = "Europe/Warsaw";
+    // Without the shared script keep the previous Fast-only behaviour.
+    let advance = available.every(([id, partner]) =>
+      id === "776e8e67-0d41-4349-801c-f48fecfdc1d5" && partner.provider_type === "api") ? 48 : 0, zone = "Asia/Nicosia";
     if (lead) {
       const leads = available.map(([, partner]) => ({hours: lead.effectiveLeadHours(partner), zone: lead.partnerZone(partner, country)}));
       const least = leads.reduce((a, b) => (b.hours < a.hours ? b : a));
@@ -91,6 +93,7 @@
     const p=Object.fromEntries(cyprusFormatter.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
     return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second;
   }
+  const outerCyprusInstant=(date,time)=>cyprusInstant(date,time);
   function cyprusInstant(date,time) {
     const wall=date+"T"+(time.length===5?time+":00":time);
     const candidates=["+02:00","+03:00"].map(offset=>Date.parse(wall+offset))
@@ -99,12 +102,12 @@
   }
   function advanceProposal(search,rules,now=Date.now()) {
     if(!rules?.advance)return null;
-    const zone=rules.zone||"Asia/Nicosia";
+    const zone=window.Ride24LeadTime?(rules.zone||"Asia/Nicosia"):"Asia/Nicosia";
     const wallFmt=new Intl.DateTimeFormat("en-GB",{timeZone:/^[+-]/.test(zone)?"Etc/GMT"+(zone[0]==="+"?"-":"+")+Number(zone.slice(1,3)):zone,
       year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
     const cyprusWall=ms=>{const p=Object.fromEntries(wallFmt.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
       return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second;};
-    const cyprusInstant=(date,time)=>window.Ride24LeadTime.pickupEpoch(date,time,zone);
+    const cyprusInstant=(date,time)=>window.Ride24LeadTime?window.Ride24LeadTime.pickupEpoch(date,time,zone):outerCyprusInstant(date,time);
     const threshold=now+rules.advance*3600000;
     const selected=cyprusInstant(search.pickup_date,search.pickup_time||"10:00");
     if(Number.isFinite(selected)&&selected>=threshold)return null;

@@ -86,7 +86,7 @@ serve(async (req) => {
           .eq('id',booking.id).maybeSingle();
         const p=Array.isArray(lead?.partners)?lead.partners[0]:lead?.partners;
         const {data:loc}=p?await admin.from('partner_locations').select('country').eq('partner_id',p.id)
-          .eq('location_name',String(lead?.pickup_location||'')).limit(1).maybeSingle():{data:null};
+          .eq('location_name',String(lead?.pickup_location||'')).maybeSingle():{data:null};
         if(p && !leadTimeAllowed(p,loc?.country,lead?.start_date,String(lead?.pickup_time||'10:00').slice(0,5)))
           return new Response(JSON.stringify({error:'BOOKING_MIN_LEAD_TIME'}),{status:409,headers:cors(req)});
       }
