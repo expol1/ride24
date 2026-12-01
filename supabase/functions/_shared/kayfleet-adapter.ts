@@ -248,7 +248,13 @@ export async function kayfleetGroups(credentials: PartnerApiCredentials): Promis
 // quote_reference is bound to that group). Quotes used to run strictly one
 // after another (~1.5–2 s each, 15–23 s per search). Run them with a small,
 // fixed concurrency; the number of requests is unchanged.
-export const KAYFLEET_QUOTE_CONCURRENCY = 4;
+// KayFleet has not confirmed its rate limits: start with 2 concurrent quotes,
+// configurable per environment (Edge secret KAYFLEET_QUOTE_CONCURRENCY, 1..4).
+export const KAYFLEET_QUOTE_CONCURRENCY_DEFAULT = 2;
+export function kayfleetQuoteConcurrency(): number {
+  const raw = Number(typeof Deno !== "undefined" ? Deno.env.get("KAYFLEET_QUOTE_CONCURRENCY") : NaN);
+  return Number.isInteger(raw) && raw >= 1 && raw <= 4 ? raw : KAYFLEET_QUOTE_CONCURRENCY_DEFAULT;
+}
 const KAYFLEET_MAX_RETRY_AFTER_S = 5;
 
 async function kayfleetQuote(credentials: PartnerApiCredentials, path: string): Promise<unknown> {
@@ -307,7 +313,7 @@ export async function kayfleetSearch(
     return [{ row, group, path: "/api/partner/quote?" + params.toString() }];
   });
   // Each settled result stays paired with its own group/row (and so its quote_reference).
-  const settled = await settledWithLimit(tasks, KAYFLEET_QUOTE_CONCURRENCY,
+  const settled = await settledWithLimit(tasks, kayfleetQuoteConcurrency(),
     (t) => kayfleetQuote(credentials, t.path));
   const results: ApiVehicleGroup[] = [];
   let failed: unknown = null;

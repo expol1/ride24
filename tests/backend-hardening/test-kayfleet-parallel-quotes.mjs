@@ -21,9 +21,10 @@ const quote = (id) => ({ quote_reference: "q-" + id, quote_expires_at: new Date(
   insurance_fee: 87.5, insurance_excess: 0, deposit_amount: 0, full_insurance: true, equipment_fee: 0,
   additional_driver_fee: 0, delivery_fee: 25, grand_total: 297.75 });
 
-function setup(onQuote) {
+function setup(onQuote, concurrency) {
   const stats = { inFlight: 0, maxInFlight: 0, quotes: 0, calls: [] };
-  const sandbox = { exports: {}, URL, URLSearchParams, Intl, Date, console, setTimeout, Promise, Array,
+  const sandbox = { exports: {}, URL, URLSearchParams, Intl, Date, console, setTimeout, Promise, Array, Number,
+    Deno: { env: { get: (k) => (k === "KAYFLEET_QUOTE_CONCURRENCY" ? concurrency : undefined) } },
     require: (name) => {
       if (!name.includes("partner-api")) throw Error("Unexpected module " + name);
       return { partnerApiRequest: async (_c, path, request) => {
@@ -40,18 +41,26 @@ function setup(onQuote) {
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("9 Fast quotes run at most 4 at a time, keep order and the group's own quote_reference", async () => {
+test("9 Fast quotes run at most 2 at a time by default (configurable 1..4), keep the group's own quote_reference", async () => {
   const a = setup(async (id) => { await delay(120); return quote(id); });
   const started = Date.now();
   const result = await a.kayfleetSearch({}, window);
   const elapsed = Date.now() - started;
-  assert.equal(a.KAYFLEET_QUOTE_CONCURRENCY, 4);
-  assert.equal(a.stats.maxInFlight, 4);
+  assert.equal(a.KAYFLEET_QUOTE_CONCURRENCY_DEFAULT, 2);
+  assert.equal(a.stats.maxInFlight, 2);
   assert.equal(a.stats.quotes, 9, "no extra supplier requests");
   // Each offer carries exactly its own group's reference (no cross-assignment under concurrency).
   for (const r of result) assert.equal(r.quote_reference, "q-" + r.external_id);
   assert.deepEqual(JSON.parse(JSON.stringify(result.map((r) => r.quote_reference))), ids.map((id) => "q-" + id));
-  assert.ok(elapsed < 9 * 120 * 0.6, "parallel: " + elapsed + " ms vs sequential ~1080 ms");
+  assert.ok(elapsed < 9 * 120 * 0.75, "parallel: " + elapsed + " ms vs sequential ~1080 ms");
+});
+
+test("KAYFLEET_QUOTE_CONCURRENCY=4 is honoured; invalid values fall back to 2", async () => {
+  for (const [value, expected] of [["4", 4], ["1", 1], ["9", 2], ["x", 2]]) {
+    const a = setup(async (id) => { await delay(30); return quote(id); }, value);
+    await a.kayfleetSearch({}, window);
+    assert.equal(a.stats.maxInFlight, expected, "env=" + value);
+  }
 });
 
 test("a failed or invalid group quote drops only that group", async () => {
