@@ -2,7 +2,7 @@ import { appendVoucherPricing, validateVoucherPricing, voucherBookedServices } f
 import { caravelVoucherPricing } from "../_shared/caravel-voucher-pricing.mjs";
 import { appendPartnerVoucherNotice } from "../_shared/partner-voucher-notices.mjs";
 import {isCaravelVoucherBooking,isCaravelVoucherAllowed} from "../_shared/caravel-voucher-confirmation-guard.mjs";
-import { voucherSupplierReference } from "../_shared/voucher-supplier-reference.mjs";
+import { voucherSupplierReference, kayfleetVoucherPricing } from "../_shared/voucher-supplier-reference.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {
   corsHeaders,
@@ -927,6 +927,10 @@ async function loadBooking(
       ? voucherSupplierReference({provider:"kayfleet",apiBookingReference:booked.api_booking_reference,
           providerResponse:w.provider_response})
       : null;
+    // Seats/boosters: booked names and quantities, one combined amount.
+    if(w&&w.provider_reference===booked.api_booking_reference)
+      booked.pricing_items_snapshot=validateVoucherPricing(kayfleetVoucherPricing(
+        booked.pricing_items_snapshot,w.provider_response,booked.api_booking_reference));
   }
   if(booked?.api_provider==="caravel" && !booked.pricing_items_snapshot) {
     if(!booked.api_quote_id) throw new Error("CARAVEL_VOUCHER_QUOTE_NOT_FOUND");

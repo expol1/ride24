@@ -125,3 +125,72 @@ test('generate-voucher: page-1 note replaced, page 1 otherwise unchanged', async
     assert.ok(src.includes(s),s);
   assert.match(src,/supplier_display_reference/);
 });
+
+// --- AVIA: real Renteon service model -> providerPricingSnapshot -> voucher ---
+import { providerPricingSnapshot } from '../../supabase/functions/_shared/provider-services.mjs';
+import { kayfleetVoucherPricing } from '../../supabase/functions/_shared/voucher-supplier-reference.mjs';
+const svc=(id,Code,name,amount,{mand=false,qty=1,included=false,add}={})=>({ServiceId:id,Code,Name:name,AdditionalName:add??name,IsRent:Code==='CAR-RENT',
+  IsMandatory:mand,IsSelected:true,Quantity:qty,Prepaid:false,
+  ServicePrice:{Currency:'EUR',Amount:amount,AmountTotal:amount,IncludedInPriceUnlimited:included}});
+const aviaModel=(services)=>({Currency:'EUR',Services:services,Total:services.reduce((n,s)=>n+s.ServicePrice.AmountTotal,0)});
+const aviaSnap=(services)=>providerPricingSnapshot(aviaModel(services),{marginPercent:10,loyaltyPercent:0,exchangeRate:4.3,days:4});
+const taxes=[svc(2812,'UNSPECIFIED','Airport TAX',0,{mand:true}),svc(2813,'UNSPECIFIED','Road TAX',0,{mand:true}),
+  svc(22142,'UNSPECIFIED','Ride24 full insurance - Mini',0,{included:true})];
+
+test('AVIA: taxes, driver-age fee and included insurance only -> one page', async()=>{
+  const snap=aviaSnap([svc(1,'CAR-RENT','Car rental',200,{mand:true}),...taxes,svc(9,'FEE-DRIVERAGE','Driver age fee (YDF)',30,{mand:true})]);
+  assert.deepEqual(voucherBookedServices(snap),[]);
+  assert.equal((await render(snap)).pages,1);
+});
+
+test('AVIA: out-of-hours pickup/return and mandatory-flagged additional driver shown, taxes skipped', async()=>{
+  const snap=aviaSnap([svc(1,'CAR-RENT','Car rental',200,{mand:true}),...taxes,
+    svc(7,'FEE-OOH','Out of hours',25,{mand:true,add:'Out of hours pickup'}),
+    svc(8,'FEE-OOH','Out of hours',25,{mand:true,add:'Out of hours drop-off'}),
+    svc(5,'ADD-DRIVER','Additional driver',35,{mand:true}),
+    svc(6,'EQ-BOOSTER','Baby booster',12,{qty:2}),
+    svc(9,'FEE-DRIVERAGE','Driver age fee (YDF)',30,{mand:true})]);
+  const {pages,texts}=await render(snap);
+  assert.equal(pages,2);const body=texts.join('\n');
+  assert.match(body,/Out-of-hours pickup \/ Odbiór poza godzinami pracy/);
+  assert.match(body,/Out-of-hours return \/ Zwrot poza godzinami pracy/);
+  assert.match(body,/Additional driver \/ Dodatkowy kierowca/);
+  assert.match(body,/Booster seat x 2/);
+  assert.ok(texts.includes('27.50 EUR')&&texts.includes('38.50 EUR'),'stored customer prices');
+  assert.doesNotMatch(body,forbidden);assert.doesNotMatch(body,/Driver age/);
+});
+
+// --- FAST: equipment names and quantities from the stored supplier response ---
+const kctx={marginPercent:15,loyaltyPercent:0,exchangeRate:4.3};
+const REF='9a64528c-c313-4ad1-b72f-8551bea56dc5';
+const resp=(extras,reference=REF)=>({provider_payload:{reference,booking_number:'FR-9A6452',extras}});
+test('FAST: seat + booster names/quantities, one combined amount', async()=>{
+  const snap=kayfleetSnapshot(kq({equipment_fee:30,extras:{car_seat_qty:1,booster_seat_qty:2,additional_drivers:0}}),kctx);
+  const before=snap.items.find(x=>x.id==='kayfleet:equipment').customer_cents;
+  const out=kayfleetVoucherPricing(snap,resp({car_seat_qty:1,booster_seat_qty:2,additional_drivers:0}),REF);
+  assert.deepEqual(out.items.map(x=>x.customer_cents),snap.items.map(x=>x.customer_cents),'prices untouched');
+  assert.equal(out.gross_cents,snap.gross_cents);
+  const {pages,texts}=await render(out);
+  assert.equal(pages,2);const body=texts.join('\n');
+  assert.match(body.replace(/\n/g,' '),/Child seat x 1, Booster seat x 2 \/ Fotelik dziecięcy x 1, Podstawka dla dziecka x 2/);
+  assert.ok(texts.includes((before/100).toFixed(2)+' EUR'));
+  assert.equal(texts.filter(t=>/EUR$/.test(t)).length,1,'one combined line, no split');
+});
+test('FAST: only seats -> "Child seat x 2"; missing/foreign/invalid counts -> generic line kept', async()=>{
+  const snap=kayfleetSnapshot(kq({equipment_fee:20,extras:{car_seat_qty:2,booster_seat_qty:0,additional_drivers:0}}),kctx);
+  assert.equal(kayfleetVoucherPricing(snap,resp({car_seat_qty:2,booster_seat_qty:0}),REF).items.find(x=>x.id==='kayfleet:equipment').name_en,'Child seat x 2');
+  for(const r of [null,{},resp(undefined),resp({car_seat_qty:2,booster_seat_qty:0},'other'),resp({car_seat_qty:'2',booster_seat_qty:0}),resp({car_seat_qty:3,booster_seat_qty:0}),resp({car_seat_qty:0,booster_seat_qty:0})])
+    assert.equal(kayfleetVoucherPricing(snap,r,REF),snap);
+  const none=kayfleetSnapshot(kq(),kctx);
+  assert.equal(kayfleetVoucherPricing(none,resp({car_seat_qty:0,booster_seat_qty:0}),REF),none);
+});
+test('FAST catalogue names match the voucher wording', async()=>{
+  const {KAYFLEET_EXTRA_CATALOG}=await import('../../supabase/functions/_shared/kayfleet-pricing.mjs');
+  const byField=Object.fromEntries(KAYFLEET_EXTRA_CATALOG.map(c=>[c.field,c]));
+  assert.equal(byField.car_seat_qty.name_pl,'Fotelik dziecięcy');assert.equal(byField.car_seat_qty.name_en,'Child seat');
+  assert.equal(byField.booster_seat_qty.name_pl,'Podstawka dla dziecka');assert.equal(byField.booster_seat_qty.name_en,'Booster seat');
+});
+test('generate-voucher applies FAST equipment names only for the bound supplier response', async()=>{
+  const src=await readFile(new URL('../../supabase/functions/generate-voucher/index.ts',import.meta.url),'utf8');
+  assert.match(src,/if\(w&&w\.provider_reference===booked\.api_booking_reference\)\s+booked\.pricing_items_snapshot=validateVoucherPricing\(kayfleetVoucherPricing\(/);
+});
