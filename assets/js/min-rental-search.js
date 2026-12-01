@@ -27,7 +27,7 @@
   async function locationsFor(db, selected) {
     if (!selected?.location_name) return [];
     let query = db.from("partner_locations")
-      .select("partner_id,partners!inner(id,active,account_status,provider_type,api_enabled,min_rental_days,seasonal_min_rental_days,seasonal_min_rental_months)")
+      .select("partner_id,country,partners!inner(id,active,account_status,provider_type,api_enabled,min_booking_lead_hours,min_rental_days,seasonal_min_rental_days,seasonal_min_rental_months)")
       .eq("active", true).eq("location_name", selected.location_name)
       .eq("partners.active", true).eq("partners.account_status", "active");
     if (selected.country) query = query.eq("country", selected.country);
@@ -68,11 +68,19 @@
     // someone else's shorter, valid rental at the same pickup location.
     const minimum = Math.min(...available.map(([, partner]) =>
       window.Ride24SeasonalMinimum.effectiveForPickup(partner, search.pickup_date).days));
-    // Only this provider has the new 48-hour rule. Never restrict a route
-    // where another active provider can serve the selected dates.
-    const advance = available.every(([id, partner]) =>
-      id === "776e8e67-0d41-4349-801c-f48fecfdc1d5" && partner.provider_type === "api") ? 48 : 0;
-    return {minimum,advance,available};
+    // Minimum booking lead time (partners.min_booking_lead_hours; locals 48 h,
+    // Fast 48 h, Arvent 47 h, Caravel 48 h, instant API partners 0 h). The least
+    // restrictive available partner wins, so an early date is only adjusted when
+    // no partner on this route can serve it.
+    const lead = window.Ride24LeadTime;
+    const country = pickup[0]?.country || search.pickup_location?.country || "";
+    let advance = 0, zone = "Europe/Warsaw";
+    if (lead) {
+      const leads = available.map(([, partner]) => ({hours: lead.effectiveLeadHours(partner), zone: lead.partnerZone(partner, country)}));
+      const least = leads.reduce((a, b) => (b.hours < a.hours ? b : a));
+      advance = least.hours; zone = least.zone;
+    }
+    return {minimum,advance,zone,available};
   }
 
   const cyprusFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -91,6 +99,12 @@
   }
   function advanceProposal(search,rules,now=Date.now()) {
     if(!rules?.advance)return null;
+    const zone=rules.zone||"Asia/Nicosia";
+    const wallFmt=new Intl.DateTimeFormat("en-GB",{timeZone:/^[+-]/.test(zone)?"Etc/GMT"+(zone[0]==="+"?"-":"+")+Number(zone.slice(1,3)):zone,
+      year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+    const cyprusWall=ms=>{const p=Object.fromEntries(wallFmt.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+      return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second;};
+    const cyprusInstant=(date,time)=>window.Ride24LeadTime.pickupEpoch(date,time,zone);
     const threshold=now+rules.advance*3600000;
     const selected=cyprusInstant(search.pickup_date,search.pickup_time||"10:00");
     if(Number.isFinite(selected)&&selected>=threshold)return null;
@@ -233,8 +247,8 @@
     pending={search,button,advanceRules:rules,proposal};
     overlay.querySelector("#r24-minimum-title").textContent=t("Najwcześniejszy termin odbioru","Earliest pickup date");
     overlay.querySelector("#r24-minimum-description").textContent=t(
-      "W tej lokalizacji rezerwacje wymagają minimum 48 godzin wyprzedzenia. Możemy dostosować odbiór i zwrot, zachowując co najmniej wybrany okres wynajmu.",
-      "Bookings at this location require at least 48 hours' advance notice. We can adjust pickup and return while retaining at least your selected rental duration.");
+      "W tej lokalizacji rezerwacje wymagają minimum "+rules.advance+" godzin wyprzedzenia. Możemy dostosować odbiór i zwrot, zachowując co najmniej wybrany okres wynajmu.",
+      "Bookings at this location require at least "+rules.advance+" hours' advance notice. We can adjust pickup and return while retaining at least your selected rental duration.");
     overlay.querySelector("#r24-minimum-dates").textContent=t("Odbiór: ","Pickup: ")+proposal.pickup_date+" "+proposal.pickup_time+
       " · "+t("Zwrot: ","Return: ")+proposal.drop_date+" "+proposal.drop_time;
     overlay.querySelector("#r24-minimum-cancel").textContent=t("Anuluj","Cancel");

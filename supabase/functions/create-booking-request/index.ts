@@ -1,4 +1,5 @@
 import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
+import {effectiveLeadHours,leadTimeAllowed,leadTimeMessage} from "../_shared/booking-lead-time.mjs";
 import { driverAgeAllowed, driverAgeLimits } from "../_shared/driver-age.mjs";
 import { arventLicenseYears } from "../_shared/arvent-driver-eligibility.mjs";
 import { arventLeadTimeAllowed, ARVENT_MIN_LEAD_MESSAGE } from "../_shared/arvent-kolaycar-contract.mjs";
@@ -54,6 +55,7 @@ type PartnerRelation = {
   min_driver_age: number | null;
   max_driver_age: number | null;
   min_license_years: number | null;
+  min_booking_lead_hours: number | null;
 };
 
 type CarRow = {
@@ -261,6 +263,7 @@ function normalizePartner(value: unknown): PartnerRelation | null {
     min_driver_age: row.min_driver_age == null ? null : finiteNumber(row.min_driver_age),
     max_driver_age: row.max_driver_age == null ? null : finiteNumber(row.max_driver_age),
     min_license_years: row.min_license_years == null ? null : finiteNumber(row.min_license_years),
+    min_booking_lead_hours: Number.isInteger(row.min_booking_lead_hours) ? Number(row.min_booking_lead_hours) : null,
     id: row.id,
     active: row.active === true,
     account_status: cleanText(row.account_status, 50),
@@ -956,7 +959,8 @@ serve(async (req) => {
           min_rental_days,
           min_driver_age,
           max_driver_age,
-          min_license_years
+          min_license_years,
+          min_booking_lead_hours
         )
       `)
       .eq("id", body.car_class_id)
@@ -1160,6 +1164,19 @@ serve(async (req) => {
     // Arvent reservations require the main driver's first name AND surname.
     if(car.partner.api_provider==="kayfleet" && !kayfleetLeadTimeAllowed(startDate.text,pickupTime)) {
       return jsonResponse(req,{code:"KAYFLEET_MIN_LEAD_TIME",error:KAYFLEET_MIN_LEAD_MESSAGE.pl,error_en:KAYFLEET_MIN_LEAD_MESSAGE.en},400);
+    }
+    // Common minimum lead time (partners.min_booking_lead_hours; locals default 48 h).
+    // Fast and Arvent keep their own established checks above/below.
+    if (car.partner.api_provider !== "kayfleet" && !isArventBooking) {
+      const leadHours = effectiveLeadHours(car.partner);
+      if (leadHours > 0) {
+        const { data: leadLocation } = await admin.from("partner_locations").select("country")
+          .eq("partner_id", car.partner_id).eq("location_name", cleanText(body.pickup_location, 250)).limit(1).maybeSingle();
+        if (!leadTimeAllowed(car.partner, leadLocation?.country, startDate.text, pickupTime)) {
+          const m = leadTimeMessage(leadHours);
+          return jsonResponse(req, { code: "BOOKING_MIN_LEAD_TIME", min_lead_hours: leadHours, error: m.pl, error_en: m.en }, 400);
+        }
+      }
     }
     // Arvent: at least 47 hours between now and pickup (Turkey time).
     if (isArventBooking && !arventLeadTimeAllowed(startDate.text, pickupTime)) {
