@@ -244,6 +244,49 @@ export async function kayfleetGroups(credentials: PartnerApiCredentials): Promis
   const data = await partnerApiRequest<unknown>(credentials, "/api/partner/vehicle-groups", { method: "GET" });
   return normalizeKayFleetGroups(data);
 }
+// Fast Rent a Car only. Each available group needs its own /quote (the
+// quote_reference is bound to that group). Quotes used to run strictly one
+// after another (~1.5–2 s each, 15–23 s per search). Run them with a small,
+// fixed concurrency; the number of requests is unchanged.
+// KayFleet has not confirmed its rate limits: start with 2 concurrent quotes,
+// configurable per environment (Edge secret KAYFLEET_QUOTE_CONCURRENCY, 1..4).
+export const KAYFLEET_QUOTE_CONCURRENCY_DEFAULT = 2;
+export function kayfleetQuoteConcurrency(): number {
+  const raw = Number(typeof Deno !== "undefined" ? Deno.env.get("KAYFLEET_QUOTE_CONCURRENCY") : NaN);
+  return Number.isInteger(raw) && raw >= 1 && raw <= 4 ? raw : KAYFLEET_QUOTE_CONCURRENCY_DEFAULT;
+}
+const KAYFLEET_MAX_RETRY_AFTER_S = 5;
+
+async function kayfleetQuote(credentials: PartnerApiCredentials, path: string): Promise<unknown> {
+  try {
+    return await partnerApiRequest<unknown>(credentials, path, { method: "GET", retryAfterHint: true });
+  } catch (error) {
+    const m = /^PARTNER_API_ERROR:HTTP:429(?::RETRY_AFTER:(\d+))?$/.exec(String((error as { message?: unknown })?.message ?? ""));
+    // One bounded retry after HTTP 429; never wait longer than 5 s inside a search.
+    const wait = m ? Number(m[1] ?? 1) : NaN;
+    if (!m || !(wait >= 0 && wait <= KAYFLEET_MAX_RETRY_AFTER_S)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(wait, 1) * 1000));
+    return await partnerApiRequest<unknown>(credentials, path, { method: "GET" });
+  }
+}
+
+/** Run tasks with at most `limit` in flight; results keep the input order. */
+export async function settledWithLimit<T, R>(
+  items: T[], limit: number, task: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      try { results[index] = { status: "fulfilled", value: await task(items[index]) }; }
+      catch (reason) { results[index] = { status: "rejected", reason }; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+  return results;
+}
+
 export async function kayfleetSearch(
   credentials: PartnerApiCredentials, window: Window,
 ): Promise<ApiVehicleGroup[]> {
@@ -259,21 +302,29 @@ export async function kayfleetSearch(
   const byId = new Map(metadata.map((g) => [g.external_id, g]));
   const matching = rows(available, "vehicle_groups").filter((x) => x.available === true
     && typeof x.available_count === "number" && x.available_count > 0);
-  const results: ApiVehicleGroup[] = [];
-  for (const row of matching.slice(0, 30)) {
+  const tasks = matching.slice(0, 30).flatMap((row) => {
     const id = txt(row.group_id);
     const group = byId.get(id);
-    if (!group) continue;
+    if (!group) return [];
     const params = new URLSearchParams({
       ...dates, group_id: id, pickup_location: window.pickup_location_id,
       dropoff_location: window.dropoff_location_id, full_insurance: "true",
     });
-    const q = await partnerApiRequest<unknown>(
-      credentials, "/api/partner/quote?" + params.toString(), { method: "GET" },
-    );
-    try { results.push(normalizeKayFleetQuote(group, row, q, window)); }
+    return [{ row, group, path: "/api/partner/quote?" + params.toString() }];
+  });
+  // Each settled result stays paired with its own group/row (and so its quote_reference).
+  const settled = await settledWithLimit(tasks, kayfleetQuoteConcurrency(),
+    (t) => kayfleetQuote(credentials, t.path));
+  const results: ApiVehicleGroup[] = [];
+  let failed: unknown = null;
+  settled.forEach((outcome, index) => {
+    if (outcome.status === "rejected") { failed ??= outcome.reason; return; }
+    const { group, row } = tasks[index];
+    try { results.push(normalizeKayFleetQuote(group, row, outcome.value, window)); }
     catch { /* A group's unsafe/expired quote must not become an offer. */ }
-  }
+  });
+  // Partial failure: keep the verified groups. Total failure keeps the old behaviour (error).
+  if (failed && results.length === 0) throw failed;
   return results;
 }
 // Source-of-truth quote for optional equipment, never a local price calculation.
