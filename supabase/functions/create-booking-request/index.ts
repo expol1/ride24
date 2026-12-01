@@ -1100,11 +1100,21 @@ serve(async (req) => {
       return jsonResponse(req, {code:"DRIVER_AGE_NOT_ALLOWED", error:`Wymagany wiek każdego kierowcy: ${range} lat.`, error_en:`Each driver must meet the age requirement: ${range}.`}, 400);
     }
 
-    // Arvent uses the selected main driver's licence date saved in the
-    // authenticated client/driver profile. Never accept a second manually
-    // submitted date from the booking form (including outdated clients).
+    // Arvent (production rule, kept for older APKs): the date saved for the
+    // SELECTED main driver always wins, so a form can never apply another
+    // person's date. A typed date is used only when that person has none saved,
+    // and only if it is a real past calendar date; the licence-experience
+    // checks below then apply to it exactly as to a saved date.
     const isArventBooking = car.partner.api_provider === "arvent_kolaycar";
-    const mainDriverLicenseSince = savedMainDriverLicenseSince;
+    const typedLicenseSince = typeof body.main_driver_license_since === "string"
+      && /^\d{4}-\d{2}-\d{2}$/.test(body.main_driver_license_since)
+      && new Date(body.main_driver_license_since + "T00:00:00Z").toISOString().slice(0, 10) === body.main_driver_license_since
+      && body.main_driver_license_since >= "1900-01-01"
+      && body.main_driver_license_since <= new Date().toISOString().slice(0, 10)
+      ? body.main_driver_license_since : null;
+    const mainDriverLicenseSince = isArventBooking
+      ? (savedMainDriverLicenseSince || typedLicenseSince)
+      : savedMainDriverLicenseSince;
     // Arvent has explicitly confirmed that no secondary driver's identity
     // or licence information is needed online: the person presents their
     // licence to Arvent staff at pickup. The certified paid extra is selected
