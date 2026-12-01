@@ -172,11 +172,29 @@ test("KayFleet denied remains rejection; confirmed remains pending manual valida
     assert.equal(result.definitive_rejection, raw === "denied");
   }
 });
-test("Cancellation requires explicit provider cancelled; no inferred success", async () => {
-  const a = setup(() => ({ status: "cancelled" }));
-  assert.equal((await a.kayfleetCancel({}, "ext-1")).status, "cancelled");
-  assert.equal(a.calls[0].request.method, "POST");
-  assert.match(a.calls[0].path, /\/cancel$/);
-  const b = setup(() => ({ status: "pending" }));
-  await assert.rejects(() => b.kayfleetCancel({}, "ext-1"), /CANCEL_NOT_CONFIRMED/);
+test("Cancellation: GET first, POST only for pending/confirmed, explicit cancelled + same reference", async () => {
+  const flow = (getStatus, postReply) => setup((path, request) => request.method === "GET"
+    ? { status: getStatus, reference: "ext-1", booking_number: "FR-1" } : postReply);
+  const a = flow("confirmed", { status: "cancelled", reference: "ext-1" });
+  const r = await a.kayfleetCancel({}, "ext-1", "client_cancelled");
+  assert.equal(r.status, "cancelled"); assert.equal(r.reference, "ext-1");
+  assert.deepEqual(a.calls.map((c) => c.request.method), ["GET", "POST"]);
+  assert.match(a.calls[0].path, /\/api\/partner\/bookings\/ext-1$/);
+  assert.match(a.calls[1].path, /\/api\/partner\/bookings\/ext-1\/cancel$/);
+  assert.equal(a.calls[1].request.body.reason, "client_cancelled");
+  // already cancelled upstream: no second POST
+  const done = flow("cancelled", null);
+  const d = await done.kayfleetCancel({}, "ext-1");
+  assert.equal(d.status, "cancelled"); assert.equal(d.already_cancelled, true);
+  assert.deepEqual(done.calls.map((c) => c.request.method), ["GET"]);
+  // rental started/finished or supplier-denied: never cancel
+  for (const s of ["active", "completed", "overdue", "denied"]) {
+    const x = flow(s, null);
+    await assert.rejects(() => x.kayfleetCancel({}, "ext-1"), /CANCEL_NOT_ALLOWED/);
+    assert.equal(x.calls.length, 1);
+  }
+  // no inferred success
+  await assert.rejects(() => flow("pending", { status: "pending", reference: "ext-1" }).kayfleetCancel({}, "ext-1"), /CANCEL_NOT_CONFIRMED/);
+  await assert.rejects(() => flow("pending", { status: "cancelled", reference: "other" }).kayfleetCancel({}, "ext-1"), /CANCEL_NOT_CONFIRMED/);
+  await assert.rejects(() => setup(() => ({ status: "confirmed", reference: "other" })).kayfleetCancel({}, "ext-1"), /REFERENCE_MISMATCH/);
 });

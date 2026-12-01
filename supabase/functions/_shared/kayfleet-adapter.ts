@@ -340,11 +340,23 @@ export async function kayfleetCancel(
   credentials: PartnerApiCredentials, reference: string, reason?: string,
 ): Promise<Record<string, unknown>> {
   if (!reference || reference.length > 200) throw new Error("PARTNER_API_ERROR:KAYFLEET_REFERENCE");
-  const payload = await partnerApiRequest<unknown>(
-    credentials, "/api/partner/bookings/" + encodeURIComponent(reference) + "/cancel",
+  const path = "/api/partner/bookings/" + encodeURIComponent(reference);
+  // Idempotent: read the supplier state first. An already cancelled booking is
+  // never cancelled twice; a rental in progress/finished is never cancelled.
+  const current = obj(await partnerApiRequest<unknown>(credentials, path, { method: "GET" }));
+  if (txt(current.reference) !== reference) throw new Error("PARTNER_API_ERROR:KAYFLEET_REFERENCE_MISMATCH");
+  const before = txt(current.status).toLowerCase();
+  if (before === "cancelled") {
+    return { booking_reference: reference, reference, status: "cancelled", already_cancelled: true, provider_payload: current };
+  }
+  if (!["pending", "confirmed"].includes(before)) {
+    throw new Error("PARTNER_API_ERROR:KAYFLEET_CANCEL_NOT_ALLOWED");
+  }
+  const payload = obj(await partnerApiRequest<unknown>(
+    credentials, path + "/cancel",
     { method: "POST", body: reason ? { reason: reason.slice(0, 250) } : {} },
-  );
-  if (txt(obj(payload).status).toLowerCase() !== "cancelled") {
+  ));
+  if (txt(payload.reference) !== reference || txt(payload.status).toLowerCase() !== "cancelled") {
     throw new Error("PARTNER_API_ERROR:KAYFLEET_CANCEL_NOT_CONFIRMED");
   }
   return { booking_reference: reference, reference, status: "cancelled", provider_payload: payload };
