@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { cancellationConfirmed, cancellationPushText } from "../_shared/client-cancellation-notice.mjs";
 
 type ServiceAccount = {
   project_id: string;
@@ -47,7 +48,18 @@ Deno.serve(async (req) => {
 
     if (notificationError) throw notificationError;
     if (!notification) return json({ ok: true, skipped: "NOT_FOUND" });
-    if (!["payment_required", "booking_rejected", "booking_confirmed"].includes(notification.type)) return json({ ok: true, skipped: "TYPE" });
+    if (!["payment_required", "booking_rejected", "booking_confirmed", "booking_cancelled"].includes(notification.type)) return json({ ok: true, skipped: "TYPE" });
+    // Cancellation: re-check at delivery that the cancellation is effective
+    // (local partner, or supplier-confirmed for an API booking).
+    if (notification.type === "booking_cancelled") {
+      const { data: c, error: ce } = await admin.from("bookings")
+        .select("client_id,status,provider_type,api_status,api_booking_reference")
+        .eq("id", notification.booking_id ?? "").maybeSingle();
+      if (ce) throw ce;
+      if (!c || c.client_id !== notification.client_id || !cancellationConfirmed(c)) {
+        return json({ ok: true, skipped: "CANCELLATION_NOT_CONFIRMED" });
+      }
+    }
     // Confirmation is restricted to the verified FAST Stripe-first workflow.
     // Re-check the booking and ready voucher at delivery; never notify a
     // cancelled or merely requested reservation as confirmed.
@@ -104,12 +116,18 @@ Deno.serve(async (req) => {
         const isEn = String(locale ?? "").toLowerCase().startsWith("en");
         const rejected = notification.type === "booking_rejected";
         const confirmed = notification.type === "booking_confirmed";
-        const title = confirmed
+        const cancelled = notification.type === "booking_cancelled";
+        const cancelledText = cancelled ? cancellationPushText(isEn ? "en" : "pl", reservationCode) : null;
+        const title = cancelledText
+          ? cancelledText.title
+          : confirmed
           ? (isEn ? "Booking confirmed" : "Rezerwacja potwierdzona")
           : rejected
           ? (isEn ? "Partner rejected the booking" : "Partner odrzucił zapytanie")
           : (isEn ? "Booking accepted — payment required" : "Rezerwacja zaakceptowana — opłać ją");
-        const body = confirmed
+        const body = cancelledText
+          ? cancelledText.body
+          : confirmed
           ? (isEn
               ? `Booking ${reservationCode} is confirmed. Your voucher is ready in Ride24.`
               : `Rezerwacja ${reservationCode} została potwierdzona. Voucher jest już dostępny w Ride24.`)
@@ -141,8 +159,8 @@ Deno.serve(async (req) => {
                   notification_id: notification.id,
                   booking_id: notification.booking_id ?? "",
                   reservation_code: reservationCode,
-                  payment_deadline: confirmed ? "" : paymentDeadline,
-                  online_payment_pln: confirmed ? "" : onlinePaymentPln,
+                  payment_deadline: confirmed || cancelled ? "" : paymentDeadline,
+                  online_payment_pln: confirmed || cancelled ? "" : onlinePaymentPln,
                 },
                 android: {
                   priority: "HIGH",

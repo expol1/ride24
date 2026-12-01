@@ -9,6 +9,12 @@ import {
   requireSecret,
   serviceClient,
 } from "../_shared/ride24-security.ts";
+import {
+  cancellationConfirmed,
+  cancellationEmailText,
+  cancellationRefund,
+  clientLanguage,
+} from "../_shared/client-cancellation-notice.mjs";
 
 type AdminClient = ReturnType<typeof serviceClient>;
 
@@ -30,6 +36,11 @@ type BookingRow = {
   api_status: string | null;
   api_booking_reference: string | null;
   class_code: string | null;
+  client_id: string | null;
+  provider_type: string | null;
+  refund_amount_pln: number | null;
+  refund_status: string | null;
+  client_country: string | null;
 };
 
 type EmailContent = {
@@ -56,6 +67,7 @@ const SUPPORTED_TYPES = new Set([
   "api_refund_pending",
   "api_refund_completed",
   "api_refund_failed",
+  "client_booking_cancelled",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -138,6 +150,12 @@ function normalizeBooking(value: unknown): BookingRow | null {
     api_status: cleanText(value.api_status,100),
     api_booking_reference: cleanText(value.api_booking_reference,500),
     class_code: cleanText(carClass?.class_code, MAX_CLASS_CODE_LENGTH),
+    client_id: isUuid(value.client_id) ? String(value.client_id) : null,
+    provider_type: cleanText(value.provider_type, 20),
+    refund_amount_pln: value.refund_amount_pln == null || !Number.isFinite(Number(value.refund_amount_pln))
+      ? null : Number(value.refund_amount_pln),
+    refund_status: cleanText(value.refund_status, 30),
+    client_country: cleanText(profile?.country, 60),
   };
 }
 
@@ -146,13 +164,14 @@ function baseTemplate(
   content: string,
   buttonText?: string,
   buttonUrl?: string,
+  lang: "pl" | "en" = "pl",
 ): string {
   const button = buttonText && buttonUrl
     ? `<div style="text-align:center;margin-top:35px"><a href="${escapeHtml(buttonUrl)}" style="display:inline-block;padding:16px 32px;background:#73D700;color:#ffffff;text-decoration:none;border-radius:12px;font-weight:800;font-size:16px">${escapeHtml(buttonText)}</a></div>`
     : "";
 
   return `<!DOCTYPE html>
-<html lang="pl">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -298,6 +317,61 @@ function buildEmail(log: EmailLogRow, booking: BookingRow): EmailContent | null 
   return null;
 }
 
+// Sent only after an effective cancellation (re-checked at delivery): local
+// partner, or API supplier-confirmed cancellation. Language from the client's
+// app locale / profile country; refund exactly as stored in Ride24.
+async function buildCancellationEmail(
+  admin: AdminClient,
+  booking: BookingRow,
+): Promise<EmailContent | null> {
+  if (!booking.client_email || !booking.client_id) return null;
+  if (!cancellationConfirmed(booking)) return null;
+
+  const [devices, payment, workflow] = await Promise.all([
+    admin.from("client_app_devices").select("locale")
+      .eq("user_id", booking.client_id).order("updated_at", { ascending: false }).limit(5),
+    admin.from("payments").select("id").eq("booking_id", booking.id).eq("status", "paid")
+      .limit(1).maybeSingle(),
+    admin.from("api_booking_workflows").select("state,amount_cents,currency")
+      .eq("booking_id", booking.id).maybeSingle(),
+  ]);
+  if (devices.error || payment.error || workflow.error) {
+    throw new Error("EMAIL_CANCELLATION_CONTEXT_FAILED");
+  }
+
+  const lang = clientLanguage({
+    locales: (devices.data || []).map((d: { locale?: unknown }) => d.locale),
+    country: booking.client_country,
+  });
+  const text = cancellationEmailText({
+    lang,
+    code: booking.reservation_code,
+    supplierConfirmed: booking.provider_type === "api" && Boolean(booking.api_booking_reference),
+    refund: cancellationRefund({ booking, paid: Boolean(payment.data), workflow: workflow.data }),
+  });
+  if (!text) return null;
+
+  const paragraph = (line: string) =>
+    `<p style="font-size:16px;color:#334155">${escapeHtml(line)}</p>`;
+  const refund = text.refundAmount ? highlight(text.refundLabel, text.refundAmount) : "";
+  return {
+    recipient: booking.client_email,
+    subject: text.subject,
+    html: baseTemplate(
+      text.title,
+      `${paragraph(text.lines[0])}
+        ${highlight(text.codeLabel, booking.reservation_code)}
+        ${text.lines.slice(1).map(paragraph).join("\n        ")}
+        ${refund}`,
+      text.button,
+      `https://ride24.pl/panel?reservation=${encodeURIComponent(booking.reservation_code)}`,
+      lang,
+    ),
+    whatsappPhone: null,
+    whatsappTemplate: null,
+  };
+}
+
 async function loadBooking(
   admin: AdminClient,
   bookingId: string,
@@ -310,7 +384,11 @@ async function loadBooking(
       status,
       api_status,
       api_booking_reference,
-      profiles!fk_client(email, phone),
+      client_id,
+      provider_type,
+      refund_amount_pln,
+      refund_status,
+      profiles!fk_client(email, phone, country),
       partners!bookings_partner_id_fkey(email, phone, provider_type),
       car_classes!bookings_car_class_id_fkey(class_code)
     `)
@@ -443,7 +521,9 @@ async function processLog(
       return "failed";
     }
 
-    const content = buildEmail(log, booking);
+    const content = log.type === "client_booking_cancelled"
+      ? await buildCancellationEmail(admin, booking)
+      : buildEmail(log, booking);
     if (!content) {
       console.error("email-worker blocked or invalid recipient", log.id);
       await setLogStatus(admin, log.id, "processing", "failed");
