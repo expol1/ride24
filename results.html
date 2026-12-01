@@ -843,16 +843,6 @@ let query = db
                     container.before(notice);
                 }
 
-                document.getElementById("kayfleet-lead-notice")?.remove();
-                const fastLead = apiUnavailable.find(n=>n?.provider==="kayfleet" && n.reasons?.includes("min_lead_time"));
-                if(fastLead){
-                    const notice=document.createElement("div");
-                    notice.id="kayfleet-lead-notice";notice.setAttribute("role","status");
-                    notice.style.cssText="padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
-                    notice.textContent=initialLang==="en"? "Some offers require at least 48 hours' advance notice. Choose a later pickup date and time.":"Część ofert wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.";
-                    const link=document.createElement("a");link.href="index.html";
-                    link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
-                }
                 document.getElementById("lead-time-notice")?.remove();
                 if ((window.ride24LeadHidden || 0) > 0) {
                     const notice = document.createElement("div");
@@ -865,6 +855,16 @@ let query = db
                     urgent.href = "mailto:kontakt@ride24.pl?subject=" + encodeURIComponent(initialLang === "en" ? "Urgent rental" : "Pilny wynajem");
                     urgent.textContent = initialLang === "en" ? "Ask about an urgent rental" : "Zapytaj o pilny wynajem";
                     notice.append(urgent); container.before(notice);
+                }
+                document.getElementById("kayfleet-lead-notice")?.remove();
+                const fastLead = apiUnavailable.find(n=>n?.provider==="kayfleet" && n.reasons?.includes("min_lead_time"));
+                if(fastLead){
+                    const notice=document.createElement("div");
+                    notice.id="kayfleet-lead-notice";notice.setAttribute("role","status");
+                    notice.style.cssText="padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    notice.textContent=initialLang==="en"? "Some offers require at least 48 hours' advance notice. Choose a later pickup date and time.":"Część ofert wymaga rezerwacji z co najmniej 48-godzinnym wyprzedzeniem. Wybierz późniejszy termin odbioru.";
+                    const link=document.createElement("a");link.href="index.html";
+                    link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
                 }
                 // A short rental is a restriction, not a supplier inventory failure.
                 document.getElementById("kayfleet-minimum-notice")?.remove();

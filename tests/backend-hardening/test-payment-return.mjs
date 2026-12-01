@@ -70,7 +70,7 @@ test('the checkout change only selects callback URLs and retains its server-owne
 function captureHandler(relative, bindings) {
  const source=fs.readFileSync(new URL(relative,root),'utf8').replace(/^import[^\n]*\n/gm,'');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
- let captured;vm.runInNewContext(code,{URL,Request,Response,encodeURIComponent,console,...bindings,serve:fn=>captured=fn});
+ let captured;vm.runInNewContext(code,{URL,Request,Response,encodeURIComponent,console,leadTimeAllowed,...bindings,serve:fn=>captured=fn});
  return captured;
 }
 test('deployed redirect handler supports GET/HEAD, rejects invalid requests and never touches bookings',async()=>{
