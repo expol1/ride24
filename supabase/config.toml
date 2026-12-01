@@ -389,7 +389,8 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 
 [functions.create_checkout_session]
 enabled = true
-verify_jwt = true
+# Production runs with verify_jwt=false; the function authenticates the user itself.
+verify_jwt = false
 
 import_map = "./functions/create_checkout_session/deno.json"
 # Uncomment to specify a custom file path to the entrypoint.
