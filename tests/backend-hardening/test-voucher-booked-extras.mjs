@@ -125,3 +125,40 @@ test('generate-voucher: page-1 note replaced, page 1 otherwise unchanged', async
     assert.ok(src.includes(s),s);
   assert.match(src,/supplier_display_reference/);
 });
+
+import { kayfleetVoucherPricing } from '../../supabase/functions/_shared/voucher-supplier-reference.mjs';
+
+// --- FAST: equipment names and quantities from the stored supplier response ---
+const kctx={marginPercent:15,loyaltyPercent:0,exchangeRate:4.3};
+const REF='9a64528c-c313-4ad1-b72f-8551bea56dc5';
+const resp=(extras,reference=REF)=>({provider_payload:{reference,booking_number:'FR-9A6452',extras}});
+test('FAST: seat + booster names/quantities, one combined amount', async()=>{
+  const snap=kayfleetSnapshot(kq({equipment_fee:30,extras:{car_seat_qty:1,booster_seat_qty:2,additional_drivers:0}}),kctx);
+  const before=snap.items.find(x=>x.id==='kayfleet:equipment').customer_cents;
+  const out=kayfleetVoucherPricing(snap,resp({car_seat_qty:1,booster_seat_qty:2,additional_drivers:0}),REF);
+  assert.deepEqual(out.items.map(x=>x.customer_cents),snap.items.map(x=>x.customer_cents),'prices untouched');
+  assert.equal(out.gross_cents,snap.gross_cents);
+  const {pages,texts}=await render(out);
+  assert.equal(pages,2);const body=texts.join('\n');
+  assert.match(body.replace(/\n/g,' '),/Child seat x 1, Booster seat x 2 \/ Fotelik dziecięcy x 1, Podstawka dla dziecka x 2/);
+  assert.ok(texts.includes((before/100).toFixed(2)+' EUR'));
+  assert.equal(texts.filter(t=>/EUR$/.test(t)).length,1,'one combined line, no split');
+});
+test('FAST: only seats -> "Child seat x 2"; missing/foreign/invalid counts -> generic line kept', async()=>{
+  const snap=kayfleetSnapshot(kq({equipment_fee:20,extras:{car_seat_qty:2,booster_seat_qty:0,additional_drivers:0}}),kctx);
+  assert.equal(kayfleetVoucherPricing(snap,resp({car_seat_qty:2,booster_seat_qty:0}),REF).items.find(x=>x.id==='kayfleet:equipment').name_en,'Child seat x 2');
+  for(const r of [null,{},resp(undefined),resp({car_seat_qty:2,booster_seat_qty:0},'other'),resp({car_seat_qty:'2',booster_seat_qty:0}),resp({car_seat_qty:3,booster_seat_qty:0}),resp({car_seat_qty:0,booster_seat_qty:0})])
+    assert.equal(kayfleetVoucherPricing(snap,r,REF),snap);
+  const none=kayfleetSnapshot(kq(),kctx);
+  assert.equal(kayfleetVoucherPricing(none,resp({car_seat_qty:0,booster_seat_qty:0}),REF),none);
+});
+test('FAST catalogue names match the voucher wording', async()=>{
+  const {KAYFLEET_EXTRA_CATALOG}=await import('../../supabase/functions/_shared/kayfleet-pricing.mjs');
+  const byField=Object.fromEntries(KAYFLEET_EXTRA_CATALOG.map(c=>[c.field,c]));
+  assert.equal(byField.car_seat_qty.name_pl,'Fotelik dziecięcy');assert.equal(byField.car_seat_qty.name_en,'Child seat');
+  assert.equal(byField.booster_seat_qty.name_pl,'Podstawka dla dziecka');assert.equal(byField.booster_seat_qty.name_en,'Booster seat');
+});
+test('generate-voucher applies FAST equipment names only for the bound supplier response', async()=>{
+  const src=await readFile(new URL('../../supabase/functions/generate-voucher/index.ts',import.meta.url),'utf8');
+  assert.match(src,/if\(w&&w\.provider_reference===booked\.api_booking_reference\)\s+booked\.pricing_items_snapshot=validateVoucherPricing\(kayfleetVoucherPricing\(/);
+});
