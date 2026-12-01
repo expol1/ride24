@@ -12,15 +12,6 @@ const names = {
  'FEE-ONEWAY':['Zwrot w innej lokalizacji','One-way fee'],
  'LOC-DELIVERY':['Dostawa samochodu','Vehicle delivery'], 'LOC-COLLECTION':['Odbiór samochodu','Vehicle collection'],
 };
-// Voucher only: English names that serviceNames() gives to services a customer
-// books (driver, equipment, delivery/collection, one-way, out-of-hours). A
-// Renteon service flagged IsMandatory (e.g. the selected ADD-DRIVER or FEE-OOH)
-// is still a booked service; uncoded mandatory items (Airport/Road TAX) and the
-// driver-age fee are not. No effect on quotes, prices or bookings.
-export const PROVIDER_BOOKED_SERVICE_NAMES_EN = Object.freeze(new Set([
- ...Object.entries(names).filter(([code])=>!['CAR-RENT','FEE-DRIVERAGE'].includes(code)).map(([,n])=>n[1]),
- 'Out-of-hours pickup','Out-of-hours return',
-]));
 export function serviceNames(s) {
  if(s.Code==='FEE-OOH') return /drop|return/i.test(s.AdditionalName||'')
   ? {pl:'Zwrot poza godzinami pracy',en:'Out-of-hours return'}

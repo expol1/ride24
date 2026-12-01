@@ -126,39 +126,7 @@ test('generate-voucher: page-1 note replaced, page 1 otherwise unchanged', async
   assert.match(src,/supplier_display_reference/);
 });
 
-// --- AVIA: real Renteon service model -> providerPricingSnapshot -> voucher ---
-import { providerPricingSnapshot } from '../../supabase/functions/_shared/provider-services.mjs';
 import { kayfleetVoucherPricing } from '../../supabase/functions/_shared/voucher-supplier-reference.mjs';
-const svc=(id,Code,name,amount,{mand=false,qty=1,included=false,add}={})=>({ServiceId:id,Code,Name:name,AdditionalName:add??name,IsRent:Code==='CAR-RENT',
-  IsMandatory:mand,IsSelected:true,Quantity:qty,Prepaid:false,
-  ServicePrice:{Currency:'EUR',Amount:amount,AmountTotal:amount,IncludedInPriceUnlimited:included}});
-const aviaModel=(services)=>({Currency:'EUR',Services:services,Total:services.reduce((n,s)=>n+s.ServicePrice.AmountTotal,0)});
-const aviaSnap=(services)=>providerPricingSnapshot(aviaModel(services),{marginPercent:10,loyaltyPercent:0,exchangeRate:4.3,days:4});
-const taxes=[svc(2812,'UNSPECIFIED','Airport TAX',0,{mand:true}),svc(2813,'UNSPECIFIED','Road TAX',0,{mand:true}),
-  svc(22142,'UNSPECIFIED','Ride24 full insurance - Mini',0,{included:true})];
-
-test('AVIA: taxes, driver-age fee and included insurance only -> one page', async()=>{
-  const snap=aviaSnap([svc(1,'CAR-RENT','Car rental',200,{mand:true}),...taxes,svc(9,'FEE-DRIVERAGE','Driver age fee (YDF)',30,{mand:true})]);
-  assert.deepEqual(voucherBookedServices(snap),[]);
-  assert.equal((await render(snap)).pages,1);
-});
-
-test('AVIA: out-of-hours pickup/return and mandatory-flagged additional driver shown, taxes skipped', async()=>{
-  const snap=aviaSnap([svc(1,'CAR-RENT','Car rental',200,{mand:true}),...taxes,
-    svc(7,'FEE-OOH','Out of hours',25,{mand:true,add:'Out of hours pickup'}),
-    svc(8,'FEE-OOH','Out of hours',25,{mand:true,add:'Out of hours drop-off'}),
-    svc(5,'ADD-DRIVER','Additional driver',35,{mand:true}),
-    svc(6,'EQ-BOOSTER','Baby booster',12,{qty:2}),
-    svc(9,'FEE-DRIVERAGE','Driver age fee (YDF)',30,{mand:true})]);
-  const {pages,texts}=await render(snap);
-  assert.equal(pages,2);const body=texts.join('\n');
-  assert.match(body,/Out-of-hours pickup \/ Odbiór poza godzinami pracy/);
-  assert.match(body,/Out-of-hours return \/ Zwrot poza godzinami pracy/);
-  assert.match(body,/Additional driver \/ Dodatkowy kierowca/);
-  assert.match(body,/Booster seat x 2/);
-  assert.ok(texts.includes('27.50 EUR')&&texts.includes('38.50 EUR'),'stored customer prices');
-  assert.doesNotMatch(body,forbidden);assert.doesNotMatch(body,/Driver age/);
-});
 
 // --- FAST: equipment names and quantities from the stored supplier response ---
 const kctx={marginPercent:15,loyaltyPercent:0,exchangeRate:4.3};

@@ -1,5 +1,4 @@
 // Additional payment pages preserve the existing voucher's front page and QR layout.
-import { PROVIDER_BOOKED_SERVICE_NAMES_EN } from './provider-services.mjs';
 export function wrapVoucherText(text, font, size, width) {
   const chars=Array.from(String(text).replace(/[\u0000-\u001f\u007f]/g,' ').trim());
   const lines=[];let line='';
@@ -18,7 +17,7 @@ export function validateVoucherPricing(value) {
 // Page 2 exists ONLY for extras and services the customer actually booked.
 // Never listed: the base rental, insurance/services included in the price
 // (e.g. FAST full insurance, AVIA "Ride24 full insurance"), supplier
-// mandatory taxes/fees (uncoded Renteon IsMandatory items: Airport/Road TAX)
+// mandatory taxes/fees (Renteon IsMandatory items such as Airport/Road TAX)
 // and driver-age surcharges. Prices are the stored booking amounts
 // (customer_cents) in the rental currency; nothing is recalculated here.
 const SERVICE_KINDS = new Set(['extra', 'pickup', 'return', 'time_fee', 'conditional_fee', 'fee']);
@@ -30,10 +29,8 @@ export function voucherBookedServices(value) {
   return pricing.items.filter((item) => SERVICE_KINDS.has(item.kind)
     && item.included_in_price !== true
     && !INCLUDED_IDS.has(item.id)
-    // Renteon/AVIA mandatory items: taxes/driver-age fees are skipped, booked
-    // services (out-of-hours, additional driver, delivery, one-way) are shown.
-    && !(item.kind === 'time_fee' && item.provider_service_id != null
-      && !PROVIDER_BOOKED_SERVICE_NAMES_EN.has(item.name_en))
+    // Renteon/AVIA mandatory supplier services are not customer-ordered.
+    && !(item.kind === 'time_fee' && item.provider_service_id != null)
     && !(item.kind === 'fee' && (NOT_SERVICES_FEE_TYPES.has(item.fee_type)
       || ['Young driver', 'Senior driver'].includes(item.name_en))));
 }
