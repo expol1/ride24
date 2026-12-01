@@ -17,20 +17,28 @@ export function modelGroups(models, quote = null) {
       features:{doors:model.doors, category_name:model.category,noCreditCard:true,noCardHold:true},
       public_price:offer ? offer.total / offer.days : 0,
       ...(offer ? {price_is_total:true,public_price_total:offer.total,provider_quote_data:{
-        model:model.code,days:offer.days,border:quote.border,total:offer.total,extras:offer.extras ?? []
+        model:model.code,days:offer.days,border:quote.border,total:offer.total,
+        // The supplier prices place fees into total. The one-way extra is never offered.
+        extras:(offer.extras ?? []).filter(e => e?.code !== 'return_to_a_different_location'),
+        place_fees:Number.isFinite(offer.breakdown?.place_fees) ? offer.breakdown.place_fees : null
       }} : {})}];
   });
 }
 
 // Use the supplier catalogue, never the translated client label, to authorize a route.
-export function allowedPremtimiRoute(rows, pickupId, returnId) {
+// Airport <-> city/bus-station one-way stays closed until the partner confirms
+// the agreed place fees are live in its sandbox (options.airportOneWay).
+export function allowedPremtimiRoute(rows, pickupId, returnId, {airportOneWay = false} = {}) {
   const domestic = rows.filter(row => row.country === 'XK' && Number.isSafeInteger(row.id) && row.id > 0);
   const pickup = domestic.find(row => String(row.id) === String(pickupId));
   const dropoff = domestic.find(row => String(row.id) === String(returnId));
   if (!pickup || !dropoff) return false;
   if (pickup === dropoff) return true;
-  if (pickup.airport !== false || dropoff.airport !== false) return false;
   const city = name => ['Pristina', 'Prishtina City'].includes(name);
+  const cityPoint = row => row.airport === false && (city(row.name) || row.name === 'Prishtina Bus Station');
+  if (pickup.airport === true || dropoff.airport === true)
+    return airportOneWay && (pickup.airport === true ? cityPoint(dropoff) : cityPoint(pickup));
+  if (pickup.airport !== false || dropoff.airport !== false) return false;
   return (city(pickup.name) && dropoff.name === 'Prishtina Bus Station') ||
     (city(dropoff.name) && pickup.name === 'Prishtina Bus Station');
 }
@@ -92,4 +100,13 @@ export function bookingRequest({query, offer, partnerReference, driver, extras =
     children:children.map(({age_months,weight_kg})=>({age_months,weight_kg})),
     additional_driver:additionalDriver?{name:additionalDriver.name,date_of_birth:additionalDriver.date_of_birth}:null,
     language,total};
+}
+
+// Agreed place fees (partner, 1 Dec 2026). Ride24 never adds these: the
+// supplier includes them in total and breakdown.place_fees. Used only to
+// verify supplier quotes in certification and tests.
+export function expectedPlaceFees(pickup, dropoff, days) {
+  if (!Number.isInteger(days) || days < 1) throw Error('INVALID_DAYS');
+  if (days >= 5) return 0;
+  return (pickup?.airport === true ? 10 : 0) + (dropoff?.airport === true ? 10 : 0);
 }

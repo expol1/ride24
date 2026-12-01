@@ -34,15 +34,114 @@ The shared catalogue, search, options form, accepted quotes, payment state machi
 | Regression | Shared API compatibility suite 588/588, including Premtimi. Across the two entire Node test globs 1275/1286 passed. The same 11 failures reproduced on main fda98a3: admin partner address (1), historical payment source snapshot (1), SEO mobile-navigation assertion (1), and Stripe cancellation harness (8). |
 | Isolation | Database read confirmed api_enabled=false, api_status=draft and zero Ride24 bookings for this partner. The shared paid adapter accepts a TEST Stripe key with an explicit sandbox checkout flag and a fictional customer. Supplier reads and writes are pinned to the sandbox origin. |
 
-## Production configuration and controlled activation
+## Continuation on 1 December 2026 (after the ChatGPT Work hand-over)
 
-The current adapter is pinned to sandbox. A LIVE key alone cannot switch it to production. Keep the existing partner row in draft with sales disabled. Record the approved LIVE API origin and account identity, webhook signing contract, rental terms, EUR quote basis and the two free city points on this partner’s existing credential and configuration path. Obtain LIVE credentials through the normal server-side secret channel. Keep the sandbox URL, signing key and certification references scoped to sandbox. Public clients must only receive Ride24 quotes and booking references.
+Branch head before: 11ffef8. Main: fda98a3 (no newer commits on either at 15:30 CET). All work below is limited to Premtimi; AVIA, Arvent, Caravel, Fast, Renteon and local partners are unchanged. Partner row still `api_enabled=false`, `api_status=draft`, zero Ride24 bookings.
 
-1. Before deployment, complete partner transitions and expiry, assess the outstanding regression failures, and exercise an authenticated paid booking on isolated test WWW and installed Android. Match booking, test payment, supplier reference and voucher; check delivery to the test mailbox and device; verify a single full refund on rejection. Require separate evidence for handset delivery.
-2. Review and test the LIVE adapter binding to the approved origin, the partner identity and existing payment, cancellation, webhook and polling mechanisms. Preserve the environment guards on the certification function. Confirm how the installed client supplies the required birth date and quote. Keep airport one-way combinations closed pending the partner’s tariff.
-3. After operator approval, record the deployed revisions, current partner settings and pending workflows. Deploy the approved revision with public visibility closed. Verify read-only LIVE account identity, catalogue, city pair offers and signed webhook configuration before allowing a controlled booking.
-4. With separate approval for the LIVE booking, follow a single operator-controlled reservation through its quote, PLN fee, supplier approval, voucher, email and PUSH. Compare amount and currency at each step. Enable public sales only after explicit release approval.
+| Check | Observation |
+| --- | --- |
+| Office transition picked_up | Signed webhook delivery `event_id=2` (PR-2026-0002 → `picked_up`, changed_at 14:35:10 UTC) was verified and stored; `premtimi_sandbox.booking_state` shows 0002 `picked_up`. Poll watermark still 13:40:40 UTC (next poll re-reads the 10-minute overlap window). At 14:51 UTC PR-2026-0004 was still `pending` before its ~15:17 UTC expiry; the existing monitor covers expiry. No supplier write was made. |
+| Real city offers, both directions | pg_net request 344229 → `catalogue-audit` with `city_quotes`, HTTP 200. Pickup 2027-01-30 10:00, return 2027-02-01 10:00 (2 days), border none. Pristina→Pristina, Bus Station→Bus Station, **Pristina→Prishtina Bus Station** and **Prishtina Bus Station→Pristina** each returned the same 17 available models with identical totals (e.g. audi-a3-automatic EUR 93.98, vw-polo-manual EUR 73.98, Kasko EUR 13.98 included). No EUR 10 different-location fee is added. All 17 supplier-owned images HTTP 200. Stripe TEST key present in Edge secrets (`testStripeAvailable=true`). |
+| Deployment drift | Deployed `premtimi-sandbox-certification` v12 contained code that was **not committed** in 11ffef8: actions `catalogue-audit`/`stripe-test`, module `premtimi-stripe-certification.mjs` and an early LIVE draft (`premtimiLive`, fixed host, `PREMTIMI_LIVE_ENABLED`). The two actions and the Stripe module are now committed verbatim. The LIVE draft is superseded by `premtimi-environment.mjs` (below) and was not committed. The certification function was not redeployed. |
+| Type check | `deno check` of the changed Edge entry points reports the same 25 pre-existing diagnostics on main and on this branch; none new. |
+
+## Place fees agreed on 1 December 2026
+
+The partner confirmed final place fees: for rentals of 1–4 days, Prishtina Airport pick-up EUR 10 and airport return EUR 10 (EUR 20 for both); from 5 days free; Pristina city and Prishtina Bus Station always free. **The partner includes these fees in `total` and `breakdown.place_fees`; Ride24 never adds them.** The `return_to_a_different_location` extra is no longer offered.
+
+Changes (Premtimi only):
+- `premtimi-catalog.mjs`: `provider_quote_data` drops `return_to_a_different_location` from offered extras and carries the supplier's `place_fees` for display/audit; the shown price stays the supplier total. The options form already listed only roof box, child seat and additional driver; `supplierTotal` rejects the one-way code.
+- Airport ↔ city/bus-station one-way is prepared but **closed** until the partner confirms the new tariff is live in sandbox: `allowedPremtimiRoute(..., {airportOneWay})`, enabled only by Edge env `PREMTIMI_AIRPORT_ONE_WAY_ENABLED=true` (search and options). International returns and other domestic towns stay closed in every mode. Same-point airport rentals keep the existing behaviour.
+- `expectedPlaceFees()` encodes the agreed table for verification only. Read-only certification action `place-fee-audit` (not yet deployed) quotes 1/4/5-day rentals for airport↔airport, airport→city, city→airport, bus→airport and city→bus and compares `breakdown.place_fees` with the table and checks the one-way extra is absent.
+- Voucher terms PL/EN (`partner-voucher-notices.mjs`) now state the free city/bus-station points, the airport fees for 1–4 days, free from 5 days, and that any airport fee is already included in the price.
+- Tests: `tests/premtimi-place-fees.test.mjs` (4 active + 1 pending). The pending test runs with `PREMTIMI_PLACE_FEE_AUDIT=<saved audit JSON>` once the partner confirms sandbox deployment. Voucher notice suite 16/16 (fonts via `VOUCHER_FONT_REGULAR/BOLD`).
+
+After partner confirmation: deploy `premtimi-sandbox-certification`, run `place-fee-audit`, run the pending test with the saved response, then set `PREMTIMI_AIRPORT_ONE_WAY_ENABLED=true` in the environment where it was verified.
+
+## LIVE adapter (prepared, not activated)
+
+`supabase/functions/_shared/premtimi-environment.mjs` binds every Premtimi call to exactly one environment. The environment is never taken from a request; it is derived from three server-owned facts that must agree:
+
+1. `partner_api_credentials.api_url` of partner 510e5ce5-… (existing credential path);
+2. `partners.api_settings.premtimi_environment` (`sandbox` default, or `live`);
+3. the Edge secret of that environment, and for LIVE the operator-pinned `PREMTIMI_LIVE_API_URL`.
+
+| Aspect | Sandbox | LIVE |
+| --- | --- | --- |
+| API URL | fixed `https://sandbox.rentacarpremtimi.com/api/partner/v1` | `https://rentacarpremtimi.com` or a sub-domain, HTTPS, default port, path `/api/partner/v1`, never a sandbox/staging/test/dev/demo/qa host; must equal `PREMTIMI_LIVE_API_URL` |
+| Key (Edge secret) | `PREMTIMI_SANDBOX_API_KEY` | `PREMTIMI_LIVE_API_KEY`; identical keys in both secrets are rejected |
+| Webhook signing secret (Vault) | `PREMTIMI_SANDBOX_WEBHOOK_SECRET` | `PREMTIMI_LIVE_WEBHOOK_SECRET` (separate; LIVE receiver not built, see below) |
+| Ride24 partner reference | `R24-SBX-<booking id>` | `R24-PRM-<booking id>` |
+| Workflow provider | `premtimi_sandbox` | `premtimi_live` |
+| Paid fulfilment gate | `PREMTIMI_SANDBOX_CHECKOUT_ENABLED=true` + `sk_test_` Stripe + `@example.invalid` driver | `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true` + `sk_live_` Stripe; while `PREMTIMI_LIVE_PUBLIC_SALES` is not `true`, only e-mails in `PREMTIMI_LIVE_CONTROLLED_EMAILS` may pay |
+
+Further guarantees:
+- **Partner identity**: `testProviderConnection` calls `GET /ping`; `data.partner` must be `ride24`; if the supplier reports `data.environment`, it must match (sandbox ↔ live/production). Without it, the pinned host and separate key are the binding.
+- **Switch and rollback safety**: a payment workflow prepared in one environment can never be created, read or cancelled in the other (`PREMTIMI_ENVIRONMENT_SWITCHED`); such a booking stops in manual review instead of reaching the wrong supplier.
+- `loadPartnerCredentials` has a Premtimi-only branch that never forwards database tokens; keys come only from Edge secrets.
+- Search, booking options, checkout revalidation, supplier create, status reads and cancellation all use the same binding (`provider-adapters.ts`, `booking-options`, `api-provider-fulfillment.ts`). The recovery lookup reads by the stored Ride24 reference instead of a hard-coded `R24-SBX-` prefix.
+- **Synchronisation and statuses**: LIVE uses the existing paid workflow (`api-payment-runtime` / `api-payment-flow`) — `pending`→provider_pending, `confirmed`→voucher/finalize, `rejected`/`cancelled`/`expired`→one refund; `picked_up`/`completed` or any price/route/extra mismatch→manual review, never an automatic voucher or refund. No Ride24 approval timeout is applied: the supplier's own expiry (`expired`) leads to the single refund. The sandbox reconciliation (`premtimi_sandbox` schema, `PREMTIMI_SANDBOX_POLL_ENABLED`) stays sandbox-only.
+- **LIVE webhook**: not built on purpose. LIVE launch is polling-first through the existing workflow. A LIVE receiver (separate function URL and `PREMTIMI_LIVE_WEBHOOK_SECRET`) is added only once the partner confirms the LIVE signing contract.
+- Sandbox protections (certification function pinned to the sandbox host, test-driver e-mail, Stripe TEST requirement) are unchanged.
+- Tests: `tests/premtimi-environment.test.mjs` (10 tests, in CI) covers key separation, host allow-list, environment mismatch, identity, gates, controlled e-mails and switch protection.
+
+## Full E2E and Android: status
+
+**Full linked E2E (search → options → driver/DOB/licence → quote → Stripe TEST checkout → Ride24 booking → supplier create → confirmation → voucher → e-mail → PUSH → cancel/reject → single refund): NOT executed — BLOCKED.** Reasons:
+- The only Supabase project is production (`zwyerdeuvyzgkgwglowr`, no branches). Its shared functions (`search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, `stripe-webhook`, `api-booking-dispatch`) run main code without Premtimi, and its `STRIPE_SECRET_KEY` is the production key, so the sandbox checkout gate cannot open there. Deploying branch code to these shared functions would change every partner and is outside the agreed scope.
+- No isolated stack is available: Docker daemon is not running and the repository migrations do not reproduce the production schema. Edge secrets (Premtimi sandbox key, Stripe TEST key) cannot be exported, so a local stack would need them supplied by the owner.
+- A new paid sandbox booking would also need an office decision from the partner, which this session may not request.
+
+What is covered instead: real supplier calls (16/16, 30 Nov), real city offers in both directions (above), Stripe TEST intents/refund on the two fixtures, shared workflow and duplicate-protection unit tests (one voucher per confirmation, one refund per rejection/expiry, no re-create after an ambiguous dispatch, duplicate/older webhook observations without effects).
+
+**Android: NOT tested on a device.** No Ride24 Android source exists in the repository or on this workstation (only the SDK and a Pixel_8 emulator). The latest known binary is `Ride24_Klient_1.0.27_TEST.apk` in the owner's Drive; it was not downloaded. Even installed, it cannot display Premtimi today because the partner is draft/disabled and production `search-api` has no Premtimi code. No APK could be built and none is claimed. Owner scenario: see "Owner test scenario" below.
+
+**E-mail and PUSH**: unchanged shared paths (`email-worker`, `client-push`, `generate-voucher`). Delivery for a Premtimi booking has not been observed in this continuation (no Ride24 Premtimi booking exists).
+
+## Owner test scenario (isolated environment, before LIVE)
+
+Pre-requisites: an isolated Supabase environment (branch or separate project) with this branch deployed, `PREMTIMI_SANDBOX_API_KEY`, a Stripe TEST `STRIPE_SECRET_KEY` and webhook secret, `PREMTIMI_SANDBOX_CHECKOUT_ENABLED=true`, a test client account with e-mail `…@example.invalid` forwarded to a controlled mailbox (or a mailbox alias accepted by the gate), saved driver licence date, and a test build of the WWW client and Android app pointing at that environment.
+
+1. WWW and Android, PL and EN: search Pristina → Prishtina Bus Station and back; check Ride24 categories, model names without "or similar", supplier photos, location names, prices equal to the supplier total, Kasko shown as included, no EUR 10 fee.
+2. Open options: select roof box, child seat, additional driver; switch border to Schengen and confirm the price is re-quoted; enter the full date of birth; confirm the licence date is taken from the profile.
+3. Pay with Stripe test card 4242…; confirm return redirects on WWW and Android.
+4. Verify in the database: one `bookings` row, one `api_booking_workflows` row with the PaymentIntent, `prepared_quote.request.partner_reference = R24-SBX-<booking id>`, supplier reference `PR-…` stored once.
+5. Ask the partner to confirm. Verify one voucher (PL/EN), one e-mail, one PUSH; re-run the worker and replay the Stripe webhook — no second voucher/e-mail/PUSH.
+6. Second booking: ask the partner to reject (or let it expire). Verify exactly one Stripe TEST refund of the paid amount, one notice; replay the worker — no second refund.
+7. Client cancellation in WWW and Android: verify supplier status `cancelled`, refund per the cancellation policy, status shown in both clients.
+
+## Regression
+
+REGRESSION_PLACEHOLDER
+
+## Partner actions still required
+
+1. Continue the agreed office sequence on PR-2026-0002: correction back to `confirmed` (requested), then cancellation by the partner. `picked_up` passed: webhook event_id=2 at 14:35:10 UTC, confirmed independently via Supabase and GET API, price still EUR 93.98.
+2. Confirm PR-2026-0004 expired as scheduled (~16:17 CET).
+3. Provide the LIVE API base URL (exact host) and the LIVE API key through the normal secret channel.
+4. Confirm the LIVE account identity: `GET /ping` returning `partner: ride24`, ideally with `environment: production`.
+5. Provide the LIVE webhook signing secret and confirm the same signature contract (or confirm LIVE may run polling-only at launch).
+6. Confirm that the agreed place fees (1 Dec) are live in sandbox and `return_to_a_different_location` is no longer offered; until then airport one-way stays closed. International returns stay closed.
+7. Confirm that LIVE prices, Kasko inclusion, free city/bus-station returns and the 18–67 / 1-year licence rules equal sandbox.
+8. Process one controlled LIVE reservation from Ride24 after owner approval.
+
+## Production activation procedure
+
+Only after: partner items 3–5, a passed isolated E2E (scenario above), owner approval of this PR and a separate owner approval for LIVE.
+
+1. Record current state: deployed versions of `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, `stripe-webhook`, `api-booking-dispatch`, `api-booking-status-sync`; the Premtimi `partners` and `partner_api_credentials` rows; list of pending/paid Premtimi workflows (expected: none).
+2. Merge PR 200 (owner) and deploy the shared functions from the merged revision with Premtimi still `api_enabled=false`, `api_status=draft`. Run the existing smoke checks for AVIA, Arvent, Caravel, Fast, Renteon and a local partner.
+3. Set Edge secrets: `PREMTIMI_LIVE_API_KEY`, `PREMTIMI_LIVE_API_URL` (exact base URL). Create Vault secret `PREMTIMI_LIVE_WEBHOOK_SECRET` only if a LIVE webhook will be used. Do not set `PREMTIMI_LIVE_FULFILLMENT_APPROVED` yet.
+4. Switch configuration in one transaction: `partner_api_credentials.api_url` = LIVE base URL and `partners.api_settings.premtimi_environment = 'live'`. Sales remain closed.
+5. Read-only LIVE checks via the admin connection test: ping identity, locations (city + bus station present), vehicles, city-pair offers in both directions and one airport same-point offer; compare totals with the partner price list.
+6. Controlled booking: set `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true` and `PREMTIMI_LIVE_CONTROLLED_EMAILS=<operator e-mail>`; make one real booking as that operator; verify quote, PLN payment, supplier `PR-…`, confirmation, voucher, e-mail, PUSH; then cancel per agreement and verify the single refund.
+   Visibility and owner-only booking (checked 1 Dec 2026): `search-api` and booking creation only offer partners with `api_enabled=true`, and there is no per-user visibility switch. The payment gate guarantees that nobody outside `PREMTIMI_LIVE_CONTROLLED_EMAILS` can pay, but other users could see offers during the controlled window. A booking strictly limited to the owner's test account, without exposing offers, is **not possible with the current code**: `search-api` filters `partners.api_enabled=true` and `create-booking-request` refuses API partners with `api_enabled !== true`; neither has per-user visibility for API partners. The existing access-control mechanism to reuse is `profiles.role = 'admin'` (`requireAdmin` in `_shared/ride24-security.ts`). Minimal Premtimi-only design (needs owner approval because it touches the shared `search-api` and `create-booking-request`): while Premtimi has `api_enabled=false` and `api_settings.premtimi_controlled_live=true`, include Premtimi offers and allow its booking only when the caller's JWT belongs to a `profiles.role='admin'` account; the payment gate additionally requires the booking client to be in `PREMTIMI_LIVE_CONTROLLED_EMAILS`. All other users and partners are unaffected. Alternative without code: a short announced window with `api_enabled=true` (non-allow-listed checkouts are refused before Stripe, but offers are visible).
+7. Open public sales only with explicit release approval: `PREMTIMI_LIVE_PUBLIC_SALES=true`, `api_enabled=true`, `api_status` per the existing release convention.
 
 ## Rollback
 
-Close new sales for the Premtimi partner and restore its previous visibility and API settings. Keep the credentials, signed delivery log, poll watermark and existing booked workflows available for reconciliation. Compare pending and paid bookings individually with supplier status and Stripe before any cancellation or refund. Never replay a supplier create to resolve an uncertain response. If a shared function must be rolled back, restore its recorded revision after checking subsequent deployments for other partners. Verify existing partners and any in-flight Premtimi reservations after rollback.
+1. Close new sales: `api_enabled=false` (and `api_status=draft`), unset `PREMTIMI_LIVE_PUBLIC_SALES` and `PREMTIMI_LIVE_FULFILLMENT_APPROVED`. New payments stop at the checkout gate (`ADAPTER_NOT_READY` / `API_PAYMENT_FLOW_PAUSED`).
+2. Keep `PREMTIMI_LIVE_API_KEY`, `PREMTIMI_LIVE_API_URL` and the LIVE configuration while any LIVE workflow is open: status reads for in-flight bookings do not depend on the sales gates and continue through the existing workflow.
+3. Only when no LIVE workflow remains, return `api_url` to the sandbox URL and `premtimi_environment` to `sandbox`. Any workflow from the other environment then stops with `PREMTIMI_ENVIRONMENT_SWITCHED` (manual review) instead of reaching the wrong supplier.
+4. Compare pending and paid bookings individually with supplier status and Stripe before any cancellation or refund. Never replay a supplier create to resolve an uncertain response.
+5. If a shared function must be rolled back, redeploy its recorded revision after checking later deployments for other partners; verify existing partners and in-flight Premtimi reservations afterwards.

@@ -10,11 +10,11 @@ const NOTICES = Object.freeze({
   "510e5ce5-60e7-4c51-82d5-0308bcf9b446": Object.freeze({
     en: Object.freeze({
       title: "PREMTIMI RENTAL TERMS",
-      body: "Pay at pick-up in cash or by debit or credit card. No deposit, bank guarantee or credit card is required. Mileage is unlimited. Kasko is included with zero excess for covered exterior damage. Tyres and interior damage are excluded. Cancellation is free before pick-up. Drivers must be aged 18–67 at pick-up and have held a licence for at least 12 months.",
+      body: "Pay at pick-up in cash or by debit or credit card. No deposit, bank guarantee or credit card is required. Mileage is unlimited. Kasko is included with zero excess for covered exterior damage. Tyres and interior damage are excluded. Cancellation is free before pick-up. Drivers must be aged 18–67 at pick-up and have held a licence for at least 12 months. Pick-up and return in Pristina city and at Prishtina Bus Station are free. For rentals of 1–4 days, Prishtina Airport pick-up costs EUR 10 and airport return EUR 10 (EUR 20 for both); from 5 days the airport is free. Any airport fee is already included in the rental price shown.",
     }),
     pl: Object.freeze({
       title: "WARUNKI WYNAJMU PREMTIMI",
-      body: "Za wynajem zapłacisz przy odbiorze gotówką, kartą debetową lub kredytową. Wypożyczalnia nie wymaga kaucji, gwarancji bankowej ani karty kredytowej. Kilometry są bez limitu. Cena obejmuje Kasko z zerowym udziałem własnym w objętych ochroną szkodach zewnętrznych. Ochrona nie obejmuje opon i wnętrza pojazdu. Anulowanie przed odbiorem jest bezpłatne. W dniu odbioru kierowca musi mieć 18–67 lat i posiadać prawo jazdy od co najmniej 12 miesięcy.",
+      body: "Za wynajem zapłacisz przy odbiorze gotówką, kartą debetową lub kredytową. Wypożyczalnia nie wymaga kaucji, gwarancji bankowej ani karty kredytowej. Kilometry są bez limitu. Cena obejmuje Kasko z zerowym udziałem własnym w objętych ochroną szkodach zewnętrznych. Ochrona nie obejmuje opon i wnętrza pojazdu. Anulowanie przed odbiorem jest bezpłatne. W dniu odbioru kierowca musi mieć 18–67 lat i posiadać prawo jazdy od co najmniej 12 miesięcy. Odbiór i zwrot w mieście Prisztina oraz na dworcu autobusowym są bezpłatne. Przy wynajmie na 1–4 dni odbiór na lotnisku w Prisztinie kosztuje 10 EUR, a zwrot na lotnisku 10 EUR (obie czynności 20 EUR); od 5 dni lotnisko jest bezpłatne. Ewentualna opłata lotniskowa jest już wliczona w podaną cenę wynajmu.",
     }),
   }),
   [GORIDE_OMAN_PARTNER_ID]: Object.freeze({

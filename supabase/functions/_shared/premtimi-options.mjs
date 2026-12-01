@@ -10,7 +10,7 @@ export const borders=['none','regional','serbia','regional_serbia','schengen'];
 const invalid=()=>new BookingOptionsError('QUOTE_CHANGED','Oferta uległa zmianie. Sprawdź aktualną cenę.',
   'The offer has changed. Please review the current price.',409);
 
-export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate}) {
+export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate,airportOneWay=false}) {
   await assertApiPricingCompatible(admin,car.partner_id);
   const {data:q,error}=await admin.from('api_quotes').select('*').eq('id',body.api_quote_id)
     .eq('partner_id',car.partner_id).eq('car_class_id',car.id).maybeSingle();
@@ -21,7 +21,7 @@ export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate
   const border=body.premtimi_border??'none';
   if(!borders.includes(border)) throw invalid();
   if(q.pickup_location_external_id!==q.dropoff_location_external_id &&
-    !allowedPremtimiRoute((await api.locations()).data,q.pickup_location_external_id,q.dropoff_location_external_id)) throw invalid();
+    !allowedPremtimiRoute((await api.locations()).data,q.pickup_location_external_id,q.dropoff_location_external_id,{airportOneWay})) throw invalid();
   const query={pickup_at:shopTime(q.start_date,body.pickup_time),return_at:shopTime(q.end_date,body.return_time),
     pickup_location:Number(q.pickup_location_external_id),return_location:Number(q.dropoff_location_external_id),border};
   const [response,catalogue,loyalty,rate]=await Promise.all([api.offers(query),api.extras(),

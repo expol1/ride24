@@ -1094,7 +1094,8 @@ export async function searchProvider(
   if (credentials.partner_id === PREMTIMI_ID) {
     const client = await premtimiClient(credentials);
     const { allowedPremtimiRoute, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
-    if (!allowedPremtimiRoute((await client.locations()).data, input.pickup_location_id, input.dropoff_location_id)) return [];
+    if (!allowedPremtimiRoute((await client.locations()).data, input.pickup_location_id, input.dropoff_location_id,
+      { airportOneWay: Deno.env.get("PREMTIMI_AIRPORT_ONE_WAY_ENABLED") === "true" })) return [];
     const query = {pickup_at:shopTime(input.pickup_date,input.pickup_time),
       return_at:shopTime(input.return_date,input.return_time),pickup_location:Number(input.pickup_location_id),
       return_location:Number(input.dropoff_location_id),border:"none"};

@@ -50,7 +50,8 @@ serve(async(req: Request)=>{
       const {clientFor}=await import('../_shared/premtimi-fulfillment.mjs');
       // Same environment binding as search and checkout (sandbox or pinned LIVE).
       const {api}=clientFor(await loadPartnerCredentials(admin,car.partner_id),(k:string)=>Deno.env.get(k));
-      return jsonResponse(req,await premtimiOptions({admin,user,car,body,ages:driverAges,api,exchangeRate}));
+      return jsonResponse(req,await premtimiOptions({admin,user,car,body,ages:driverAges,api,exchangeRate,
+        airportOneWay:Deno.env.get('PREMTIMI_AIRPORT_ONE_WAY_ENABLED')==='true'}));
     }
     if(partner.provider_type==='api' && partner.api_provider==='arvent_kolaycar') {
       // Arvent-only supplier-priced selections. Do not change Renteon or local extras.

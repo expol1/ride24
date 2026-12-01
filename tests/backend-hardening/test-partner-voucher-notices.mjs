@@ -111,5 +111,12 @@ test('Premtimi voucher renders both languages after the price summary',async()=>
   assert.match(text,/Tyres and interior damage are excluded/);
   assert.match(text,/Ochrona nie obejmuje opon i wnętrza pojazdu/);
   assert.match(text,/18–67/);
+  // Agreed place fees (1 Dec 2026): stated, already included, never charged separately.
+  assert.match(text,/Prishtina Airport pick-up costs EUR 10 and airport return EUR 10 \(EUR 20 for both\)/);
+  assert.match(text,/from 5 days the airport is free/);
+  assert.match(text,/already included in the rental price/);
+  assert.match(text,/na dworcu autobusowym są bezpłatne/);
+  assert.match(text,/obie czynności 20 EUR/);
+  assert.match(text,/od 5 dni lotnisko jest bezpłatne/);
   assert.ok((await pdfDoc.save()).length>0);
 });
