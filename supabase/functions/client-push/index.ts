@@ -1,5 +1,24 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { cancellationConfirmed, cancellationPushText } from "../_shared/client-cancellation-notice.mjs";
+import {
+  CLIENT_TYPES,
+  classifyFcmError,
+  clientFreshness,
+  collapseKey,
+  deepLinkData,
+  deliveryStatus,
+  isSandboxBooking,
+  notificationTag,
+  uniqueTokens,
+} from "../_shared/push-delivery.mjs";
+import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
+
+// client-push v26 — Ride24 client app notifications.
+// v26 vs v25: delivery-time freshness for every type (status, owner, payment
+// deadline), deadline-bound TTL, at-most-once delivery (push_deliveries),
+// on-device collapse key/tag, sandbox isolation, deep-link data keys, dry-run
+// diagnostics, FCM error classification and one retry for transient errors.
+// Texts, channel and existing data keys are unchanged.
 
 type ServiceAccount = {
   project_id: string;
@@ -15,7 +34,17 @@ type ClientNotificationRow = {
   type: string;
 };
 
-const headers = { "content-type": "application/json; charset=utf-8" };
+// deno-lint-ignore no-explicit-any
+type BookingRow = Record<string, any>;
+
+type SendResult = { ok: boolean; invalid: boolean; code?: string };
+
+const FAST_PARTNER_ID = "776e8e67-0d41-4349-801c-f48fecfdc1d5";
+const BOOKING_COLUMNS =
+  "id,client_id,partner_id,status,provider_type,api_status,api_booking_reference,manual_review,cancelled_at," +
+  "reservation_code,payment_deadline,expires_at,online_payment_pln,client_email";
+
+const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
@@ -29,14 +58,19 @@ Deno.serve(async (req) => {
     return json({ error: "UNAUTHORIZED" }, 401);
   }
 
+  let admin: ReturnType<typeof createClient> | null = null;
+  let tracked = false;
+  let dedupKey = "";
+
   try {
     const payload = await req.json().catch(() => ({}));
-    const notificationId = String(payload?.notification_id ?? "").trim();
+    const notificationId = String(payload?.notification_id ?? "").trim().slice(0, 64);
+    const dryRun = payload?.dry_run === true;
     if (!notificationId) return json({ error: "NOTIFICATION_ID_REQUIRED" }, 400);
 
     const supabaseUrl = mustEnv("SUPABASE_URL");
     const serviceRole = mustEnv("SUPABASE_SERVICE_ROLE_KEY");
-    const admin = createClient(supabaseUrl, serviceRole, {
+    admin = createClient(supabaseUrl, serviceRole, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
@@ -48,145 +82,186 @@ Deno.serve(async (req) => {
 
     if (notificationError) throw notificationError;
     if (!notification) return json({ ok: true, skipped: "NOT_FOUND" });
-    if (!["payment_required", "booking_rejected", "booking_confirmed", "booking_cancelled"].includes(notification.type)) return json({ ok: true, skipped: "TYPE" });
+
+    dedupKey = `client:${notification.id}`;
+    if (!dryRun) {
+      const claim = await claimDelivery(admin, {
+        dedupKey,
+        audience: "client",
+        notificationId: notification.id,
+        bookingId: notification.booking_id,
+        type: notification.type,
+      });
+      tracked = claim.tracked;
+      if (!claim.claimed) return json({ ok: true, skipped: "DUPLICATE" });
+    }
+    const skip = async (reason: string) => {
+      await finishDelivery(admin, tracked, dedupKey, { status: "skipped", reason });
+      return json({ ok: true, skipped: reason, dry_run: dryRun || undefined });
+    };
+
+    if (!CLIENT_TYPES.includes(notification.type)) return await skip("TYPE");
+
+    const { data: booking, error: bookingError } = notification.booking_id
+      ? await admin.from("bookings").select(BOOKING_COLUMNS).eq("id", notification.booking_id).maybeSingle<BookingRow>()
+      : { data: null, error: null };
+    if (bookingError) throw bookingError;
+    if (!booking) return await skip("BOOKING_NOT_FOUND");
+
     // Cancellation: re-check at delivery that the cancellation is effective
     // (local partner, or supplier-confirmed for an API booking).
     if (notification.type === "booking_cancelled") {
-      const { data: c, error: ce } = await admin.from("bookings")
-        .select("client_id,status,provider_type,api_status,api_booking_reference")
-        .eq("id", notification.booking_id ?? "").maybeSingle();
-      if (ce) throw ce;
-      if (!c || c.client_id !== notification.client_id || !cancellationConfirmed(c)) {
-        return json({ ok: true, skipped: "CANCELLATION_NOT_CONFIRMED" });
+      if (booking.client_id !== notification.client_id || !cancellationConfirmed(booking)) {
+        return await skip("CANCELLATION_NOT_CONFIRMED");
       }
     }
     // Confirmation is restricted to the verified FAST Stripe-first workflow.
     // Re-check the booking and ready voucher at delivery; never notify a
     // cancelled or merely requested reservation as confirmed.
     if (notification.type === "booking_confirmed") {
-      const { data: b, error: be } = await admin.from("bookings")
-        .select("id,client_id,partner_id,status,api_status,manual_review,cancelled_at,api_booking_reference")
-        .eq("id", notification.booking_id ?? "").maybeSingle();
-      if (be) throw be;
-      if (!b || b.client_id !== notification.client_id ||
-          b.partner_id !== "776e8e67-0d41-4349-801c-f48fecfdc1d5" ||
+      const b = booking;
+      if (b.client_id !== notification.client_id ||
+          b.partner_id !== FAST_PARTNER_ID ||
           b.status !== "paid" || b.api_status !== "confirmed" || b.manual_review === true ||
-          b.cancelled_at || !b.api_booking_reference) return json({ ok: true, skipped: "BOOKING_NOT_CONFIRMED" });
+          b.cancelled_at || !b.api_booking_reference) return await skip("BOOKING_NOT_CONFIRMED");
       const { data: w, error: we } = await admin.from("api_booking_workflows")
-        .select("state,paid_at,provider_reference,prepared_quote").eq("booking_id",b.id).maybeSingle();
+        .select("state,paid_at,provider_reference,prepared_quote").eq("booking_id", b.id).maybeSingle<BookingRow>();
       if (we) throw we;
       if (!w || w.state !== "confirmed" || !w.paid_at || w.provider_reference !== b.api_booking_reference ||
-          w.prepared_quote?.provider !== "kayfleet") return json({ ok: true, skipped: "WORKFLOW_NOT_CONFIRMED" });
+          w.prepared_quote?.provider !== "kayfleet") return await skip("WORKFLOW_NOT_CONFIRMED");
+      if (isSandboxBooking(b, w)) return await skip("SANDBOX");
       const { data: voucher, error: ve } = await admin.from("vouchers")
-        .select("id").eq("booking_id",b.id).eq("status","ready").not("pdf_path","is",null).limit(1).maybeSingle();
+        .select("id").eq("booking_id", b.id).eq("status", "ready").not("pdf_path", "is", null).limit(1).maybeSingle();
       if (ve) throw ve;
-      if (!voucher) return json({ ok: true, skipped: "VOUCHER_NOT_READY" });
+      if (!voucher) return await skip("VOUCHER_NOT_READY");
     }
 
-    const { data: devices, error: deviceError } = await admin
+    // Every type: the announced state must still be true now (owner, status,
+    // payment deadline, sandbox). The TTL never outlives the state.
+    const fresh = clientFreshness(notification.type, booking, { clientId: notification.client_id });
+    if (!fresh.ok) return await skip(fresh.reason);
+    const ttl = fresh.ttl;
+
+    const { data: rawDevices, error: deviceError } = await admin
       .from("client_app_devices")
       .select("fcm_token,locale")
       .eq("user_id", notification.client_id)
       .eq("payment_enabled", true);
     if (deviceError) throw deviceError;
-    if (!devices?.length) return json({ ok: true, sent: 0 });
+    const devices = uniqueTokens(rawDevices as { fcm_token: string; locale: string | null }[] | null);
+    if (!devices.length) {
+      await finishDelivery(admin, tracked, dedupKey, { status: "no_devices", ttl });
+      return json({ ok: true, sent: 0, dry_run: dryRun || undefined });
+    }
 
-    let reservationCode = "Ride24";
-    let paymentDeadline = "";
-    let onlinePaymentPln = "";
-    if (notification.booking_id) {
-      const { data: booking } = await admin
-        .from("bookings")
-        .select("reservation_code,payment_deadline,online_payment_pln")
-        .eq("id", notification.booking_id)
-        .maybeSingle();
-      reservationCode = String(booking?.reservation_code ?? reservationCode);
-      paymentDeadline = String(booking?.payment_deadline ?? "");
-      onlinePaymentPln = String(booking?.online_payment_pln ?? "");
+    const reservationCode = String(booking.reservation_code ?? "Ride24");
+    const paymentDeadline = String(booking.payment_deadline ?? "");
+    const onlinePaymentPln = String(booking.online_payment_pln ?? "");
+    const confirmed = notification.type === "booking_confirmed";
+    const cancelled = notification.type === "booking_cancelled";
+    const rejected = notification.type === "booking_rejected";
+
+    const buildMessage = (token: string, locale: unknown) => {
+      const isEn = String(locale ?? "").toLowerCase().startsWith("en");
+      const cancelledText = cancelled ? cancellationPushText(isEn ? "en" : "pl", reservationCode) : null;
+      const title = cancelledText
+        ? cancelledText.title
+        : confirmed
+        ? (isEn ? "Booking confirmed" : "Rezerwacja potwierdzona")
+        : rejected
+        ? (isEn ? "Partner rejected the booking" : "Partner odrzucił zapytanie")
+        : (isEn ? "Booking accepted — payment required" : "Rezerwacja zaakceptowana — opłać ją");
+      const body = cancelledText
+        ? cancelledText.body
+        : confirmed
+        ? (isEn
+            ? `Booking ${reservationCode} is confirmed. Your voucher is ready in Ride24.`
+            : `Rezerwacja ${reservationCode} została potwierdzona. Voucher jest już dostępny w Ride24.`)
+        : rejected
+        ? (isEn
+            ? `The partner did not accept booking ${reservationCode}. Open Ride24 to check the details or choose another offer.`
+            : `Partner nie zaakceptował rezerwacji ${reservationCode}. Otwórz Ride24, aby sprawdzić szczegóły lub wybrać inną ofertę.`)
+        : (isEn
+            ? `The partner accepted booking ${reservationCode}. Open Ride24 and pay within the payment window.`
+            : `Partner zaakceptował rezerwację ${reservationCode}. Otwórz Ride24 i opłać rezerwację w wyznaczonym czasie.`);
+      return {
+        token,
+        notification: { title, body },
+        data: {
+          type: notification.type,
+          notification_id: notification.id,
+          booking_id: notification.booking_id ?? "",
+          reservation_code: reservationCode,
+          payment_deadline: confirmed || cancelled ? "" : paymentDeadline,
+          online_payment_pln: confirmed || cancelled ? "" : onlinePaymentPln,
+          sent_at: new Date().toISOString(),
+          ...deepLinkData("client", notification.booking_id ?? ""),
+        },
+        android: {
+          priority: "HIGH",
+          ttl: `${ttl}s`,
+          collapse_key: collapseKey(notification.type, notification.booking_id ?? ""),
+          notification: {
+            channel_id: "ride24_client_payments",
+            sound: "default",
+            tag: notificationTag(notification.type, notification.booking_id ?? ""),
+          },
+        },
+      };
+    };
+
+    if (dryRun) {
+      const preview = buildMessage("dry-run", devices[0].locale);
+      return json({
+        ok: true,
+        dry_run: true,
+        would_send: devices.length,
+        ttl,
+        title: preview.notification.title,
+        data_keys: Object.keys(preview.data).sort(),
+      });
     }
 
     const serviceAccount = JSON.parse(mustEnv("FIREBASE_SERVICE_ACCOUNT_JSON")) as ServiceAccount;
     const accessToken = await getGoogleAccessToken(serviceAccount);
+    const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/messages:send`;
 
-    const results = await Promise.all(
+    const sendOnce = async (message: unknown): Promise<SendResult & { retryable?: boolean }> => {
+      const fcmResponse = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json; charset=utf-8",
+        },
+        body: JSON.stringify({ message }),
+      });
+      if (fcmResponse.ok) {
+        await fcmResponse.body?.cancel().catch(() => undefined);
+        return { ok: true, invalid: false };
+      }
+      const text = await fcmResponse.text();
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(text); } catch { parsed = null; }
+      const c = classifyFcmError(fcmResponse.status, parsed);
+      const invalid = c.invalidToken || text.includes("registration-token-not-registered");
+      if (!invalid) console.error("FCM client send failed", fcmResponse.status, c.code);
+      return { ok: false, invalid, code: c.code, retryable: c.retryable };
+    };
+
+    const results: SendResult[] = await Promise.all(
       devices.map(async ({ fcm_token, locale }) => {
-        const token = String(fcm_token ?? "").trim();
-        if (!token) return { ok: false, invalid: true };
-
-        const isEn = String(locale ?? "").toLowerCase().startsWith("en");
-        const rejected = notification.type === "booking_rejected";
-        const confirmed = notification.type === "booking_confirmed";
-        const cancelled = notification.type === "booking_cancelled";
-        const cancelledText = cancelled ? cancellationPushText(isEn ? "en" : "pl", reservationCode) : null;
-        const title = cancelledText
-          ? cancelledText.title
-          : confirmed
-          ? (isEn ? "Booking confirmed" : "Rezerwacja potwierdzona")
-          : rejected
-          ? (isEn ? "Partner rejected the booking" : "Partner odrzucił zapytanie")
-          : (isEn ? "Booking accepted — payment required" : "Rezerwacja zaakceptowana — opłać ją");
-        const body = cancelledText
-          ? cancelledText.body
-          : confirmed
-          ? (isEn
-              ? `Booking ${reservationCode} is confirmed. Your voucher is ready in Ride24.`
-              : `Rezerwacja ${reservationCode} została potwierdzona. Voucher jest już dostępny w Ride24.`)
-          : rejected
-          ? (isEn
-              ? `The partner did not accept booking ${reservationCode}. Open Ride24 to check the details or choose another offer.`
-              : `Partner nie zaakceptował rezerwacji ${reservationCode}. Otwórz Ride24, aby sprawdzić szczegóły lub wybrać inną ofertę.`)
-          : (isEn
-              ? `The partner accepted booking ${reservationCode}. Open Ride24 and pay within the payment window.`
-              : `Partner zaakceptował rezerwację ${reservationCode}. Otwórz Ride24 i opłać rezerwację w wyznaczonym czasie.`);
-
-        const fcmResponse = await fetch(
-          `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/messages:send`,
-          {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${accessToken}`,
-              "content-type": "application/json; charset=utf-8",
-            },
-            body: JSON.stringify({
-              message: {
-                token,
-                notification: {
-                  title,
-                  body,
-                },
-                data: {
-                  type: notification.type,
-                  notification_id: notification.id,
-                  booking_id: notification.booking_id ?? "",
-                  reservation_code: reservationCode,
-                  payment_deadline: confirmed || cancelled ? "" : paymentDeadline,
-                  online_payment_pln: confirmed || cancelled ? "" : onlinePaymentPln,
-                },
-                android: {
-                  priority: "HIGH",
-                  ttl: "3600s",
-                  notification: {
-                    channel_id: "ride24_client_payments",
-                    sound: "default",
-                  },
-                },
-              },
-            }),
-          },
-        );
-
-        if (fcmResponse.ok) return { ok: true, invalid: false };
-        const text = await fcmResponse.text();
-        const invalid = fcmResponse.status === 404 ||
-          text.includes("UNREGISTERED") ||
-          text.includes("registration-token-not-registered");
-        if (!invalid) console.error("FCM client send failed", fcmResponse.status, text);
-        return { ok: false, invalid };
+        const message = buildMessage(fcm_token, locale);
+        let result = await sendOnce(message);
+        if (!result.ok && result.retryable) {
+          await new Promise((r) => setTimeout(r, 500));
+          result = await sendOnce(message);
+        }
+        return result;
       }),
     );
 
     const invalidTokens = devices
-      .map((device, index) => ({ token: String(device.fcm_token ?? ""), result: results[index] }))
+      .map((device, index) => ({ token: device.fcm_token, result: results[index] }))
       .filter((x) => x.result?.invalid && x.token)
       .map((x) => x.token);
 
@@ -194,9 +269,28 @@ Deno.serve(async (req) => {
       await admin.from("client_app_devices").delete().in("fcm_token", invalidTokens);
     }
 
-    return json({ ok: true, sent: results.filter((x) => x.ok).length, removed: invalidTokens.length });
+    const sent = results.filter((x) => x.ok).length;
+    const failed = results.length - sent;
+    const errorCodes = [...new Set(results.filter((x) => !x.ok).map((x) => x.code || "UNKNOWN"))].join(",");
+    await finishDelivery(admin, tracked, dedupKey, {
+      status: deliveryStatus({ devices: devices.length, sent, failed }),
+      devices: devices.length,
+      sent,
+      failed,
+      removed: invalidTokens.length,
+      ttl,
+      error: errorCodes || null,
+    });
+
+    return json({ ok: true, sent, failed, removed: invalidTokens.length, ttl });
   } catch (error) {
     console.error("client-push", error);
+    if (admin) {
+      await finishDelivery(admin, tracked, dedupKey, {
+        status: "failed",
+        error: String((error as Error)?.message ?? error).slice(0, 200),
+      });
+    }
     return json({ error: "PUSH_FAILED" }, 500);
   }
 });
@@ -220,7 +314,10 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+let cachedGoogleToken: { token: string; expiresAtMs: number } | null = null;
+
 async function getGoogleAccessToken(serviceAccount: ServiceAccount): Promise<string> {
+  if (cachedGoogleToken && cachedGoogleToken.expiresAtMs > Date.now() + 120_000) return cachedGoogleToken.token;
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claim = base64Url(JSON.stringify({
@@ -250,11 +347,14 @@ async function getGoogleAccessToken(serviceAccount: ServiceAccount): Promise<str
   if (!tokenResponse.ok) throw new Error(`GOOGLE_TOKEN_${tokenResponse.status}`);
   const tokenJson = await tokenResponse.json();
   if (!tokenJson.access_token) throw new Error("GOOGLE_TOKEN_MISSING");
-  return String(tokenJson.access_token);
+  const expiresIn = Number(tokenJson.expires_in) > 0 ? Number(tokenJson.expires_in) : 3600;
+  cachedGoogleToken = { token: String(tokenJson.access_token), expiresAtMs: Date.now() + expiresIn * 1000 };
+  return cachedGoogleToken.token;
 }
 
 async function importPrivateKey(pem: string): Promise<CryptoKey> {
   const clean = pem
+    .replace(/\\n/g, "\n")
     .replace(/-----BEGIN PRIVATE KEY-----/g, "")
     .replace(/-----END PRIVATE KEY-----/g, "")
     .replace(/\s+/g, "");
