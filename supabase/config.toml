@@ -529,3 +529,12 @@ verify_jwt = false
 [functions.send-reply]
 # The handler validates the access token and checks the administrator's profile.
 verify_jwt = false
+
+# Push notifications: called by pg_net (x-ride24-push-secret) and by
+# create-booking-request (service-role bearer); both functions authenticate
+# the caller themselves. Production runs with verify_jwt=false.
+[functions.client-push]
+verify_jwt = false
+
+[functions.partner-push]
+verify_jwt = false
