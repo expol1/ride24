@@ -26,6 +26,6 @@ jobs:
           node-version: '24'
       - uses: supabase/setup-cli@v1
         with:
-          version: 2.75.0
+          version: latest
       - run: node --test tests/partner-e2e/stripe.test.mjs
       - run: node tests/partner-e2e/run.mjs
