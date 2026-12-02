@@ -1,0 +1,932 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index aebb95a..476cb4e 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -29,8 +29,8 @@ android {
+         applicationId = "pl.ride24.client"
+         minSdk = 26
+         targetSdk = 37
+-        versionCode = 34
+-        versionName = "1.0.31"
++        versionCode = 35
++        versionName = "1.0.32"
+         buildConfigField("String", "SUPABASE_URL", "\"https://zwyerdeuvyzgkgwglowr.supabase.co\"")
+         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_KMeRBCZCQH-S0Ubnr80v6w_Gub3vcQf\"")
+         buildConfigField("String", "FIREBASE_API_KEY", "\"${localValue("FIREBASE_API_KEY")}\"")
+diff --git a/app/src/main/java/pl/ride24/client/MainActivity.kt b/app/src/main/java/pl/ride24/client/MainActivity.kt
+index 01f4e9d..7beda57 100644
+--- a/app/src/main/java/pl/ride24/client/MainActivity.kt
++++ b/app/src/main/java/pl/ride24/client/MainActivity.kt
+@@ -22,6 +22,7 @@ import pl.ride24.client.ui.Ride24ViewModel
+ import pl.ride24.client.ui.pick
+ import pl.ride24.client.push.ClientPushEventBus
+ import pl.ride24.client.push.ClientPushNotifications
++import pl.ride24.client.push.ClientPushPolicy
+ import pl.ride24.client.work.DeadlineWorker
+ 
+ class MainActivity : ComponentActivity() {
+@@ -80,17 +81,36 @@ class MainActivity : ComponentActivity() {
+         appViewModel.handlePaymentReturn(result.bookingId, result.success)
+     }
+ 
++    /**
++     * Tap on a notification:
++     *  - local banner (foreground): action OPEN_PAYMENT_BOOKING / OPEN_CLIENT_BOOKING;
++     *  - Firebase banner (background/closed app): launcher intent whose extras are
++     *    the message data (type, booking_id, deep_link ...).
++     * 1.0.32: all four types, booking id validated as UUID (or taken from the
++     * ride24://client/bookings/<uuid> deep link), handled once (not again after
++     * rotation or when reopened from Recents). Ownership is enforced by
++     * openBookingFromPush, which opens only a booking returned by the server
++     * for the signed-in customer.
++     */
+     private fun handlePushIntent(intent: Intent?) {
+         intent ?: return
+-        val type = intent.getStringExtra("type").orEmpty()
++        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
++        val type = intent.getStringExtra(ClientPushNotifications.EXTRA_TYPE).orEmpty()
+         val fromLocalNotification =
+             intent.action == ClientPushNotifications.ACTION_OPEN_PAYMENT ||
+             intent.action == ClientPushNotifications.ACTION_OPEN_BOOKING
+-        val fromFcmNotification = type == "payment_required" || type == "booking_rejected"
++        val fromFcmNotification = ClientPushPolicy.isSupported(type)
+         if (!fromLocalNotification && !fromFcmNotification) return
+ 
+-        val bookingId = intent.getStringExtra(ClientPushNotifications.EXTRA_BOOKING_ID)
+-            ?: intent.getStringExtra("booking_id")
++        val bookingId = ClientPushPolicy.resolveBookingId(
++            intent.getStringExtra(ClientPushNotifications.EXTRA_BOOKING_ID),
++            intent.getStringExtra("deep_link")
++        )
++        // Consume: the same intent must not reopen the booking later.
++        intent.action = null
++        listOf(ClientPushNotifications.EXTRA_TYPE, ClientPushNotifications.EXTRA_BOOKING_ID, "deep_link")
++            .forEach(intent::removeExtra)
++        setIntent(intent)
+         appViewModel.openBookingFromPush(bookingId)
+     }
+ 
+@@ -206,6 +226,12 @@ class MainActivity : ComponentActivity() {
+ 
+     override fun onResume() {
+         super.onResume()
++        ClientPushNotifications.appInForeground = true
+         if (::appViewModel.isInitialized) appViewModel.onAppResumed()
+     }
++
++    override fun onPause() {
++        ClientPushNotifications.appInForeground = false
++        super.onPause()
++    }
+ }
+diff --git a/app/src/main/java/pl/ride24/client/Ride24Application.kt b/app/src/main/java/pl/ride24/client/Ride24Application.kt
+index 2315267..75414d9 100644
+--- a/app/src/main/java/pl/ride24/client/Ride24Application.kt
++++ b/app/src/main/java/pl/ride24/client/Ride24Application.kt
+@@ -11,6 +11,11 @@ import okio.Path.Companion.toOkioPath
+ import com.google.firebase.messaging.FirebaseMessaging
+ import pl.ride24.client.push.ClientPushNotifications
+ import pl.ride24.client.push.ClientPushTokenStore
++import pl.ride24.client.push.ClientPushTokenRotation
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.launch
+ import pl.ride24.client.push.FirebaseBootstrap
+ 
+ class Ride24Application : Application(), SingletonImageLoader.Factory {
+@@ -28,9 +33,16 @@ class Ride24Application : Application(), SingletonImageLoader.Factory {
+ 
+         if (FirebaseBootstrap.initializeIfConfigured(this)) {
+             FirebaseMessaging.getInstance().isAutoInitEnabled = true
++            // 1.0.32: finish an FCM token deletion left pending by an offline logout.
++            if (ClientPushTokenStore(this).rotationPending) {
++                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
++                    ClientPushTokenRotation.completeIfPending(this@Ride24Application)
++                }
++                return
++            }
+             FirebaseMessaging.getInstance().token
+                 .addOnSuccessListener { token ->
+-                    if (!token.isNullOrBlank()) {
++                    if (!token.isNullOrBlank() && !ClientPushTokenStore(this).rotationPending) {
+                         ClientPushTokenStore(this).save(token)
+                         Log.i("Ride24FCM", "FCM token cached")
+                     }
+diff --git a/app/src/main/java/pl/ride24/client/data/SecureSessionStore.kt b/app/src/main/java/pl/ride24/client/data/SecureSessionStore.kt
+index 1a96d6c..cd214d1 100644
+--- a/app/src/main/java/pl/ride24/client/data/SecureSessionStore.kt
++++ b/app/src/main/java/pl/ride24/client/data/SecureSessionStore.kt
+@@ -35,6 +35,9 @@ class SecureSessionStore(context: Context) : SessionStore {
+         if (!saved) throw java.io.IOException("Unable to persist secure login")
+     }
+ 
++    /** 1.0.32: cheap check (no decryption) used by the FCM service to drop pushes after logout. */
++    fun hasStoredSession(): Boolean = synchronized(storageLock) { prefs.contains("payload") }
++
+     override fun load(): Session? = synchronized(storageLock) {
+         val ivText = prefs.getString("iv", null) ?: return@synchronized null
+         val payloadText = prefs.getString("payload", null) ?: return@synchronized null
+diff --git a/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt b/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt
+index 18c0d46..86e677f 100644
+--- a/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt
++++ b/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt
+@@ -27,6 +27,9 @@ class ClientMessagingService : FirebaseMessagingService() {
+ 
+         scope.launch {
+             runCatching {
++                // Never register while the previous login's token deletion is still pending.
++                // (the login flow completes the deletion first, then registers the fresh token).
++                if (ClientPushTokenStore(applicationContext).rotationPending) return@runCatching
+                 val api = Ride24Api(
+                     baseUrl = BuildConfig.SUPABASE_URL,
+                     publishableKey = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+@@ -61,31 +64,37 @@ class ClientMessagingService : FirebaseMessagingService() {
+         }
+     }
+ 
++    /**
++     * Called for every message while the app is in the foreground (client-push
++     * sends notification+data messages: in the background Android itself shows
++     * the banner from the server and the tap is handled by MainActivity).
++     * 1.0.32: all four backend types are rendered; nothing is shown after
++     * logout; an obsolete "pay now" banner is removed by later states.
++     */
+     override fun onMessageReceived(message: RemoteMessage) {
+         super.onMessageReceived(message)
+         val data = message.data
+         val type = data["type"].orEmpty()
+-        val bookingId = data["booking_id"]?.takeIf { it.isNotBlank() }
++        if (!ClientPushPolicy.isSupported(type)) return
++        val bookingId = ClientPushPolicy.resolveBookingId(data["booking_id"], data["deep_link"])
+ 
+-        when (type) {
+-            "payment_required" -> {
+-                ClientPushEventBus.emit(bookingId)
+-                ClientPushNotifications.showPaymentRequired(
+-                    context = this,
+-                    bookingId = bookingId,
+-                    reservationCode = data["reservation_code"],
+-                    paymentDeadline = data["payment_deadline"]
+-                )
+-            }
++        // A logged-out device (offline logout, token deletion still pending)
++        // must not show the previous account's bookings.
++        val loggedIn = runCatching { SecureSessionStore(applicationContext).hasStoredSession() }.getOrDefault(false)
++        if (!loggedIn) return
+ 
+-            "booking_rejected" -> {
+-                ClientPushEventBus.emit(bookingId)
+-                ClientPushNotifications.showBookingRejected(
+-                    context = this,
+-                    bookingId = bookingId,
+-                    reservationCode = data["reservation_code"]
+-                )
+-            }
++        ClientPushEventBus.emit(bookingId)
++        val code = data["reservation_code"]
++        when (type) {
++            ClientPushPolicy.PAYMENT_REQUIRED -> ClientPushNotifications.showPaymentRequired(
++                context = this,
++                bookingId = bookingId,
++                reservationCode = code,
++                paymentDeadline = data["payment_deadline"]
++            )
++            ClientPushPolicy.BOOKING_REJECTED -> ClientPushNotifications.showBookingRejected(this, bookingId, code)
++            ClientPushPolicy.BOOKING_CONFIRMED -> ClientPushNotifications.showBookingConfirmed(this, bookingId, code)
++            ClientPushPolicy.BOOKING_CANCELLED -> ClientPushNotifications.showBookingCancelled(this, bookingId, code)
+         }
+     }
+ }
+diff --git a/app/src/main/java/pl/ride24/client/push/ClientPushNotifications.kt b/app/src/main/java/pl/ride24/client/push/ClientPushNotifications.kt
+index f5fe074..8fadec5 100644
+--- a/app/src/main/java/pl/ride24/client/push/ClientPushNotifications.kt
++++ b/app/src/main/java/pl/ride24/client/push/ClientPushNotifications.kt
+@@ -13,8 +13,10 @@ import androidx.core.app.NotificationManagerCompat
+ import androidx.core.content.ContextCompat
+ import pl.ride24.client.MainActivity
+ import pl.ride24.client.R
++import pl.ride24.client.ui.AppLanguage
+ import pl.ride24.client.ui.LanguageStore
+ import pl.ride24.client.ui.pick
++import pl.ride24.client.work.NotificationPreferences
+ import pl.ride24.client.work.NotificationPreferencesStore
+ 
+ object ClientPushNotifications {
+@@ -22,9 +24,13 @@ object ClientPushNotifications {
+     const val ACTION_OPEN_PAYMENT = "OPEN_PAYMENT_BOOKING"
+     const val ACTION_OPEN_BOOKING = "OPEN_CLIENT_BOOKING"
+     const val EXTRA_BOOKING_ID = "booking_id"
++    const val EXTRA_TYPE = "type"
+ 
+     private const val DEDUPE_PREFS = "ride24_push_dedupe"
+ 
++    /** Set by MainActivity: true only while the app UI is visible. */
++    @Volatile var appInForeground: Boolean = false
++
+     fun createChannel(context: Context) {
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+             val language = LanguageStore(context).load()
+@@ -49,102 +55,156 @@ object ClientPushNotifications {
+         reservationCode: String?,
+         paymentDeadline: String? = null
+     ) {
+-        val preferences = NotificationPreferencesStore(context).load()
+-        if (!preferences.enabled || !preferences.partnerDecision) return
+-        if (Build.VERSION.SDK_INT >= 33 &&
+-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+-        ) return
+-
+-        val dedupeKey = "payment_required_${bookingId.orEmpty()}"
+-        val dedupe = context.getSharedPreferences(DEDUPE_PREFS, Context.MODE_PRIVATE)
+-        if (bookingId != null && dedupe.getBoolean(dedupeKey, false)) return
+-
+-        createChannel(context)
++        // A payment request is never shown after its deadline (stale FCM delivery or late fallback).
++        if (ClientPushPolicy.paymentRequestExpired(paymentDeadline)) return
+         val language = LanguageStore(context).load()
+-        val code = reservationCode?.takeIf { it.isNotBlank() }
+-            ?: bookingId?.take(8)
+-            ?: language.pick("rezerwacja", "booking")
+-
+-        val title = language.pick(
+-            "Rezerwacja zaakceptowana — opłać ją",
+-            "Booking accepted — payment required"
++        val code = displayCode(language, reservationCode, bookingId)
++        show(
++            context = context,
++            type = ClientPushPolicy.PAYMENT_REQUIRED,
++            bookingId = bookingId,
++            allowed = { it.enabled && it.partnerDecision },
++            title = language.pick("Rezerwacja zaakceptowana — opłać ją", "Booking accepted — payment required"),
++            body = language.pick(
++                "Partner zaakceptował rezerwację $code. Otwórz Ride24 i opłać rezerwację w wyznaczonym czasie.",
++                "The partner accepted booking $code. Open Ride24 and pay within the payment window."
++            ),
++            action = ACTION_OPEN_PAYMENT,
++            category = NotificationCompat.CATEGORY_REMINDER
+         )
+-        val body = language.pick(
+-            "Partner zaakceptował rezerwację $code. Otwórz Ride24 i opłać rezerwację w wyznaczonym czasie.",
+-            "The partner accepted booking $code. Open Ride24 and pay within the payment window."
++    }
++
++    fun showBookingRejected(
++        context: Context,
++        bookingId: String?,
++        reservationCode: String?
++    ) {
++        val language = LanguageStore(context).load()
++        val code = displayCode(language, reservationCode, bookingId)
++        cancelPaymentRequest(context, bookingId)
++        show(
++            context = context,
++            type = ClientPushPolicy.BOOKING_REJECTED,
++            bookingId = bookingId,
++            allowed = { it.enabled && it.partnerDecision },
++            title = language.pick("Partner odrzucił zapytanie", "Partner rejected the booking"),
++            body = language.pick(
++                "Partner nie zaakceptował rezerwacji $code. Otwórz Ride24, aby sprawdzić szczegóły lub wybrać inną ofertę.",
++                "The partner did not accept booking $code. Open Ride24 to check the details or choose another offer."
++            ),
++            action = ACTION_OPEN_BOOKING,
++            category = NotificationCompat.CATEGORY_STATUS
+         )
++    }
+ 
+-        val intent = Intent(context, MainActivity::class.java).apply {
+-            action = ACTION_OPEN_PAYMENT
+-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+-            bookingId?.let { putExtra(EXTRA_BOOKING_ID, it) }
+-        }
+-        val pendingIntent = PendingIntent.getActivity(
+-            context,
+-            bookingId?.hashCode() ?: System.currentTimeMillis().toInt(),
+-            intent,
+-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++    /** 1.0.32: foreground rendering of booking_confirmed (same texts as client-push v26). */
++    fun showBookingConfirmed(
++        context: Context,
++        bookingId: String?,
++        reservationCode: String?
++    ) {
++        val language = LanguageStore(context).load()
++        val code = displayCode(language, reservationCode, bookingId)
++        cancelPaymentRequest(context, bookingId)
++        show(
++            context = context,
++            type = ClientPushPolicy.BOOKING_CONFIRMED,
++            bookingId = bookingId,
++            allowed = { it.enabled && (it.payment || it.partnerDecision) },
++            title = language.pick("Rezerwacja potwierdzona", "Booking confirmed"),
++            body = language.pick(
++                "Rezerwacja $code została potwierdzona. Voucher jest już dostępny w Ride24.",
++                "Booking $code is confirmed. Your voucher is ready in Ride24."
++            ),
++            action = ACTION_OPEN_BOOKING,
++            category = NotificationCompat.CATEGORY_STATUS
+         )
++    }
+ 
+-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+-            .setSmallIcon(R.drawable.ic_notification)
+-            .setContentTitle(title)
+-            .setContentText(body)
+-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+-            .setAutoCancel(true)
+-            .setContentIntent(pendingIntent)
+-            .build()
++    /** 1.0.32: foreground rendering of booking_cancelled (same texts as client-push v26). */
++    fun showBookingCancelled(
++        context: Context,
++        bookingId: String?,
++        reservationCode: String?
++    ) {
++        val language = LanguageStore(context).load()
++        val code = displayCode(language, reservationCode, bookingId)
++        cancelPaymentRequest(context, bookingId)
++        show(
++            context = context,
++            type = ClientPushPolicy.BOOKING_CANCELLED,
++            bookingId = bookingId,
++            allowed = { it.enabled && (it.payment || it.partnerDecision) },
++            title = language.pick("Rezerwacja anulowana", "Booking cancelled"),
++            body = language.pick(
++                "Rezerwacja $code została anulowana. Szczegóły i status zwrotu znajdziesz w Ride24.",
++                "Booking $code has been cancelled. See the details and refund status in Ride24."
++            ),
++            action = ACTION_OPEN_BOOKING,
++            category = NotificationCompat.CATEGORY_STATUS
++        )
++    }
+ 
++    /**
++     * Removes an outstanding "pay now" banner for the booking — both the one the
++     * app posted and the one Firebase posted in the background (same tag, id 0)
++     * and the pre-1.0.32 local banner (id = bookingId.hashCode()).
++     */
++    fun cancelPaymentRequest(context: Context, bookingId: String?) {
++        val raw = bookingId?.trim().orEmpty()
++        val id = ClientPushPolicy.safeBookingId(raw) ?: return
+         runCatching {
+-            NotificationManagerCompat.from(context).notify(
+-                bookingId?.hashCode() ?: System.currentTimeMillis().toInt(),
+-                notification
+-            )
+-            if (bookingId != null) dedupe.edit().putBoolean(dedupeKey, true).apply()
++            val manager = NotificationManagerCompat.from(context)
++            manager.cancel(ClientPushPolicy.tag(ClientPushPolicy.PAYMENT_REQUIRED, id), ClientPushPolicy.NOTIFICATION_ID)
++            manager.cancel(raw.hashCode())
+         }
+     }
+ 
+-    fun showBookingRejected(
++    /** Removes every Ride24 banner of this app (used on logout / account change). */
++    fun cancelAll(context: Context) {
++        runCatching { NotificationManagerCompat.from(context).cancelAll() }
++    }
++
++    private fun displayCode(language: AppLanguage, reservationCode: String?, bookingId: String?): String =
++        reservationCode?.takeIf { it.isNotBlank() }
++            ?: bookingId?.take(8)
++            ?: language.pick("rezerwacja", "booking")
++
++    private fun show(
+         context: Context,
++        type: String,
+         bookingId: String?,
+-        reservationCode: String?
++        allowed: (NotificationPreferences) -> Boolean,
++        title: String,
++        body: String,
++        action: String,
++        category: String
+     ) {
+         val preferences = NotificationPreferencesStore(context).load()
+-        if (!preferences.enabled || !preferences.partnerDecision) return
++        if (!allowed(preferences)) return
+         if (Build.VERSION.SDK_INT >= 33 &&
+             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+         ) return
+ 
+-        val dedupeKey = "booking_rejected_${bookingId.orEmpty()}"
++        val safeId = ClientPushPolicy.safeBookingId(bookingId)
++        // Same keys as 1.0.31 ("payment_required_<id>", "booking_rejected_<id>"):
++        // banners already shown before the update stay deduplicated.
++        val dedupeKey = "${type}_${safeId.orEmpty()}"
+         val dedupe = context.getSharedPreferences(DEDUPE_PREFS, Context.MODE_PRIVATE)
+-        if (bookingId != null && dedupe.getBoolean(dedupeKey, false)) return
++        if (safeId != null && dedupe.getBoolean(dedupeKey, false)) return
+ 
+         createChannel(context)
+-        val language = LanguageStore(context).load()
+-        val code = reservationCode?.takeIf { it.isNotBlank() }
+-            ?: bookingId?.take(8)
+-            ?: language.pick("rezerwacja", "booking")
+-
+-        val title = language.pick(
+-            "Partner odrzucił zapytanie",
+-            "Partner rejected the booking"
+-        )
+-        val body = language.pick(
+-            "Partner nie zaakceptował rezerwacji $code. Otwórz Ride24, aby sprawdzić szczegóły lub wybrać inną ofertę.",
+-            "The partner did not accept booking $code. Open Ride24 to check the details or choose another offer."
+-        )
+ 
+         val intent = Intent(context, MainActivity::class.java).apply {
+-            action = ACTION_OPEN_BOOKING
++            this.action = action
+             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+-            bookingId?.let { putExtra(EXTRA_BOOKING_ID, it) }
+-            putExtra("type", "booking_rejected")
++            safeId?.let { putExtra(EXTRA_BOOKING_ID, it) }
++            putExtra(EXTRA_TYPE, type)
+         }
++        val tag = ClientPushPolicy.tag(type, safeId)
+         val pendingIntent = PendingIntent.getActivity(
+             context,
+-            (bookingId?.hashCode() ?: System.currentTimeMillis().toInt()) xor 0x524A,
++            tag.hashCode(),
+             intent,
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+         )
+@@ -155,18 +215,17 @@ object ClientPushNotifications {
+             .setContentText(body)
+             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+             .setPriority(NotificationCompat.PRIORITY_HIGH)
+-            .setCategory(NotificationCompat.CATEGORY_STATUS)
++            .setCategory(category)
+             .setAutoCancel(true)
++            // If Firebase already posted this banner in the background, update it silently.
++            .setOnlyAlertOnce(true)
+             .setContentIntent(pendingIntent)
+             .build()
+ 
+         runCatching {
+-            NotificationManagerCompat.from(context).notify(
+-                ((bookingId?.hashCode() ?: System.currentTimeMillis().toInt()) xor 0x524A),
+-                notification
+-            )
+-            if (bookingId != null) dedupe.edit().putBoolean(dedupeKey, true).apply()
++            // Same tag + id 0 as the Firebase SDK: replaces instead of duplicating.
++            NotificationManagerCompat.from(context).notify(tag, ClientPushPolicy.NOTIFICATION_ID, notification)
++            if (safeId != null) dedupe.edit().putBoolean(dedupeKey, true).apply()
+         }
+     }
+-
+ }
+diff --git a/app/src/main/java/pl/ride24/client/push/ClientPushPolicy.kt b/app/src/main/java/pl/ride24/client/push/ClientPushPolicy.kt
+new file mode 100644
+index 0000000..51f9189
+--- /dev/null
++++ b/app/src/main/java/pl/ride24/client/push/ClientPushPolicy.kt
+@@ -0,0 +1,71 @@
++package pl.ride24.client.push
++
++import java.time.Instant
++
++/**
++ * 1.0.32 — pure (Android-free) push rules shared by the FCM service, the
++ * notification renderer and MainActivity, so they can be unit-tested.
++ *
++ * Contract with the backend (client-push v26):
++ *  - data keys: type, booking_id, notification_id, reservation_code,
++ *    payment_deadline, deep_link (ride24://client/bookings/<uuid>), sent_at;
++ *  - android.notification.tag = "r24-<type>-<booking_id>" (max 64 chars).
++ *    Local notifications use the SAME tag with id 0, which is exactly how the
++ *    Firebase SDK posts a background notification. A banner shown by the
++ *    system and the in-app fallback therefore replace each other instead of
++ *    appearing twice.
++ */
++object ClientPushPolicy {
++    const val PAYMENT_REQUIRED = "payment_required"
++    const val BOOKING_REJECTED = "booking_rejected"
++    const val BOOKING_CONFIRMED = "booking_confirmed"
++    const val BOOKING_CANCELLED = "booking_cancelled"
++
++    val SUPPORTED_TYPES: Set<String> = setOf(PAYMENT_REQUIRED, BOOKING_REJECTED, BOOKING_CONFIRMED, BOOKING_CANCELLED)
++
++    /** Notification id used together with [tag]; the Firebase SDK uses 0 as well. */
++    const val NOTIFICATION_ID = 0
++
++    private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
++    private const val DEEP_LINK_PREFIX = "ride24://client/bookings/"
++
++    fun isSupported(type: String?): Boolean = type != null && type in SUPPORTED_TYPES
++
++    /** Only a well-formed UUID may reach navigation or a notification key. */
++    fun safeBookingId(raw: String?): String? = raw?.trim()?.takeIf { UUID.matches(it) }?.lowercase()
++
++    /** Same format as backend `notificationTag(type, bookingId)`. */
++    fun tag(type: String, bookingId: String?): String = "r24-$type-${bookingId ?: "none"}".take(64)
++
++    /** Accepts only `ride24://client/bookings/<uuid>`; anything else is ignored. */
++    fun bookingIdFromDeepLink(link: String?): String? {
++        val value = link?.trim() ?: return null
++        if (!value.startsWith(DEEP_LINK_PREFIX)) return null
++        val rest = value.removePrefix(DEEP_LINK_PREFIX).substringBefore('?').substringBefore('#').trimEnd('/')
++        if (rest.contains('/')) return null
++        return safeBookingId(rest)
++    }
++
++    /** Resolves the booking a tapped notification refers to (extra first, deep link second). */
++    fun resolveBookingId(bookingIdExtra: String?, deepLinkExtra: String?): String? =
++        safeBookingId(bookingIdExtra) ?: bookingIdFromDeepLink(deepLinkExtra)
++
++    /** Types after which an earlier "pay now" banner for the same booking is obsolete. */
++    fun supersedesPaymentRequest(type: String?): Boolean =
++        type == BOOKING_REJECTED || type == BOOKING_CONFIRMED || type == BOOKING_CANCELLED
++
++    /** A payment request whose deadline has already passed must not be shown. */
++    fun paymentRequestExpired(paymentDeadline: String?, now: Instant = Instant.now()): Boolean {
++        val raw = paymentDeadline?.trim().orEmpty()
++        if (raw.isEmpty()) return false
++        // Postgres text form "2026-12-02 15:00:00+00" -> ISO "2026-12-02T15:00:00+00:00".
++        val iso = raw.replace(' ', 'T').let { if (Regex("[+-]\\d{2}$").containsMatchIn(it)) "$it:00" else it }
++        val deadline = runCatching { Instant.parse(raw) }
++            .recoverCatching { java.time.OffsetDateTime.parse(iso).toInstant() }
++            .getOrNull() ?: return false
++        return !deadline.isAfter(now)
++    }
++
++    /** Booking states in which a "pay now" banner is still meaningful. */
++    fun paymentStillRequested(status: String?): Boolean = status == "accepted" || status == "awaiting_payment"
++}
+diff --git a/app/src/main/java/pl/ride24/client/push/ClientPushTokenRotation.kt b/app/src/main/java/pl/ride24/client/push/ClientPushTokenRotation.kt
+new file mode 100644
+index 0000000..0f11c5b
+--- /dev/null
++++ b/app/src/main/java/pl/ride24/client/push/ClientPushTokenRotation.kt
+@@ -0,0 +1,53 @@
++package pl.ride24.client.push
++
++import android.content.Context
++import android.util.Log
++import com.google.firebase.messaging.FirebaseMessaging
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.coroutines.withTimeoutOrNull
++import kotlin.coroutines.resume
++
++/**
++ * 1.0.32 — guarantees that a device stops receiving the previous account's
++ * notifications after logout, even when the logout happened offline and the
++ * server-side unregister call could not be delivered.
++ *
++ * Deleting the FCM registration token invalidates it at Firebase: client-push
++ * then gets UNREGISTERED and removes the row from client_app_devices. Until the
++ * deletion succeeds `rotationPending` stays set and it is retried on the next
++ * app start, resume and login. A fresh token is registered only for the new
++ * session (upsert by token in client-register-device / client_app_register_device).
++ */
++object ClientPushTokenRotation {
++    private const val TAG = "Ride24FCM"
++    private const val TIMEOUT_MS = 15_000L
++
++    fun markPending(context: Context) {
++        val store = ClientPushTokenStore(context)
++        store.clear()
++        store.rotationPending = true
++    }
++
++    /** Returns true when no rotation is pending any more. Never throws. */
++    suspend fun completeIfPending(context: Context): Boolean {
++        val store = ClientPushTokenStore(context)
++        if (!store.rotationPending) return true
++        if (!FirebaseBootstrap.initializeIfConfigured(context)) return false
++        val deleted = withTimeoutOrNull(TIMEOUT_MS) {
++            suspendCancellableCoroutine { cont ->
++                runCatching {
++                    FirebaseMessaging.getInstance().deleteToken()
++                        .addOnCompleteListener { task -> if (cont.isActive) cont.resume(task.isSuccessful) }
++                }.onFailure { if (cont.isActive) cont.resume(false) }
++            }
++        } ?: false
++        if (deleted) {
++            store.clear()
++            store.rotationPending = false
++            Log.i(TAG, "Previous FCM registration deleted")
++        } else {
++            Log.w(TAG, "FCM registration deletion pending (offline?) — will retry")
++        }
++        return deleted
++    }
++}
+diff --git a/app/src/main/java/pl/ride24/client/push/ClientPushTokenStore.kt b/app/src/main/java/pl/ride24/client/push/ClientPushTokenStore.kt
+index 3d3f626..1b3fd97 100644
+--- a/app/src/main/java/pl/ride24/client/push/ClientPushTokenStore.kt
++++ b/app/src/main/java/pl/ride24/client/push/ClientPushTokenStore.kt
+@@ -14,4 +14,18 @@ class ClientPushTokenStore(context: Context) {
+     }
+ 
+     fun load(): String? = prefs.getString("fcm_token", null)?.trim()?.takeIf { it.isNotBlank() }
++
++    /** 1.0.32: forget the cached token (it belonged to the previous login). */
++    fun clear() {
++        prefs.edit().remove("fcm_token").apply()
++    }
++
++    /**
++     * 1.0.32: set on logout until Firebase confirms the old registration token
++     * was deleted. While set, the old token is never registered again and the
++     * deletion is retried on the next start / resume / login.
++     */
++    var rotationPending: Boolean
++        get() = prefs.getBoolean("rotation_pending", false)
++        set(value) { prefs.edit().putBoolean("rotation_pending", value).commit() }
+ }
+diff --git a/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt b/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt
+index 5a393da..0e618e2 100644
+--- a/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt
++++ b/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt
+@@ -19,6 +19,8 @@ import pl.ride24.client.data.ApiException
+ import pl.ride24.client.data.*
+ import pl.ride24.client.push.ClientPushNotifications
+ import pl.ride24.client.push.ClientPushTokenStore
++import pl.ride24.client.push.ClientPushTokenRotation
++import pl.ride24.client.push.ClientPushPolicy
+ import pl.ride24.client.push.FirebaseBootstrap
+ import pl.ride24.client.work.DeadlineScheduler
+ import pl.ride24.client.work.NotificationPreferences
+@@ -126,6 +128,7 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+     private var postAuthScreen: AppScreen? = null
+     private var bootCompleted = false
+     private var pendingPushBookingId: String? = null
++    private var pushTargetAfterLogin: String? = null
+     private var pendingPaymentReturn: Pair<String?, Boolean>? = null
+     private var pushRegistrationJob: Job? = null
+     private var paymentReturnJob: Job? = null
+@@ -176,6 +179,13 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+                 error = null
+             )
+             if (auth.sessionEnded) scheduleSessionRecovery()
++            // 1.0.32: cold start from a notification while signed out -> sign in, then that booking.
++            val coldTarget = ClientPushPolicy.safeBookingId(pendingPushBookingId)
++            pendingPushBookingId = null
++            if (coldTarget != null && !auth.sessionEnded) {
++                pushTargetAfterLogin = coldTarget
++                requireAuth(AppScreen.BOOKINGS)
++            }
+             return@launchBusy
+         }
+ 
+@@ -415,14 +425,9 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+     }
+ 
+     fun logout() = launchBusy {
+-        if (FirebaseBootstrap.configured && auth.isLoggedIn()) {
+-            runCatching {
+-                val token = FirebaseMessaging.getInstance().token.awaitCompat()
+-                if (!token.isNullOrBlank()) bookingRepo.unregisterClientDevice(token)
+-            }
+-        }
+-
++        unregisterPushBeforeSignOut()
+         auth.logout()
++        afterSignOutPushCleanup()
+         pendingPayments.clear()
+ 
+         postAuthScreen = null
+@@ -1397,7 +1402,9 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+ 
+     fun requestAccountDeletion() = launchBusy {
+         auth.requestAccountDeletion()
++        unregisterPushBeforeSignOut()
+         auth.logout()
++        afterSignOutPushCleanup()
+         postAuthScreen = null
+         _ui.value = UiState(
+             screen = AppScreen.SEARCH,
+@@ -1490,7 +1497,7 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+ 
+         // Wszystko poniżej jest nieblokujące dla ekranu potwierdzenia.
+         syncPushRegistration()
+-        launchQuiet { loadBookingsInternal() }
++        if (!consumePushTargetAfterLogin()) launchQuiet { loadBookingsInternal() }
+         message(successMessage, autoDismissMillis = 3000)
+     }
+ 
+@@ -1527,9 +1534,17 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+         // zapobiega podwójnemu komunikatowi.
+         bookings.forEach { booking ->
+             val previous = previousById[booking.id]
+-            val becamePayable = booking.status in listOf(BookingStatus.ACCEPTED, BookingStatus.AWAITING_PAYMENT) &&
++            val payable = booking.status in listOf(BookingStatus.ACCEPTED, BookingStatus.AWAITING_PAYMENT)
++            // 1.0.32: a "pay now" banner disappears as soon as the server says the
++            // booking is paid / rejected / cancelled / expired, or its deadline passed.
++            if (!payable || ClientPushPolicy.paymentRequestExpired(booking.paymentDeadline?.toString())) {
++                ClientPushNotifications.cancelPaymentRequest(appContext, booking.id)
++            }
++            val becamePayable = payable &&
+                 previous?.status !in listOf(BookingStatus.ACCEPTED, BookingStatus.AWAITING_PAYMENT)
+-            if (previous != null && becamePayable) {
++            // 1.0.32: the fallback runs only while the app is visible; in the
++            // background the server banner is authoritative (no second banner).
++            if (previous != null && becamePayable && ClientPushNotifications.appInForeground) {
+                 ClientPushNotifications.showPaymentRequired(
+                     context = appContext,
+                     bookingId = booking.id,
+@@ -1548,17 +1563,31 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+             return
+         }
+ 
+-        if (bookingId.isNullOrBlank()) {
++        val safeId = ClientPushPolicy.safeBookingId(bookingId)
++        if (safeId == null) {
+             goBookings()
+             return
+         }
+         if (!auth.isLoggedIn()) {
++            // 1.0.32: after signing in, open exactly this booking (if it belongs to the account).
++            pushTargetAfterLogin = safeId
+             requireAuth(AppScreen.BOOKINGS)
+             return
+         }
++        openOwnedBooking(safeId)
++    }
++
++    /**
++     * 1.0.32: opens a booking only if the server returns it in the signed-in
++     * customer's own list (fresh status from the server, never cached data of
++     * another account). Unknown/foreign/deleted booking -> bookings list + message.
++     */
++    private fun openOwnedBooking(bookingId: String) {
++        val owner = auth.session?.userId ?: return
+         viewModelScope.launch {
+-            runCatching { loadBookingsInternal() }
+-            val booking = _ui.value.bookings.firstOrNull { it.id == bookingId }
++            val refreshed = runCatching { loadBookingsInternal() }.isSuccess
++            if (auth.session?.userId != owner) return@launch
++            val booking = _ui.value.bookings.firstOrNull { it.id.equals(bookingId, ignoreCase = true) }
+             if (booking != null) {
+                 history.clear()
+                 _ui.value = _ui.value.copy(
+@@ -1567,12 +1596,56 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+                     message = null,
+                     error = null
+                 )
++                if (!refreshed) message(
++                    tx("Brak połączenia — pokazujemy ostatni znany status rezerwacji.", "No connection — showing the last known booking status."),
++                    autoDismissMillis = 4000
++                )
+             } else {
+                 clearHistoryAndGo(AppScreen.BOOKINGS)
++                message(
++                    if (refreshed) tx("Ta rezerwacja nie jest dostępna na tym koncie.", "This booking is not available for this account.")
++                    else tx("Nie udało się pobrać rezerwacji. Sprawdź internet i spróbuj ponownie.", "Could not load the booking. Check your connection and try again."),
++                    autoDismissMillis = 5000
++                )
+             }
+         }
+     }
+ 
++    /** Returns true when it started loading bookings itself. */
++    private fun consumePushTargetAfterLogin(): Boolean {
++        val target = pushTargetAfterLogin ?: return false
++        pushTargetAfterLogin = null
++        if (_ui.value.screen != AppScreen.BOOKINGS) return false
++        openOwnedBooking(target)
++        return true
++    }
++
++    /** 1.0.32: best-effort server unregister while the session is still valid (bounded, never blocks logout). */
++    private suspend fun unregisterPushBeforeSignOut() {
++        pushRegistrationJob?.cancel()
++        if (!FirebaseBootstrap.configured || !auth.isLoggedIn()) return
++        runCatching {
++            withTimeout(8_000) {
++                val token = runCatching { FirebaseMessaging.getInstance().token.awaitCompat() }.getOrNull()
++                    ?: ClientPushTokenStore(appContext).load()
++                if (!token.isNullOrBlank()) bookingRepo.unregisterClientDevice(token)
++            }
++        }
++    }
++
++    /**
++     * 1.0.32: after logout the device must not receive the previous account's
++     * notifications even if the unregister call above failed (offline): the FCM
++     * token is deleted (retried until it succeeds), the cached token forgotten
++     * and the previous account's banners removed.
++     */
++    private fun afterSignOutPushCleanup() {
++        ClientPushNotifications.cancelAll(appContext)
++        if (!FirebaseBootstrap.configured) return
++        ClientPushTokenRotation.markPending(appContext)
++        viewModelScope.launch { ClientPushTokenRotation.completeIfPending(appContext) }
++    }
++
+     private fun syncPushRegistration() {
+         pushRegistrationJob?.cancel()
+         if (!auth.isLoggedIn()) return
+@@ -1582,10 +1655,17 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+             val tokenStore = ClientPushTokenStore(appContext)
+ 
+             repeat(7) { attempt ->
+-                val token = tokenStore.load()
+-                    ?: runCatching { FirebaseMessaging.getInstance().token.awaitCompat() }
+-                        .getOrNull()
+-                        ?.also(tokenStore::save)
++                // Never register a token that belonged to the previous login.
++                if (!ClientPushTokenRotation.completeIfPending(appContext)) {
++                    if (attempt < 6) delay(1_000L * (attempt + 1))
++                    return@repeat
++                }
++                // 1.0.32: the live Firebase token first (the cache may be stale), cache as fallback.
++                val token = runCatching { FirebaseMessaging.getInstance().token.awaitCompat() }
++                    .getOrNull()
++                    ?.takeIf { it.isNotBlank() }
++                    ?.also(tokenStore::save)
++                    ?: tokenStore.load()
+ 
+                 if (!token.isNullOrBlank()) {
+                     val prefs = notificationPreferencesStore.load()
+diff --git a/app/src/test/java/pl/ride24/client/push/ClientPushPolicyTest.kt b/app/src/test/java/pl/ride24/client/push/ClientPushPolicyTest.kt
+new file mode 100644
+index 0000000..2dc8420
+--- /dev/null
++++ b/app/src/test/java/pl/ride24/client/push/ClientPushPolicyTest.kt
+@@ -0,0 +1,83 @@
++package pl.ride24.client.push
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import java.time.Instant
++
++class ClientPushPolicyTest {
++    private val id = "b2946bd3-c586-4ce5-ab11-d8f3a5a5f9f1"
++    private val now = Instant.parse("2026-12-02T16:00:00Z")
++
++    @Test fun allFourBackendTypesAreSupportedAndNothingElse() {
++        for (t in listOf("payment_required", "booking_rejected", "booking_confirmed", "booking_cancelled")) {
++            assertTrue(t, ClientPushPolicy.isSupported(t))
++        }
++        for (t in listOf("", null, "new_booking", "paid", "PAYMENT_REQUIRED", "booking_confirmed ")) {
++            assertFalse(t.toString(), ClientPushPolicy.isSupported(t))
++        }
++    }
++
++    @Test fun tagMatchesBackendNotificationTagFormat() {
++        // supabase/functions/_shared/push-delivery.mjs: `r24-${type}-${bookingId || "none"}`.slice(0, 64)
++        assertEquals("r24-payment_required-$id", ClientPushPolicy.tag("payment_required", id))
++        assertEquals("r24-booking_cancelled-$id".take(64), ClientPushPolicy.tag("booking_cancelled", id))
++        assertEquals("r24-booking_confirmed-none", ClientPushPolicy.tag("booking_confirmed", null))
++        assertTrue(ClientPushPolicy.tag("booking_cancelled", id).length <= 64)
++    }
++
++    @Test fun onlyUuidBookingIdsAreAccepted() {
++        assertEquals(id, ClientPushPolicy.safeBookingId(" $id "))
++        assertEquals(id, ClientPushPolicy.safeBookingId(id.uppercase()))
++        for (bad in listOf(null, "", "abc", "$id/../x", "'; drop table", "$id?x=1")) {
++            assertNull(bad.toString(), ClientPushPolicy.safeBookingId(bad))
++        }
++    }
++
++    @Test fun deepLinkResolvesOnlyClientBookingLinks() {
++        assertEquals(id, ClientPushPolicy.bookingIdFromDeepLink("ride24://client/bookings/$id"))
++        assertEquals(id, ClientPushPolicy.bookingIdFromDeepLink("ride24://client/bookings/$id/"))
++        for (bad in listOf(
++            "ride24://partner/bookings/$id", "https://evil.invalid/client/bookings/$id",
++            "ride24://client/bookings/$id/extra", "ride24://client/bookings/not-an-id",
++            "ride24://client/bookings", "ride24://client/bookings/", null
++        )) assertNull(bad.toString(), ClientPushPolicy.bookingIdFromDeepLink(bad))
++    }
++
++    @Test fun extraWinsOverDeepLinkAndMalformedExtraFallsBackToDeepLink() {
++        val other = "11111111-2222-3333-4444-555555555555"
++        assertEquals(id, ClientPushPolicy.resolveBookingId(id, "ride24://client/bookings/$other"))
++        assertEquals(other, ClientPushPolicy.resolveBookingId("garbage", "ride24://client/bookings/$other"))
++        assertNull(ClientPushPolicy.resolveBookingId(null, null))
++    }
++
++    @Test fun laterStatesSupersedeThePaymentRequest() {
++        assertTrue(ClientPushPolicy.supersedesPaymentRequest("booking_confirmed"))
++        assertTrue(ClientPushPolicy.supersedesPaymentRequest("booking_cancelled"))
++        assertTrue(ClientPushPolicy.supersedesPaymentRequest("booking_rejected"))
++        assertFalse(ClientPushPolicy.supersedesPaymentRequest("payment_required"))
++    }
++
++    @Test fun expiredPaymentRequestIsNotShown() {
++        assertTrue(ClientPushPolicy.paymentRequestExpired("2026-12-02T15:59:59Z", now))
++        assertTrue(ClientPushPolicy.paymentRequestExpired("2026-12-02T16:00:00Z", now))
++        assertFalse(ClientPushPolicy.paymentRequestExpired("2026-12-02T16:30:00Z", now))
++        // Postgres timestamptz text and offsets as sent by the backend.
++        assertTrue(ClientPushPolicy.paymentRequestExpired("2026-12-02 15:00:00+00", now))
++        assertFalse(ClientPushPolicy.paymentRequestExpired("2026-12-02T18:00:00+01:00", now))
++        // Unknown / empty deadline: the server already bounded the TTL; do not drop.
++        assertFalse(ClientPushPolicy.paymentRequestExpired("", now))
++        assertFalse(ClientPushPolicy.paymentRequestExpired(null, now))
++        assertFalse(ClientPushPolicy.paymentRequestExpired("not-a-date", now))
++    }
++
++    @Test fun paymentIsStillRequestedOnlyInPayableStates() {
++        assertTrue(ClientPushPolicy.paymentStillRequested("accepted"))
++        assertTrue(ClientPushPolicy.paymentStillRequested("awaiting_payment"))
++        for (s in listOf("paid", "cancelled", "rejected", "expired", "payment_expired", "pending", null)) {
++            assertFalse(s.toString(), ClientPushPolicy.paymentStillRequested(s))
++        }
++    }
++}
