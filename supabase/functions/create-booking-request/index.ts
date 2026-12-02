@@ -1,4 +1,5 @@
 import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
+import {effectiveLeadHours,leadTimeAllowed,leadTimeMessage} from "../_shared/booking-lead-time.mjs";
 import { driverAgeAllowed, driverAgeLimits } from "../_shared/driver-age.mjs";
 import { arventLicenseYears } from "../_shared/arvent-driver-eligibility.mjs";
 import { arventLeadTimeAllowed, ARVENT_MIN_LEAD_MESSAGE } from "../_shared/arvent-kolaycar-contract.mjs";
@@ -55,6 +56,7 @@ type PartnerRelation = {
   min_driver_age: number | null;
   max_driver_age: number | null;
   min_license_years: number | null;
+  min_booking_lead_hours: number | null;
 };
 
 type CarRow = {
@@ -262,6 +264,7 @@ function normalizePartner(value: unknown): PartnerRelation | null {
     min_driver_age: row.min_driver_age == null ? null : finiteNumber(row.min_driver_age),
     max_driver_age: row.max_driver_age == null ? null : finiteNumber(row.max_driver_age),
     min_license_years: row.min_license_years == null ? null : finiteNumber(row.min_license_years),
+    min_booking_lead_hours: Number.isInteger(row.min_booking_lead_hours) ? Number(row.min_booking_lead_hours) : null,
     id: row.id,
     active: row.active === true,
     account_status: cleanText(row.account_status, 50),
@@ -957,7 +960,8 @@ serve(async (req) => {
           min_rental_days,
           min_driver_age,
           max_driver_age,
-          min_license_years
+          min_license_years,
+          min_booking_lead_hours
         )
       `)
       .eq("id", body.car_class_id)
@@ -1097,12 +1101,22 @@ serve(async (req) => {
       return jsonResponse(req, {code:"DRIVER_AGE_NOT_ALLOWED", error:`Wymagany wiek każdego kierowcy: ${range} lat.`, error_en:`Each driver must meet the age requirement: ${range}.`}, 400);
     }
 
-    // Arvent uses the selected main driver's licence date saved in the
-    // authenticated client/driver profile. Never accept a second manually
-    // submitted date from the booking form (including outdated clients).
     const isPremtimiBooking = car.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
+    // Arvent (production rule, kept for older APKs): the date saved for the
+    // SELECTED main driver always wins, so a form can never apply another
+    // person's date. A typed date is used only when that person has none saved,
+    // and only if it is a real past calendar date; the licence-experience
+    // checks below then apply to it exactly as to a saved date.
     const isArventBooking = car.partner.api_provider === "arvent_kolaycar";
-    const mainDriverLicenseSince = savedMainDriverLicenseSince;
+    const typedLicenseSince = typeof body.main_driver_license_since === "string"
+      && /^\d{4}-\d{2}-\d{2}$/.test(body.main_driver_license_since)
+      && new Date(body.main_driver_license_since + "T00:00:00Z").toISOString().slice(0, 10) === body.main_driver_license_since
+      && body.main_driver_license_since >= "1900-01-01"
+      && body.main_driver_license_since <= new Date().toISOString().slice(0, 10)
+      ? body.main_driver_license_since : null;
+    const mainDriverLicenseSince = isArventBooking
+      ? (savedMainDriverLicenseSince || typedLicenseSince)
+      : savedMainDriverLicenseSince;
     // Arvent has explicitly confirmed that no secondary driver's identity
     // or licence information is needed online: the person presents their
     // licence to Arvent staff at pickup. The certified paid extra is selected
@@ -1162,6 +1176,20 @@ serve(async (req) => {
     // Arvent reservations require the main driver's first name AND surname.
     if(car.partner.api_provider==="kayfleet" && !kayfleetLeadTimeAllowed(startDate.text,pickupTime)) {
       return jsonResponse(req,{code:"KAYFLEET_MIN_LEAD_TIME",error:KAYFLEET_MIN_LEAD_MESSAGE.pl,error_en:KAYFLEET_MIN_LEAD_MESSAGE.en},400);
+    }
+    // Common minimum lead time (partners.min_booking_lead_hours; locals default 48 h).
+    // Applies to every partner; Fast/Arvent keep their own supplier checks as well,
+    // so a configured value can only make them stricter, never weaker.
+    {
+      const leadHours = effectiveLeadHours(car.partner);
+      if (leadHours > 0) {
+        const { data: leadLocation } = await admin.from("partner_locations").select("country")
+          .eq("partner_id", car.partner_id).eq("location_name", cleanText(body.pickup_location, 250)).maybeSingle();
+        if (!leadTimeAllowed(car.partner, leadLocation?.country, startDate.text, pickupTime)) {
+          const m = leadTimeMessage(leadHours);
+          return jsonResponse(req, { code: "BOOKING_MIN_LEAD_TIME", min_lead_hours: leadHours, error: m.pl, error_en: m.en }, 400);
+        }
+      }
     }
     // Arvent: at least 47 hours between now and pickup (Turkey time).
     if (isArventBooking && !arventLeadTimeAllowed(startDate.text, pickupTime)) {

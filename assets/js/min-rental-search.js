@@ -27,7 +27,7 @@
   async function locationsFor(db, selected) {
     if (!selected?.location_name) return [];
     let query = db.from("partner_locations")
-      .select("partner_id,partners!inner(id,active,account_status,provider_type,api_enabled,min_rental_days,seasonal_min_rental_days,seasonal_min_rental_months)")
+      .select("partner_id,country,partners!inner(id,active,account_status,provider_type,api_enabled,min_booking_lead_hours,min_rental_days,seasonal_min_rental_days,seasonal_min_rental_months)")
       .eq("active", true).eq("location_name", selected.location_name)
       .eq("partners.active", true).eq("partners.account_status", "active");
     if (selected.country) query = query.eq("country", selected.country);
@@ -68,11 +68,21 @@
     // someone else's shorter, valid rental at the same pickup location.
     const minimum = Math.min(...available.map(([, partner]) =>
       window.Ride24SeasonalMinimum.effectiveForPickup(partner, search.pickup_date).days));
-    // Only this provider has the new 48-hour rule. Never restrict a route
-    // where another active provider can serve the selected dates.
-    const advance = available.every(([id, partner]) =>
-      id === "776e8e67-0d41-4349-801c-f48fecfdc1d5" && partner.provider_type === "api") ? 48 : 0;
-    return {minimum,advance,available};
+    // Minimum booking lead time (partners.min_booking_lead_hours; locals 48 h,
+    // Fast 48 h, Arvent 47 h, Caravel 48 h, instant API partners 0 h). The least
+    // restrictive available partner wins, so an early date is only adjusted when
+    // no partner on this route can serve it.
+    const lead = window.Ride24LeadTime;
+    const country = pickup[0]?.country || search.pickup_location?.country || "";
+    // Without the shared script keep the previous Fast-only behaviour.
+    let advance = available.every(([id, partner]) =>
+      id === "776e8e67-0d41-4349-801c-f48fecfdc1d5" && partner.provider_type === "api") ? 48 : 0, zone = "Asia/Nicosia";
+    if (lead) {
+      const leads = available.map(([, partner]) => ({hours: lead.effectiveLeadHours(partner), zone: lead.partnerZone(partner, country)}));
+      const least = leads.reduce((a, b) => (b.hours < a.hours ? b : a));
+      advance = least.hours; zone = least.zone;
+    }
+    return {minimum,advance,zone,available};
   }
 
   const cyprusFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -83,6 +93,7 @@
     const p=Object.fromEntries(cyprusFormatter.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
     return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second;
   }
+  const outerCyprusInstant=(date,time)=>cyprusInstant(date,time);
   function cyprusInstant(date,time) {
     const wall=date+"T"+(time.length===5?time+":00":time);
     const candidates=["+02:00","+03:00"].map(offset=>Date.parse(wall+offset))
@@ -91,6 +102,12 @@
   }
   function advanceProposal(search,rules,now=Date.now()) {
     if(!rules?.advance)return null;
+    const zone=window.Ride24LeadTime?(rules.zone||"Asia/Nicosia"):"Asia/Nicosia";
+    const wallFmt=new Intl.DateTimeFormat("en-GB",{timeZone:/^[+-]/.test(zone)?"Etc/GMT"+(zone[0]==="+"?"-":"+")+Number(zone.slice(1,3)):zone,
+      year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+    const cyprusWall=ms=>{const p=Object.fromEntries(wallFmt.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+      return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second;};
+    const cyprusInstant=(date,time)=>window.Ride24LeadTime?window.Ride24LeadTime.pickupEpoch(date,time,zone):outerCyprusInstant(date,time);
     const threshold=now+rules.advance*3600000;
     const selected=cyprusInstant(search.pickup_date,search.pickup_time||"10:00");
     if(Number.isFinite(selected)&&selected>=threshold)return null;
@@ -233,8 +250,8 @@
     pending={search,button,advanceRules:rules,proposal};
     overlay.querySelector("#r24-minimum-title").textContent=t("Najwcześniejszy termin odbioru","Earliest pickup date");
     overlay.querySelector("#r24-minimum-description").textContent=t(
-      "W tej lokalizacji rezerwacje wymagają minimum 48 godzin wyprzedzenia. Możemy dostosować odbiór i zwrot, zachowując co najmniej wybrany okres wynajmu.",
-      "Bookings at this location require at least 48 hours' advance notice. We can adjust pickup and return while retaining at least your selected rental duration.");
+      "W tej lokalizacji rezerwacje wymagają minimum "+rules.advance+" godzin wyprzedzenia. Możemy dostosować odbiór i zwrot, zachowując co najmniej wybrany okres wynajmu.",
+      "Bookings at this location require at least "+rules.advance+" hours' advance notice. We can adjust pickup and return while retaining at least your selected rental duration.");
     overlay.querySelector("#r24-minimum-dates").textContent=t("Odbiór: ","Pickup: ")+proposal.pickup_date+" "+proposal.pickup_time+
       " · "+t("Zwrot: ","Return: ")+proposal.drop_date+" "+proposal.drop_time;
     overlay.querySelector("#r24-minimum-cancel").textContent=t("Anuluj","Cancel");
@@ -245,6 +262,21 @@
 
   // Capture the click before the existing search button handler. Its original
   // handler is NEVER edited, replaced or copied. Replay only once after validation.
+  // Calendar: block days no partner on the selected route can serve
+  // (least restrictive partner wins). Time-of-day is handled by the dialog.
+  document.addEventListener("focusin", async event => {
+    if (event.target?.id !== "pickup-date" || !window.collectSearchData || !window.ride24DateRangePicker) return;
+    try {
+      const search = window.collectSearchData();
+      if (!search?.pickup_location) return;
+      const rules = await rulesAtLocation(search);
+      if (!rules?.advance) { window.ride24DateRangePicker.set("minDate", "today"); return; }
+      const earliest = advanceProposal({...search, pickup_date: new Date().toISOString().slice(0,10), pickup_time: "00:00",
+        drop_date: new Date().toISOString().slice(0,10), drop_time: "00:00"}, rules);
+      if (earliest) window.ride24DateRangePicker.set("minDate", earliest.pickup_date);
+    } catch (_) { /* never block the form on a lookup failure; the server still enforces */ }
+  });
+
   document.addEventListener("click", async event => {
     const button = event.target?.closest?.("#searchBtn");
     if (!button || bypass || button.disabled) return;

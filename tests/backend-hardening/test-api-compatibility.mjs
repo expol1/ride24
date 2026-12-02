@@ -1,3 +1,4 @@
+import * as bookingLead from '../../supabase/functions/_shared/booking-lead-time.mjs';
 import * as kayfleetContract from '../../supabase/functions/_shared/kayfleet-contract.mjs';
 import * as arventContract from '../../supabase/functions/_shared/arvent-kolaycar-contract.mjs';
 import * as arventPricing from '../../supabase/functions/_shared/arvent-extras-pricing.mjs';
@@ -116,6 +117,7 @@ function setup() {
       if(specifier.includes('arvent-extras-pricing.mjs'))return arventPricing;
       if(specifier.includes('api-quote-contract'))return contract;
       if(specifier.includes('booking-options.mjs'))return options;
+      if(specifier.includes('booking-lead-time.mjs'))return bookingLead;
       if(specifier.includes('driver-age.mjs'))return driverAge;
       if(specifier.includes('arvent-driver-eligibility.mjs'))return arventLicense;
       if(specifier.includes('kayfleet-contract'))return kayfleetContract;

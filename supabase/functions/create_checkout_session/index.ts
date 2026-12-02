@@ -4,6 +4,7 @@ import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayf
 // ale wiążącą kwotę zawsze pobiera z bazy po weryfikacji właściciela rezerwacji.
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { androidPaymentReturnUrl } from "../_shared/payment-return.mjs";
+import { leadTimeAllowed } from "../_shared/booking-lead-time.mjs";
 import {isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR} from "../_shared/caravel-production-hold.mjs";
 import {loadCaravelRelease} from "../_shared/caravel-release.ts";
 import { apiPaymentEnabled } from "../_shared/api-payment-runtime.ts";
@@ -77,6 +78,22 @@ serve(async (req) => {
         return new Response(JSON.stringify({error:'API_PAYMENT_FLOW_PAUSED'}),{status:503,headers:cors(req)});
       if(booking.cancelled_at||!booking.payment_deadline||Date.parse(booking.payment_deadline)<=Date.now())
         return new Response(JSON.stringify({error:'PAYMENT_DEADLINE_EXPIRED'}),{status:409,headers:cors(req)});
+      // Pay-first API bookings: re-check the partner's minimum lead time before Stripe.
+      // (Local partners are paid after acceptance and are checked when the request is created.)
+      {
+        const {data:lead,error:leadError}=await admin.from('bookings')
+          .select('start_date,pickup_time,pickup_location,partners!bookings_partner_id_fkey(id,provider_type,min_booking_lead_hours)')
+          .eq('id',booking.id).maybeSingle();
+        const p=Array.isArray(lead?.partners)?lead.partners[0]:lead?.partners;
+        const {data:loc}=p?await admin.from('partner_locations').select('country').eq('partner_id',p.id)
+          .eq('location_name',String(lead?.pickup_location||'')).maybeSingle():{data:null};
+        // Fail closed: no Stripe session unless the saved pickup can be verified.
+        const pickupTime=String(lead?.pickup_time||'').slice(0,5);
+        if(leadError||!p||!/^\d{4}-\d{2}-\d{2}$/.test(String(lead?.start_date||''))||!/^\d{2}:\d{2}$/.test(pickupTime))
+          return new Response(JSON.stringify({error:'BOOKING_MIN_LEAD_TIME_UNVERIFIED'}),{status:409,headers:cors(req)});
+        if(!leadTimeAllowed({provider_type:'api',...p},loc?.country,lead.start_date,pickupTime))
+          return new Response(JSON.stringify({error:'BOOKING_MIN_LEAD_TIME'}),{status:409,headers:cors(req)});
+      }
       const {data:w,error:we}=await admin.from('api_booking_workflows').select('paid_at,state').eq('booking_id',booking.id).maybeSingle();
       if(we||w?.paid_at||(w&&!['awaiting_payment'].includes(w.state)))
         return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});

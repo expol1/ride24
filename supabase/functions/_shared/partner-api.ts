@@ -670,6 +670,8 @@ export async function partnerApiRequest<T>(
     method?: string;
     body?: unknown;
     headers?: Record<string, string>;
+    /** Opt-in (KayFleet only): append Retry-After seconds to an HTTP 429 error. */
+    retryAfterHint?: boolean;
   } = {},
 ): Promise<T> {
   const controller = new AbortController();
@@ -717,6 +719,10 @@ export async function partnerApiRequest<T>(
     }
 
     if (!response.ok) {
+      const retryAfter = response.headers.get("Retry-After");
+      if (options.retryAfterHint === true && response.status === 429 && retryAfter && /^\d{1,4}$/.test(retryAfter.trim())) {
+        throw new Error(`PARTNER_API_ERROR:HTTP:429:RETRY_AFTER:${Number(retryAfter.trim())}`);
+      }
       throw new Error(`PARTNER_API_ERROR:HTTP:${response.status}`);
     }
 

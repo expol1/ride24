@@ -1,3 +1,4 @@
+import {leadTimeAllowed} from '../../supabase/functions/_shared/booking-lead-time.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,7 +70,7 @@ test('the checkout change only selects callback URLs and retains its server-owne
 function captureHandler(relative, bindings) {
  const source=fs.readFileSync(new URL(relative,root),'utf8').replace(/^import[^\n]*\n/gm,'');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
- let captured;vm.runInNewContext(code,{URL,Request,Response,encodeURIComponent,console,...bindings,serve:fn=>captured=fn});
+ let captured;vm.runInNewContext(code,{URL,Request,Response,encodeURIComponent,console,leadTimeAllowed,...bindings,serve:fn=>captured=fn});
  return captured;
 }
 test('deployed redirect handler supports GET/HEAD, rejects invalid requests and never touches bookings',async()=>{
@@ -89,7 +90,7 @@ test('real checkout handler still ignores client amounts and authorizes the save
   const userClient={auth:{getUser:async()=>({data:{user:{id:'user-a'}},error:null})}};
   class Stripe {constructor(){this.checkout={sessions:{create:async data=>{calls.push(data);return {id:'cs_fixture',url:'https://checkout.stripe.com/fixture'};}}};}}
   const handler=captureHandler('supabase/functions/create_checkout_session/index.ts',{
-   Stripe,androidPaymentReturnUrl,isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR,
+   Stripe,androidPaymentReturnUrl,isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR,leadTimeAllowed,
    loadCaravelRelease:async()=>({open:false,reason:'CARAVEL_NOT_CERTIFIED'}),
    Deno:{env:{get:name=>name==='SUPABASE_URL'?base:name}},
    createClient:(_url,key,options)=>options?userClient:admin,
@@ -116,7 +117,7 @@ test('Caravel launch hold rejects a signed-in owner BEFORE creating a Stripe che
  const client={auth:{getUser:async()=>({data:{user:{id:'user-a'}},error:null})}};
  class Stripe {constructor(){this.checkout={sessions:{create:async x=>{calls.push(x);return {id:'cs_unwanted'};}}};}}
  const handler=captureHandler('supabase/functions/create_checkout_session/index.ts',{
-   Stripe,androidPaymentReturnUrl,isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR,
+   Stripe,androidPaymentReturnUrl,isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR,leadTimeAllowed,
    loadCaravelRelease:async()=>({open:false,reason:'CARAVEL_NOT_CERTIFIED'}),
    Deno:{env:{get:name=>name==='SUPABASE_URL'?base:name}},
    createClient:(_url,key,options)=>options?client:admin,
@@ -134,7 +135,8 @@ test('Caravel launch hold rejects a signed-in owner BEFORE creating a Stripe che
 
 test('Arvent Checkout explains the balance at pickup using the saved quote and client language',async()=>{
  const deadline=new Date(Date.now()+3600000).toISOString();
- const booking={id,client_id:'owner',provider_type:'api',partners:{api_provider:'arvent_kolaycar'},status:'awaiting_payment',api_quote_id:'quote',payment_deadline:deadline,online_payment_pln:15.19,reservation_code:'R24-TEST'};
+ const booking={id,client_id:'owner',provider_type:'api',start_date:'2027-07-10',pickup_time:'10:00',pickup_location:'Antalya Airport (AYT)',
+  partners:{id:'bf29a373-c464-4cec-87a7-c3218ea1ea51',api_provider:'arvent_kolaycar',provider_type:'api'},status:'awaiting_payment',api_quote_id:'quote',payment_deadline:deadline,online_payment_pln:15.19,reservation_code:'R24-TEST'};
  const quote={id:'quote',booking_id:id,expires_at:deadline};
  const admin={from(table){
    const row={bookings:booking,api_quotes:quote,api_booking_workflows:null}[table];

@@ -195,8 +195,12 @@ test('missing NBP rate blocks the summary (no fallback rate for Arvent)',async()
 test('booking request uses the same fee formula, saved licence date of the selected driver and refuses a second driver',async()=>{
  const src=await readFile(new URL('../../supabase/functions/create-booking-request/index.ts',import.meta.url),'utf8');
  assert.match(src,/let onlinePaymentPln = apiOnlinePaymentPln\(commission, rate, discountPercent\);/);
- assert.match(src,/const mainDriverLicenseSince = savedMainDriverLicenseSince;/);
- assert.doesNotMatch(src,/typeof body\.main_driver_license_since === "string"/);
+ // Production rule kept for older APKs: the saved date of the selected driver wins;
+ // a typed date is accepted only when none is saved and only if it is a real past date.
+ assert.match(src,/\? \(savedMainDriverLicenseSince \|\| typedLicenseSince\)\s*:\s*savedMainDriverLicenseSince;/);
+ assert.match(src,/new Date\(body\.main_driver_license_since \+ "T00:00:00Z"\)\.toISOString\(\)\.slice\(0, 10\) === body\.main_driver_license_since/);
+ assert.match(src,/body\.main_driver_license_since <= new Date\(\)\.toISOString\(\)\.slice\(0, 10\)/);
+ assert.match(src,/isArventBooking && arventLicenseYears\(mainDriverLicenseSince,startDate\.text\) === null/);
  assert.match(src,/isArventBooking && additionalDriverId\)[\s\S]{0,150}ARVENT_ADDITIONAL_DRIVER_IDENTITY_NOT_REQUIRED/);
  const checkout=await readFile(new URL('../../supabase/functions/create_checkout_session/index.ts',import.meta.url),'utf8');
  // Stripe charges exactly the stored online_payment_pln of the created booking.

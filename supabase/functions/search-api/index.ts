@@ -1,3 +1,4 @@
+import {effectiveLeadHours,leadTimeAllowed,leadTimeMessage} from "../_shared/booking-lead-time.mjs";
 import {kayfleetLeadTimeAllowed,KAYFLEET_MIN_LEAD_HOURS,KAYFLEET_MIN_LEAD_MESSAGE} from "../_shared/kayfleet-contract.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import {isCaravelBooking} from "../_shared/caravel-production-hold.mjs";
@@ -322,6 +323,7 @@ function partnerFromRelation(value: unknown): PartnerRow | null {
       : 1,
     active: row.active === true,
     account_status: typeof row.account_status === "string" ? row.account_status : null,
+    min_booking_lead_hours: Number.isInteger(row.min_booking_lead_hours) ? Number(row.min_booking_lead_hours) : null,
   };
 }
 
@@ -989,7 +991,8 @@ const PARTNER_LOCATION_SELECT = `
           max_driver_age,
           min_rental_days,
           active,
-          account_status
+          account_status,
+          min_booking_lead_hours
         )
       `;
 
@@ -1136,6 +1139,16 @@ serve(async (req) => {
           reasons: ["min_lead_time"], min_lead_hours: ARVENT_MIN_LEAD_HOURS,
           message_pl: ARVENT_MIN_LEAD_MESSAGE.pl, message_en: ARVENT_MIN_LEAD_MESSAGE.en });
       }
+    }
+    // Every API partner's own minimum lead time (partners.min_booking_lead_hours or
+    // its default) before any supplier quote is requested.
+    for (const [partnerId, location] of uniquePartners) {
+      if (leadTimeAllowed(location.partners, location.country, pickupDate.text, pickupTime)) continue;
+      uniquePartners.delete(partnerId);
+      const hours = effectiveLeadHours(location.partners);
+      const message = leadTimeMessage(hours);
+      unavailableNotices.push({ partner_id: partnerId, provider: location.partners.api_provider || "api",
+        reasons: ["min_lead_time"], min_lead_hours: hours, message_pl: message.pl, message_en: message.en });
     }
     const partnerResults = await mapConcurrent(
       [...uniquePartners.values()],
