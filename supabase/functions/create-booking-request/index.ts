@@ -30,6 +30,7 @@ type BookingBody = {
   driver_id?: unknown;
   additional_driver_id?: unknown;
   main_driver_license_since?: unknown;
+  premtimi_birth_date?: unknown;
   pickup_location?: unknown;
   return_location?: unknown;
   terms_accepted?: unknown;
@@ -1100,6 +1101,7 @@ serve(async (req) => {
       return jsonResponse(req, {code:"DRIVER_AGE_NOT_ALLOWED", error:`Wymagany wiek każdego kierowcy: ${range} lat.`, error_en:`Each driver must meet the age requirement: ${range}.`}, 400);
     }
 
+    const isPremtimiBooking = car.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
     // Arvent (production rule, kept for older APKs): the date saved for the
     // SELECTED main driver always wins, so a form can never apply another
     // person's date. A typed date is used only when that person has none saved,
@@ -1227,8 +1229,15 @@ serve(async (req) => {
 
     if (car.partner.provider_type === "api") {
       if (!await apiPaymentEnabled(admin)) return jsonResponse(req, {error:"Rezerwacje API są chwilowo wstrzymane podczas weryfikacji płatności.",code:"API_PAYMENT_FLOW_PAUSED"},503);
+      // Premtimi only: with public sales closed, the server-named owner admin
+      // may book in the LIVE environment (controlled booking). Off by default.
+      let premtimiControlled = false;
+      if (isPremtimiBooking && car.partner.api_enabled !== true) {
+        const { premtimiControlledAccess } = await import("../_shared/premtimi-controlled-access.mjs");
+        premtimiControlled = (await premtimiControlledAccess(admin, user.id)).canBook === true;
+      }
       if (
-        car.partner.api_enabled !== true
+        (car.partner.api_enabled !== true && !premtimiControlled)
         || !isUuid(body.api_quote_id)
       ) {
         return jsonResponse(
@@ -1340,7 +1349,7 @@ serve(async (req) => {
     const currency = safeCurrency(
       apiQuoteCurrency || car.partner.currency || "EUR",
     );
-    const rate = await exchangeRate(currency, car.partner.api_provider === "arvent_kolaycar");
+    const rate = await exchangeRate(currency, isPremtimiBooking || car.partner.api_provider === "arvent_kolaycar");
     let onlinePaymentPln = apiOnlinePaymentPln(commission, rate, discountPercent);
 
     if (
@@ -1462,6 +1471,24 @@ serve(async (req) => {
       const raw=quoteClaim?.row.raw_response;
       pricingItemsSnapshot=assertApiOptionsQuote(raw,body,user.id,
         [mainDriverAge,...(additionalDriverAge!==null?[additionalDriverAge]:[])]);
+      if (isPremtimiBooking) {
+        const {buildAcceptedRequest}=await import("../_shared/premtimi-fulfillment.mjs");
+        if (!pricingItemsSnapshot || !quoteClaim || !isRecord(raw) || !isRecord(raw.premtimi)) throw quoteChanged();
+        try {
+          buildAcceptedRequest(raw.premtimi,{name:mainDriverName,email:user.email,phone:profilePhone,
+            birth:body.premtimi_birth_date,licence:mainDriverLicenseSince,additional:additionalDriverName},
+            "R24-SBX-VALIDATE",pricingItemsSnapshot.partner_cents/100);
+        } catch {
+          throw new BookingOptionsError("PREMTIMI_DRIVER_OR_QUOTE_INVALID",
+            "Sprawdź datę urodzenia, dane kierowcy i aktualną cenę.",
+            "Check the date of birth, driver details and current price.",400);
+        }
+        // Store DOB only in the claimed, server-only quote. The form never sees other customers' details.
+        const saved=await admin.from("api_quotes").update({raw_response:{...raw,
+          premtimi:{...raw.premtimi,birth:body.premtimi_birth_date}}}).eq("id",quoteClaim.row.id)
+          .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
+        if(saved.error || !saved.data) throw quoteChanged();
+      }
       if(isArventBooking && pricingItemsSnapshot) {
         const accepted=raw?.ride24_options?.arvent_extra;
         // Arvent selected quotes must have a supplier-bound extras breakdown
@@ -1560,7 +1587,7 @@ serve(async (req) => {
       client_email: cleanText(user.email, 254),
       main_driver_name: mainDriverName,
       main_driver_age: mainDriverAge,
-      ...(isArventBooking || localMinLicenseYears > 0 ? { main_driver_license_since: mainDriverLicenseSince } : {}),
+      ...(isPremtimiBooking || isArventBooking || localMinLicenseYears > 0 ? { main_driver_license_since: mainDriverLicenseSince } : {}),
       ...((car.partner.provider_type === "local" || (isArventBooking && additionalDriverId)) && savedAdditionalDriverLicenseSince
         ? { additional_driver_license_since: savedAdditionalDriverLicenseSince } : {}),
       ...(localMinLicenseYears > 0 ? { min_license_years_snapshot: localMinLicenseYears } : {}),

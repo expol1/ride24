@@ -1,0 +1,28 @@
+project_id = "ride24-partner-e2e"
+[api]
+port = 58321
+[db]
+port = 58322
+shadow_port = 58320
+major_version = 17
+[db.seed]
+enabled = false
+[studio]
+enabled = false
+[inbucket]
+enabled = true
+port = 58324
+[auth]
+site_url = "http://127.0.0.1:58321"
+[auth.email]
+enable_confirmations = true
+[analytics]
+enabled = false
+[edge_runtime]
+inspector_port = 58383
+[functions.premtimi-sandbox-webhook]
+verify_jwt = false
+[edge_runtime.secrets]
+RIDE24_INTERNAL_SECRET = "env(RIDE24_E2E_INTERNAL)"
+[functions.generate-voucher]
+verify_jwt = true

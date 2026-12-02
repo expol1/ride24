@@ -18,7 +18,26 @@ function arventPaymentApproved():boolean {
    &&Deno.env.get('ARVENT_KOLAYCAR_WRITE_ALLOWED')==='true'
    &&Deno.env.get('ARVENT_STRIPE_FIRST_APPROVED')==='true';
 }
-export function hasPaidFulfillmentAdapter(provider:unknown) {
+const PREMTIMI_ID='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
+const PREMTIMI_PROVIDERS=['premtimi_sandbox','premtimi_live'];
+const env=(k:string)=>typeof Deno!=='undefined'?Deno.env.get(k):undefined;
+// Coarse gate for the checkout entry point. The exact environment, its key,
+// pinned host and controlled-booking allow-list are enforced per booking below.
+function premtimiPaymentPossible() {
+ const stripe=env('STRIPE_SECRET_KEY')||'';
+ return (env('PREMTIMI_SANDBOX_CHECKOUT_ENABLED')==='true'&&/^sk_test_/.test(stripe))
+   ||(env('PREMTIMI_LIVE_FULFILLMENT_APPROVED')==='true'&&/^sk_live_/.test(stripe));
+}
+async function premtimiOperations(credentials:any,booking?:any,prepared?:any) {
+ const ops=await import('./premtimi-fulfillment.mjs');
+ const gates=await import('./premtimi-environment.mjs');
+ const {api,environment}=ops.clientFor(credentials,env);
+ if(prepared) gates.assertPreparedEnvironment(prepared,environment);
+ if(!gates.premtimiFulfillmentAllowed(environment,booking,env)) fail('ADAPTER_NOT_READY');
+ return {api,ops,environment};
+}
+export function hasPaidFulfillmentAdapter(provider:unknown,partnerId?:unknown) {
+ if(partnerId===PREMTIMI_ID) return premtimiPaymentPossible();
  return (provider==='kayfleet'&&kayfleetPaymentApproved())
   ||provider==='renteon_aggregator'
   ||(provider==='arvent_kolaycar'&&arventPaymentApproved())
@@ -39,6 +58,14 @@ function servicesContract(model:any) {
    price:s.ServicePrice})).sort((a:any,b:any)=>a.id-b.id);
 }
 export async function revalidatePaidProvider(credentials:any,booking:any,quote:any) {
+ if(booking.partner_id===PREMTIMI_ID) {
+   const {api,ops,environment}=await premtimiOperations(credentials,booking);
+   try {return await ops.preparePremtimi(api,booking,quote,environment);}
+   catch(e) {
+     if(e instanceof Error && ['ACCEPTED_QUOTE_MISMATCH','PREMTIMI_PRICE_CHANGED','PREMTIMI_SANDBOX_TEST_DRIVER_REQUIRED'].includes(e.message)) fail(e.message);
+     throw e;
+   }
+ }
  if(!hasPaidFulfillmentAdapter(booking.partners.api_provider))fail('ADAPTER_NOT_READY');
  if(booking.partners.api_provider==='kayfleet')
   return revalidatePaidKayfleet(credentials,booking,quote);
@@ -211,6 +238,15 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
  };
 }
 export async function createPaidProvider(credentials:any,input:any) {
+ if(PREMTIMI_PROVIDERS.includes(input?.provider)) {
+   const {api,ops}=await premtimiOperations(credentials,{client_id:input.ride24_client_id},input);
+   try {return ops.receipt((await api.create(input.request)).data,input.request);}
+   catch(e) {
+     if(e && typeof e==='object' && 'status' in e && e.status===409 && 'reason' in e && ['price_changed','not_available','too_late'].includes(String(e.reason)))
+       return {status:'rejected',definitive_rejection:true,supplier_reason:e.reason};
+     throw e;
+   }
+ }
  if(input?.provider==='kayfleet') return createPaidKayfleet(credentials,input);
  if(input?.provider==='caravel')return createPaidCaravel(credentials,input);
  if(input?.provider==='arvent_kolaycar'){
@@ -233,6 +269,14 @@ export async function cancelPaidProviderAfterTimeout(credentials:any,reference:s
  return arventCancelBooking(credentials,reference,{reason:'Ride24: not approved within the agreed time limit'},prepared.ride24_booking_id);
 }
 export async function readPaidProviderStatus(credentials:any,reference:string,prepared:any) {
+ if(PREMTIMI_PROVIDERS.includes(prepared?.provider)) {
+   // Reads continue for in-flight bookings even after new sales are closed.
+   const ops=await import('./premtimi-fulfillment.mjs');
+   const gates=await import('./premtimi-environment.mjs');
+   const {api,environment}=ops.clientFor(credentials,env);
+   gates.assertPreparedEnvironment(prepared,environment);
+   return ops.receipt((await api.booking(reference)).data,prepared.request);
+ }
  if(prepared?.provider==='kayfleet')return readPaidKayfleetStatus(credentials,reference,prepared);
  if(prepared?.provider==='caravel')return readPaidCaravelStatus(credentials,reference,prepared);
  if(prepared?.provider==='arvent_kolaycar'){

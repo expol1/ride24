@@ -104,3 +104,19 @@ test('generate-voucher wires the notice after pricing pages and before saving',a
   assert.ok(pricingAt>0&&noticeAt>pricingAt&&saveAt>noticeAt);
   assert.doesNotMatch(src,/country[^\n]*Oman|Oman[^\n]*country/i,'never keyed by country');
 });
+
+test('Premtimi voucher renders both languages after the price summary',async()=>{
+  const {pdfDoc,before,drawn}=await render('510e5ce5-60e7-4c51-82d5-0308bcf9b446',{withPricing:true});
+  const text=pageText(drawn,before).join(' ');
+  assert.match(text,/Tyres and interior damage are excluded/);
+  assert.match(text,/Ochrona nie obejmuje opon i wnętrza pojazdu/);
+  assert.match(text,/18–67/);
+  // Agreed place fees (1 Dec 2026): stated, already included, never charged separately.
+  assert.match(text,/Prishtina Airport pick-up costs EUR 10 and airport return EUR 10 \(EUR 20 for both\)/);
+  assert.match(text,/from 5 days the airport is free/);
+  assert.match(text,/already included in the rental price/);
+  assert.match(text,/na dworcu autobusowym są bezpłatne/);
+  assert.match(text,/obie czynności 20 EUR/);
+  assert.match(text,/od 5 dni lotnisko jest bezpłatne/);
+  assert.ok((await pdfDoc.save()).length>0);
+});

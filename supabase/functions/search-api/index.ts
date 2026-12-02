@@ -965,6 +965,37 @@ async function searchCaravelPartner(
   return output;
 }
 
+const PARTNER_LOCATION_SELECT = `
+        id,
+        partner_id,
+        external_id,
+        country,
+        region,
+        city,
+        location_name,
+        type,
+        active,
+        extra_fee,
+        extra_fee_amount,
+        return_fee_amount,
+        contact_required,
+        partners!inner(
+          id,
+          company_name,
+          provider_type,
+          api_provider,
+          api_enabled,
+          discount_percent,
+          currency,
+          min_driver_age,
+          max_driver_age,
+          min_rental_days,
+          active,
+          account_status,
+          min_booking_lead_hours
+        )
+      `;
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders(req) });
@@ -998,36 +1029,7 @@ serve(async (req) => {
 
     let query = admin
       .from("partner_locations")
-      .select(`
-        id,
-        partner_id,
-        external_id,
-        country,
-        region,
-        city,
-        location_name,
-        type,
-        active,
-        extra_fee,
-        extra_fee_amount,
-        return_fee_amount,
-        contact_required,
-        partners!inner(
-          id,
-          company_name,
-          provider_type,
-          api_provider,
-          api_enabled,
-          discount_percent,
-          currency,
-          min_driver_age,
-          max_driver_age,
-          min_rental_days,
-          active,
-          account_status,
-          min_booking_lead_hours
-        )
-      `)
+      .select(PARTNER_LOCATION_SELECT)
       .eq("active", true)
       .eq("partners.provider_type", "api")
       .eq("partners.api_enabled", true)
@@ -1040,7 +1042,30 @@ serve(async (req) => {
     );
     if (locationError) throw new Error("Nie udało się odczytać lokalizacji API");
 
-    const locations = ((rawLocations || []) as unknown[])
+    // Premtimi only: while its public sales are closed, the single
+    // server-named owner admin may see its offers (controlled LIVE booking).
+    // Off by default; nobody else, including anonymous users, gets this row set.
+    let controlledLocations: unknown[] = [];
+    if (Deno.env.get("PREMTIMI_CONTROLLED_ACCESS_ENABLED") === "true") {
+      const gate = await import("../_shared/premtimi-controlled-access.mjs");
+      if (gate.premtimiControlledModeConfigured()) {
+        const userId = await gate.verifiedUserId(admin, req);
+        if (userId && (await gate.premtimiControlledAccess(admin, userId)).allowed) {
+          let controlled = admin.from("partner_locations").select(PARTNER_LOCATION_SELECT)
+            .eq("active", true)
+            .eq("partner_id", "510e5ce5-60e7-4c51-82d5-0308bcf9b446")
+            .eq("partners.provider_type", "api")
+            .eq("partners.api_enabled", false)
+            .eq("partners.active", true)
+            .eq("partners.account_status", "active");
+          controlled = applyLocationFilter(controlled, pickupCriteria);
+          const { data, error } = await controlled.limit(MAX_LOCATION_ROWS);
+          if (!error) controlledLocations = data || [];
+        }
+      }
+    }
+
+    const locations = ([...controlledLocations, ...(rawLocations || [])] as unknown[])
       .map((row: unknown) => normalizeLocationRow(row))
       .filter((row): row is PartnerLocationRow => Boolean(row));
     if (!locations.length) {

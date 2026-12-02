@@ -74,7 +74,7 @@ serve(async (req) => {
         message:'Zaktualizuj aplikację Ride24 w Google Play, aby opłacić rezerwację Arvent.',
         message_en:'Update the Ride24 app from Google Play to pay for this Arvent booking.'}),{status:409,headers:cors(req)});
     if(isApi) {
-      if(!await apiPaymentEnabled(admin)||!hasPaidFulfillmentAdapter(booking.partners?.api_provider))
+      if(!await apiPaymentEnabled(admin)||!hasPaidFulfillmentAdapter(booking.partners?.api_provider,booking.partner_id))
         return new Response(JSON.stringify({error:'API_PAYMENT_FLOW_PAUSED'}),{status:503,headers:cors(req)});
       if(booking.cancelled_at||!booking.payment_deadline||Date.parse(booking.payment_deadline)<=Date.now())
         return new Response(JSON.stringify({error:'PAYMENT_DEADLINE_EXPIRED'}),{status:409,headers:cors(req)});
@@ -97,26 +97,37 @@ serve(async (req) => {
       const {data:w,error:we}=await admin.from('api_booking_workflows').select('paid_at,state').eq('booking_id',booking.id).maybeSingle();
       if(we||w?.paid_at||(w&&!['awaiting_payment'].includes(w.state)))
         return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
-      if(booking.partners?.api_provider==='arvent_kolaycar') {
+      const premtimi=booking.partner_id==='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
+      if(premtimi) {
+        // Public sales closed: only the server-named owner admin may pay (LIVE).
+        const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled').eq('id',booking.partner_id).maybeSingle();
+        let allowed=!salesError&&sales?.api_enabled===true;
+        if(!allowed&&!salesError) {
+          const {premtimiControlledAccess}=await import('../_shared/premtimi-controlled-access.mjs');
+          allowed=(await premtimiControlledAccess(admin,user.id)).canBook===true;
+        }
+        if(!allowed) return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
+      }
+      if(premtimi || booking.partners?.api_provider==='arvent_kolaycar') {
         // Bind the server-owned SIPP quote before returning even a reused Stripe URL.
         const {data:cart,error:cartError}=await admin.from('bookings')
           .select('*,partners!bookings_partner_id_fkey(api_provider,rental_terms_url,rental_rules_url)')
           .eq('id',booking.id).eq('client_id',user.id).maybeSingle();
         const {data:quote,error:quoteError}=await admin.from('api_quotes').select('*')
           .eq('id',booking.api_quote_id).eq('booking_id',booking.id).maybeSingle();
-        if(cartError||quoteError||!cart||cart.partners?.api_provider!=='arvent_kolaycar'||!quote
+        if(cartError||quoteError||!cart||(premtimi ? cart.partner_id!==booking.partner_id : cart.partners?.api_provider!=='arvent_kolaycar')||!quote
           ||!(Date.parse(quote.expires_at)>Date.now()))
           return new Response(JSON.stringify({error:'ACCEPTED_QUOTE_REQUIRED'}),{status:409,headers:cors(req)});
         try {
           const credentials=await loadPartnerCredentials(admin,cart.partner_id);
           const prepared=await revalidatePaidProvider(credentials,cart,quote);
-          await arventVerifyCheckout(credentials,prepared);
+          if(!premtimi) await arventVerifyCheckout(credentials,prepared);
         } catch (e) {
           // Expose only the stable internal reason code (no supplier payload or PII).
           const raw=e instanceof Error?e.message:'';
           const reason=/^(?:PARTNER_API_ERROR:)?([A-Z0-9_:]{3,80})$/.exec(raw)?.[1]||'UNKNOWN';
           console.error('create_checkout_session arvent verify failed',booking.id,reason);
-          return new Response(JSON.stringify({error:'ARVENT_QUOTE_UNVERIFIED',reason}),{status:409,headers:cors(req)});
+          return new Response(JSON.stringify({error:premtimi?'PREMTIMI_QUOTE_UNVERIFIED':'ARVENT_QUOTE_UNVERIFIED',reason}),{status:409,headers:cors(req)});
         }
       }
       if(booking.partners?.api_provider==='kayfleet') {

@@ -44,6 +44,23 @@ serve(async(req: Request)=>{
         }
       }
     }
+    if (partner.provider_type === 'api' && car.partner_id === '510e5ce5-60e7-4c51-82d5-0308bcf9b446') {
+      const {premtimiOptions}=await import('../_shared/premtimi-options.mjs');
+      // Public sales closed: only the server-named owner admin (controlled mode).
+      const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled').eq('id',car.partner_id).maybeSingle();
+      if(salesError||!sales) throw new Error('Wybrana grupa nie jest dostępna');
+      if(sales.api_enabled!==true) {
+        const {premtimiControlledAccess}=await import('../_shared/premtimi-controlled-access.mjs');
+        if(!(await premtimiControlledAccess(admin,user.id)).allowed) throw new Error('Wybrana grupa nie jest dostępna');
+      }
+      const {loadPartnerCredentials}=await import('../_shared/partner-api.ts');
+      const {clientFor}=await import('../_shared/premtimi-fulfillment.mjs');
+      // Same environment binding as search and checkout (sandbox or pinned LIVE).
+      const {premtimiAirportRoutesEnabled}=await import('../_shared/premtimi-environment.mjs');
+      const {api,environment}=clientFor(await loadPartnerCredentials(admin,car.partner_id),(k:string)=>Deno.env.get(k));
+      return jsonResponse(req,await premtimiOptions({admin,user,car,body,ages:driverAges,api,environment:environment.name,exchangeRate,
+        airportOneWay:premtimiAirportRoutesEnabled(environment.name)}));
+    }
     if(partner.provider_type==='api' && partner.api_provider==='arvent_kolaycar') {
       // Arvent-only supplier-priced selections. Do not change Renteon or local extras.
       // Preview accepts an original vehicle quote and selection codes, never a client price.

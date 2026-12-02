@@ -961,10 +961,30 @@ async function providerRequest<T>(
   return await partnerApiRequest<T>(credentials, path, options);
 }
 
+const PREMTIMI_ID = "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
+
+// Environment (sandbox or LIVE) is derived from server-owned configuration
+// only: partner row URL + api_settings + the matching Edge secret.
+async function premtimiBinding(credentials: PartnerApiCredentials) {
+  const { premtimiEnvironment } = await import("./premtimi-environment.mjs");
+  const { premtimiClient } = await import("./premtimi-sandbox.mjs");
+  const environment = premtimiEnvironment(credentials, (k: string) => Deno.env.get(k));
+  return { environment, api: premtimiClient(environment) };
+}
+async function premtimiClient(credentials: PartnerApiCredentials) {
+  return (await premtimiBinding(credentials)).api;
+}
+
 export async function testProviderConnection(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<void> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const { environment, api } = await premtimiBinding(credentials);
+    const { assertPremtimiIdentity } = await import("./premtimi-environment.mjs");
+    assertPremtimiIdentity(await api.ping(), environment);
+    return;
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetLocations } = await import("./kayfleet-adapter.ts");
@@ -993,6 +1013,10 @@ export async function fetchProviderLocations(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<ApiLocation[]> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const { domesticLocations } = await import("./premtimi-catalog.mjs");
+    return domesticLocations((await (await premtimiClient(credentials)).locations()).data);
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetLocations } = await import("./kayfleet-adapter.ts");
@@ -1028,6 +1052,10 @@ export async function fetchProviderGroups(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<ApiVehicleGroup[]> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const { modelGroups } = await import("./premtimi-catalog.mjs");
+    return modelGroups((await (await premtimiClient(credentials)).vehicles()).data);
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetGroups } = await import("./kayfleet-adapter.ts");
@@ -1063,6 +1091,18 @@ export async function searchProvider(
   credentials: PartnerApiCredentials,
   input: ProviderSearchInput,
 ): Promise<ApiVehicleGroup[]> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const {api: client, environment} = await premtimiBinding(credentials);
+    const {premtimiAirportRoutesEnabled} = await import("./premtimi-environment.mjs");
+    const { allowedPremtimiRoute, modelGroups, shopTime } = await import("./premtimi-catalog.mjs");
+    if (!allowedPremtimiRoute((await client.locations()).data, input.pickup_location_id, input.dropoff_location_id,
+      { airportOneWay: premtimiAirportRoutesEnabled(environment.name) })) return [];
+    const query = {pickup_at:shopTime(input.pickup_date,input.pickup_time),
+      return_at:shopTime(input.return_date,input.return_time),pickup_location:Number(input.pickup_location_id),
+      return_location:Number(input.dropoff_location_id),border:"none"};
+    const [catalogue, quote] = await Promise.all([client.vehicles(),client.offers(query)]);
+    return modelGroups(catalogue.data,quote.data,environment.name);
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetSearch } = await import("./kayfleet-adapter.ts");
@@ -1163,6 +1203,9 @@ export async function createProviderBooking(
   credentials: PartnerApiCredentials,
   input: ProviderBookingInput,
 ): Promise<Record<string, unknown>> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetCreateBooking } = await import("./kayfleet-adapter.ts");
@@ -1376,6 +1419,10 @@ export async function getProviderBookingStatus(
   credentials: PartnerApiCredentials,
   externalReference: string,
 ): Promise<Record<string, unknown>> {
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const row=(await (await premtimiClient(credentials)).booking(externalReference)).data;
+    return {reference:row.reference,status:row.status,status_updated_at:row.changed_at};
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetBookingStatus } = await import("./kayfleet-adapter.ts");
@@ -1423,6 +1470,14 @@ export async function cancelProviderBooking(
   // (search/booking use the Caravel adapters). Checked before safeProvider on purpose.
   if (String(providerValue || "").trim().toLowerCase() === "caravel")
     return await cancelCaravelBooking(credentials, externalReference, body);
+  if (credentials.partner_id === PREMTIMI_ID) {
+    const { environment, api } = await premtimiBinding(credentials);
+    const previous=(await api.booking(externalReference)).data;
+    if(previous.reference!==externalReference || !previous.partner_reference?.startsWith(environment.referencePrefix))
+      throw Error("PREMTIMI_REFERENCE_MISMATCH");
+    const row=(await api.cancel(externalReference)).data;
+    return {reference:row.reference,status:row.status};
+  }
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetCancel } = await import("./kayfleet-adapter.ts");
