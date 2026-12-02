@@ -20,7 +20,10 @@ if (dockerHost && !/^(unix|npipe):/.test(dockerHost)) throw Error('A local Docke
 const context = execFileSync('docker', ['context', 'inspect'], {encoding:'utf8'});
 if (!/^(unix|npipe):/.test(JSON.parse(context)[0].Endpoints.docker.Host)) throw Error('Select local Docker');
 execFileSync('docker', ['info'], {stdio:'ignore'});
-execFileSync('supabase', ['--version'], {stdio:'ignore'});
+const cliVersion = execFileSync('supabase', ['--version'], {encoding:'utf8'}).trim().split('.').map(Number);
+// CLI 2.75 bundles an edge runtime whose fontkit subsetting fails (voucher 502).
+// CLI 3.x replaced the [inbucket] config used here. Verified range: 2.122.x.
+if (cliVersion[0] !== 2 || cliVersion[1] < 122) throw Error('Supabase CLI 2.122.1 or a newer 2.x release is required');
 const work = await mkdtemp(join(tmpdir(), 'ride24-e2e-'));
 const local = join(work, 'supabase');
 const secret = randomUUID();
@@ -102,6 +105,17 @@ try {
   const key = parseEnv(env).RIDE24_E2E_STRIPE_TEST_KEY || process.env.RIDE24_E2E_STRIPE_TEST_KEY;
   if (key) await stripeSmoke(key);
   else console.log('SKIP external Stripe TEST (no test key)');
+} catch(error) {
+  if(started) {
+    // Redacted Edge runtime tail for diagnosis; never prints keys or tokens.
+    const {spawnSync}=await import('node:child_process');
+    const logs=spawnSync('docker',['logs','--tail','200','supabase_edge_runtime_'+project],{encoding:'utf8'});
+    const lines=(String(logs.stdout)+String(logs.stderr)).split('\n')
+      .filter(l=>/error|uncaught|^\s+at /i.test(l))
+      .filter(l=>!/bearer|authorization|apikey|password|token|secret|eyJ[A-Za-z0-9_-]+\.|sk_(?:live|test)_/i.test(l));
+    for(const l of lines.slice(-30)) console.error('Edge:',l.slice(0,320));
+  }
+  throw error;
 } finally {
   if(started) cli('stop','--no-backup');
   await rm(work,{recursive:true,force:true});

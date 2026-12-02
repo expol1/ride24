@@ -146,6 +146,18 @@ What is covered instead: real supplier calls (16/16, 30 Nov), real city offers i
 
 **Quote and rollback review.** Search and accepted quotes now carry their server-selected Premtimi environment through options and payment revalidation. Quotes issued before the marker existed are accepted only in sandbox. A switch of environment invalidates a prior quote even when the offer and price match. Prepared workflows retain their environment-specific reference checks. Targeted tests cover direction changes, pre-marker quotes and environment-scoped airport approval.
 
+## Continuation on 2 December 2026 (Claude, after the ChatGPT Work hand-over)
+
+Branch head at start: fe853c3, already containing main a177baf (#216, #217); no rebase needed. Partner row: `api_enabled=false`, `api_status=draft`, `active=true`, `api_settings=null`, 0 Ride24 bookings.
+
+| Check | Observation |
+| --- | --- |
+| Supplier reads (07:02 UTC, pg_net 345102, HTTP 200) | Direct GET and changed_since agree: 0002 `picked_up` (return 27 Dec 11:00 CET, EUR 93.98), 0003 `rejected`, 0004 `expired`. No supplier write. No new webhook since event 3; partner has not yet corrected 0002 to `confirmed`. |
+| Sandbox catalogue (pg_net 345103, HTTP 200) | 17 models. Extras still list `return_to_a_different_location` EUR 10, so **the agreed airport place-fee tariff is not yet live in sandbox**. Deployed certification function has no `place-fee-audit` action (pg_net 345104 → 400); not deployed, because the audit would fail on the old tariff. Airport one-way stays closed. |
+| Local E2E in CI | `Partner local E2E` had failed since cb6b4ce: `generate-voucher` 502. Redacted Edge log: `RangeError: "value" argument is out of bounds` in `@pdf-lib/fontkit` subset encoding inside the CLI 2.75 edge runtime. The same `createVoucherPdf` code under Deno 2.9 (npm imports) produced a 78,625-byte PDF with the repository fonts, and the Node voucher-notice suite passed 16/16, so the defect is in the old local runtime, not Ride24 code. With CLI 2.122.1 the whole suite passed on a scratch branch: payment replay/dispatch, signed webhook + replay + poll convergence, Mailpit Auth e-mail, unpaid voucher blocked, confirmed PDF in private Storage, one queued e-mail after replay. Workflow and runner now pin/require 2.122.x. |
+| Regression (this Linux session) | Same Node globs on main a177baf and on this branch: identical failing set except two Premtimi suites that only lacked `@electric-sql/pglite` here; with it, all Premtimi suites 41 pass, 1 pending (place-fee audit). Remaining local failures are missing PostgreSQL/jsdom/typescript in this session and reproduce on main. Authoritative regression is GitHub Actions. |
+| Android 1.0.31 | Source is not in this repository. No server change in this session touches shared contracts; no Android change is needed. |
+
 ## Owner test scenario (isolated environment, before LIVE)
 
 Pre-requisites: the free local Supabase stack on the owner’s Docker host, with its own Auth, Postgres, Storage and mail capture with this branch deployed, a synthetic Premtimi partner enabled only in the local database, `PREMTIMI_SANDBOX_API_KEY`, a Stripe TEST `STRIPE_SECRET_KEY` and webhook secret, `PREMTIMI_SANDBOX_CHECKOUT_ENABLED=true`, a synthetic account ending in `@example.invalid` with mail captured by a local SMTP mailbox, saved driver licence date, and a test build of the WWW client and Android app pointing at that environment.
@@ -209,10 +221,14 @@ Only after: partner items 2–4, a passed isolated E2E (scenario above), owner a
 ### Reusable local partner E2E
 
 From a checkout of this branch on Windows, start Docker Desktop (Linux containers).
-Install Node 24 and Supabase CLI on PATH. From the repository directory run:
+Install Node 24 and **Supabase CLI 2.122.1 or a newer 2.x** on PATH (CLI 2.75 ships an
+edge runtime whose fontkit subsetting crashes the voucher function with HTTP 502; CLI 3.x
+rejects the `[inbucket]` config). The runner checks the version. From the repository directory run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\partner-e2e\run.ps1
+# optional Stripe TEST smoke; key asked without echo, kept only in process memory:
+powershell -ExecutionPolicy Bypass -File .\tests\partner-e2e\run.ps1 -StripeTest
 ```
 
 Linux/macOS: `node tests/partner-e2e/run.mjs`. The first run downloads the CLI's
