@@ -205,3 +205,31 @@ Only after: partner items 2–4, a passed isolated E2E (scenario above), owner a
 3. Only when no LIVE workflow remains, return `api_url` to the sandbox URL and `premtimi_environment` to `sandbox`. Any workflow from the other environment then stops with `PREMTIMI_ENVIRONMENT_SWITCHED` (manual review) instead of reaching the wrong supplier.
 4. Compare pending and paid bookings individually with supplier status and Stripe before any cancellation or refund. Never replay a supplier create to resolve an uncertain response.
 5. If a shared function must be rolled back, redeploy its recorded revision after checking later deployments for other partners; verify existing partners and in-flight Premtimi reservations afterwards.
+
+### Reusable local partner E2E
+
+From a checkout of this branch on Windows, start Docker Desktop (Linux containers).
+Install Node 24 and Supabase CLI on PATH. From the repository directory run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\partner-e2e\run.ps1
+```
+
+Linux/macOS: `node tests/partner-e2e/run.mjs`. The first run downloads the CLI's
+local container images. Keep ports 58320–58324 and 58383 available. Each run
+uses a new temporary project ID and removes its own containers and volumes.
+Only the payment fixture schema, the existing payment migration, sandbox
+SQL and Premtimi webhook are copied. The suite needs no hosted Supabase
+project, production dump, customer records or supplier credentials.
+
+The suite checks a synthetic payment replay and single dispatch in PostgreSQL,
+signature rejection, valid and duplicate webhook delivery over HTTP, convergence
+with the polling observation RPC, and actual local Auth email delivery to Mailpit.
+The fixture calls the verified-payment RPC directly. It does not exercise Stripe
+Checkout, a supplier order, the Ride24 voucher email or device PUSH.
+
+Optional separate Stripe TEST smoke: copy `tests/partner-e2e/.env.example` to
+`tests/partner-e2e/.env` and set a dedicated test key. The runner creates a
+PLN 5 test PaymentIntent, issues a refund, replays the refund with the same
+idempotency key and verifies its amount and final state. The workflow runs
+without Stripe credentials on a standard public-repository GitHub runner.
