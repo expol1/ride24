@@ -31,6 +31,10 @@ import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
 //  * status types other than new_booking are opt-in (PARTNER_PUSH_STATUS_TYPES)
 //    until the partner app is accepted for them.
 // Message format for new_booking is unchanged (data-only, same keys + extras).
+// v22 (prepared 2026-12-02, NOT deployed): PARTNER_PUSH_STATUS_TEST_PARTNERS
+// enables the status types for listed test partners only; PUSH_TEST_ALLOWLIST
+// lets sandbox bookings of an allowlisted test partner through. Both default
+// to empty = exactly v21 behaviour.
 
 type JsonRecord = Record<string, unknown>;
 // deno-lint-ignore no-explicit-any
@@ -234,9 +238,12 @@ Deno.serve(async (req) => {
   };
 
   try {
-    if (!partnerTypeEnabled(type, Deno.env.get("PARTNER_PUSH_STATUS_TYPES") ?? "")) return await skip("TYPE_DISABLED");
+    if (!partnerTypeEnabled(type, Deno.env.get("PARTNER_PUSH_STATUS_TYPES") ?? "", {
+      partnerId,
+      testPartnerIds: Deno.env.get("PARTNER_PUSH_STATUS_TEST_PARTNERS") ?? "",
+    })) return await skip("TYPE_DISABLED");
 
-    const fresh = partnerFreshness(type, booking, { partnerId });
+    const fresh = partnerFreshness(type, booking, { partnerId, testAllowlist: Deno.env.get("PUSH_TEST_ALLOWLIST") ?? "" });
     if (!fresh.ok || !booking) return await skip(fresh.reason ?? "BOOKING_NOT_FOUND");
     const ttl = fresh.ttl;
 

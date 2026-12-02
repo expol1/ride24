@@ -1,0 +1,238 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index b060e65..5538ce8 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -29,8 +29,8 @@ android {
+         applicationId = "pl.ride24.partner"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 10
+-        versionName = "1.0.9"
++        versionCode = 11
++        versionName = "1.0.10"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+ 
+diff --git a/app/src/main/java/pl/ride24/partner/MainActivity.kt b/app/src/main/java/pl/ride24/partner/MainActivity.kt
+index 6546035..e153fb3 100644
+--- a/app/src/main/java/pl/ride24/partner/MainActivity.kt
++++ b/app/src/main/java/pl/ride24/partner/MainActivity.kt
+@@ -45,7 +45,14 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun consumePushIntent(intent: Intent?) {
+         if (intent?.action != PushNotifications.ACTION_OPEN_BOOKING) return
+-        val bookingId = intent.getStringExtra(PushNotifications.EXTRA_BOOKING_ID)
++        // 1.0.10: reopening from Recents must not jump to an old booking again.
++        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
++            intent.action = null
++            return
++        }
++        val bookingId = pl.ride24.partner.push.PartnerPushPolicy.safeBookingId(
++            intent.getStringExtra(PushNotifications.EXTRA_BOOKING_ID)
++        )
+         viewModel.handlePushBooking(bookingId)
+         intent.action = null
+     }
+diff --git a/app/src/main/java/pl/ride24/partner/MainViewModel.kt b/app/src/main/java/pl/ride24/partner/MainViewModel.kt
+index 59d1cd0..96c9aff 100644
+--- a/app/src/main/java/pl/ride24/partner/MainViewModel.kt
++++ b/app/src/main/java/pl/ride24/partner/MainViewModel.kt
+@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.withTimeout
+ import pl.ride24.partner.PartnerLanguage
+ import pl.ride24.partner.data.AppNotification
+ import pl.ride24.partner.data.Booking
+@@ -155,12 +156,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         viewModelScope.launch {
+             runCatching {
+                 if (FirebaseBootstrap.configured) {
+-                    val token = FirebaseMessaging.getInstance().token.awaitCompat()
+-                    if (!token.isNullOrBlank()) api.unregisterDevice(token)
++                    // 1.0.10: bounded, so an offline logout is never stuck here.
++                    withTimeout(8_000) {
++                        val token = FirebaseMessaging.getInstance().token.awaitCompat()
++                        if (!token.isNullOrBlank()) api.unregisterDevice(token)
++                    }
+                 }
+             }
+             runCatching { api.logout() }
+-                .onSuccess { _state.value = UiState(splashVisible = false, restoringSession = false) }
++                .onSuccess {
++                    _state.value = UiState(splashVisible = false, restoringSession = false)
++                    // 1.0.10: remove the previous account's banners and invalidate the FCM
++                    // token (best effort; even if this fails offline, the messaging service
++                    // shows nothing while no partner is signed in).
++                    runCatching { androidx.core.app.NotificationManagerCompat.from(getApplication<Application>()).cancelAll() }
++                    if (FirebaseBootstrap.configured) runCatching { FirebaseMessaging.getInstance().deleteToken() }
++                }
+                 .onFailure { e -> _state.update { it.copy(loading = false, message = e.message) } }
+         }
+     }
+@@ -329,6 +340,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         else viewModelScope.launch {
+             refreshData(false)
+             if (_state.value.bookings.any { it.id == bookingId }) openBooking(bookingId)
++            // 1.0.10: booking not (or no longer) visible to this partner -> fresh bookings list.
++            else selectTab(AppTab.BOOKINGS)
+         }
+     }
+ 
+diff --git a/app/src/main/java/pl/ride24/partner/data/SecureSessionStore.kt b/app/src/main/java/pl/ride24/partner/data/SecureSessionStore.kt
+index a87099f..d8a2681 100644
+--- a/app/src/main/java/pl/ride24/partner/data/SecureSessionStore.kt
++++ b/app/src/main/java/pl/ride24/partner/data/SecureSessionStore.kt
+@@ -36,6 +36,9 @@ class SecureSessionStore(context: Context) : SessionStore {
+         if (!saved) throw java.io.IOException("Unable to persist secure login")
+     }
+ 
++    /** 1.0.10: cheap check (no decryption) used by the FCM service to drop pushes after logout. */
++    fun hasStoredSession(): Boolean = synchronized(storageLock) { prefs.contains("payload") }
++
+     override fun load(): Session? = synchronized(storageLock) {
+         val ivText = prefs.getString("iv", null) ?: return@synchronized null
+         val payloadText = prefs.getString("payload", null) ?: return@synchronized null
+diff --git a/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt b/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt
+new file mode 100644
+index 0000000..46b8793
+--- /dev/null
++++ b/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt
+@@ -0,0 +1,45 @@
++package pl.ride24.partner.push
++
++import java.time.Instant
++import java.time.OffsetDateTime
++
++/**
++ * 1.0.10 — pure push rules of the partner app (unit-tested, no Android types).
++ * partner-push v21 sends data-only messages, so every message (foreground and
++ * background, unless the app was force-stopped) reaches onMessageReceived and
++ * these rules decide whether a banner is shown.
++ */
++object PartnerPushPolicy {
++    val KNOWN_TYPES: Set<String> = setOf("new_booking", "paid", "cancelled", "expired", "payment_expired")
++
++    private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
++
++    fun safeBookingId(raw: String?): String? = raw?.trim()?.takeIf { UUID.matches(it) }?.lowercase()
++
++    /**
++     * @return null when the banner may be shown, otherwise the reason to drop it.
++     */
++    fun dropReason(
++        type: String?,
++        bookingId: String?,
++        responseDeadline: String?,
++        loggedIn: Boolean,
++        now: Instant = Instant.now()
++    ): String? {
++        if (!loggedIn) return "LOGGED_OUT"           // logout offline: never show the previous account's bookings
++        if (type == null || type !in KNOWN_TYPES) return "UNKNOWN_TYPE"
++        if (safeBookingId(bookingId) == null) return "INVALID_BOOKING"
++        if (type == "new_booking" && deadlinePassed(responseDeadline, now)) return "RESPONSE_DEADLINE_PASSED"
++        return null
++    }
++
++    internal fun deadlinePassed(raw: String?, now: Instant): Boolean {
++        val value = raw?.trim().orEmpty()
++        if (value.isEmpty()) return false
++        val iso = value.replace(' ', 'T').let { if (Regex("[+-]\\d{2}$").containsMatchIn(it)) "$it:00" else it }
++        val deadline = runCatching { Instant.parse(value) }
++            .recoverCatching { OffsetDateTime.parse(iso).toInstant() }
++            .getOrNull() ?: return false
++        return !deadline.isAfter(now)
++    }
++}
+diff --git a/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt b/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt
+index dd7f870..dc18621 100644
+--- a/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt
++++ b/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt
+@@ -22,6 +22,8 @@ class Ride24MessagingService : FirebaseMessagingService() {
+ 
+     override fun onNewToken(token: String) {
+         super.onNewToken(token)
++        // 1.0.10: a token refreshed while signed out is registered at the next login instead.
++        if (!hasSession()) return
+         scope.launch {
+             runCatching { AppGraph.api.registerDevice(token, PartnerLanguage.activeTag(this@Ride24MessagingService)) }
+         }
+@@ -30,13 +32,21 @@ class Ride24MessagingService : FirebaseMessagingService() {
+     override fun onMessageReceived(message: RemoteMessage) {
+         super.onMessageReceived(message)
+         val data = message.data
+-        PushEventBus.emit(data["booking_id"])
++        val type = data["type"]
++        val bookingId = PartnerPushPolicy.safeBookingId(data["booking_id"])
++        // 1.0.10: nothing after logout (even if the unregister call failed offline),
++        // no unknown types, no malformed ids, no booking request past its response deadline.
++        if (PartnerPushPolicy.dropReason(type, bookingId, data["response_deadline"], hasSession()) != null) return
++        PushEventBus.emit(bookingId)
+         PushNotifications.show(
+             context = this,
+-            type = data["type"].orEmpty(),
+-            bookingId = data["booking_id"],
++            type = type.orEmpty(),
++            bookingId = bookingId,
+             reservationCode = data["reservation_code"],
+             pickupLocation = data["pickup_location"]
+         )
+     }
++
++    private fun hasSession(): Boolean =
++        runCatching { AppGraph.sessionStore.hasStoredSession() }.getOrDefault(false)
+ }
+diff --git a/app/src/test/java/pl/ride24/partner/push/PartnerPushPolicyTest.kt b/app/src/test/java/pl/ride24/partner/push/PartnerPushPolicyTest.kt
+new file mode 100644
+index 0000000..5b459f4
+--- /dev/null
++++ b/app/src/test/java/pl/ride24/partner/push/PartnerPushPolicyTest.kt
+@@ -0,0 +1,47 @@
++package pl.ride24.partner.push
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++import java.time.Instant
++
++class PartnerPushPolicyTest {
++    private val id = "b2946bd3-c586-4ce5-ab11-d8f3a5a5f9f1"
++    private val now = Instant.parse("2026-12-02T16:00:00Z")
++
++    @Test fun validNewBookingIsShown() {
++        assertNull(PartnerPushPolicy.dropReason("new_booking", id, "2026-12-02T18:00:00Z", loggedIn = true, now = now))
++        assertNull(PartnerPushPolicy.dropReason("new_booking", id, "", loggedIn = true, now = now))
++    }
++
++    @Test fun statusTypesAreRenderedWhenEnabledOnServer() {
++        for (t in listOf("paid", "cancelled", "expired", "payment_expired")) {
++            assertNull(t, PartnerPushPolicy.dropReason(t, id, null, loggedIn = true, now = now))
++        }
++    }
++
++    @Test fun nothingIsShownAfterLogout() {
++        assertEquals("LOGGED_OUT", PartnerPushPolicy.dropReason("new_booking", id, null, loggedIn = false, now = now))
++    }
++
++    @Test fun expiredRequestIsDropped() {
++        assertEquals("RESPONSE_DEADLINE_PASSED",
++            PartnerPushPolicy.dropReason("new_booking", id, "2026-12-02T15:59:00Z", loggedIn = true, now = now))
++        assertEquals("RESPONSE_DEADLINE_PASSED",
++            PartnerPushPolicy.dropReason("new_booking", id, "2026-12-02 15:00:00+00", loggedIn = true, now = now))
++        // a deadline does not apply to status notifications
++        assertNull(PartnerPushPolicy.dropReason("paid", id, "2026-12-02T15:59:00Z", loggedIn = true, now = now))
++    }
++
++    @Test fun unknownTypesAndMalformedIdsAreDropped() {
++        assertEquals("UNKNOWN_TYPE", PartnerPushPolicy.dropReason("payment_required", id, null, true, now))
++        assertEquals("UNKNOWN_TYPE", PartnerPushPolicy.dropReason(null, id, null, true, now))
++        assertEquals("INVALID_BOOKING", PartnerPushPolicy.dropReason("new_booking", "x", null, true, now))
++        assertEquals("INVALID_BOOKING", PartnerPushPolicy.dropReason("new_booking", null, null, true, now))
++    }
++
++    @Test fun safeBookingIdNormalises() {
++        assertEquals(id, PartnerPushPolicy.safeBookingId(" ${id.uppercase()} "))
++        assertNull(PartnerPushPolicy.safeBookingId("$id/x"))
++    }
++}

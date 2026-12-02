@@ -7,6 +7,8 @@ import {
   FCM_REQUEST_TIMEOUT_MS,
   clientFreshness,
   collapseKey,
+  confirmationEligible,
+  confirmedScopeAllows,
   deepLinkData,
   deliveryStatus,
   isSandboxBooking,
@@ -15,6 +17,13 @@ import {
 } from "../_shared/push-delivery.mjs";
 import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
 
+// client-push v27 — Ride24 client app notifications.
+// v27 vs v26 (prepared 2026-12-02, NOT deployed): booking_confirmed for
+// partners other than FAST behind CLIENT_CONFIRMED_SCOPE (default "" = FAST
+// only, i.e. v26 behaviour); PUSH_TEST_ALLOWLIST lets sandbox bookings of
+// allowlisted TEST partner+client accounts through (default empty = blocked).
+// The FAST/KayFleet verification below is unchanged.
+//
 // client-push v26 — Ride24 client app notifications.
 // v26 vs v25: delivery-time freshness for every type (status, owner, payment
 // deadline), deadline-bound TTL, at-most-once delivery (push_deliveries),
@@ -122,7 +131,26 @@ Deno.serve(async (req) => {
     // Confirmation is restricted to the verified FAST Stripe-first workflow.
     // Re-check the booking and ready voucher at delivery; never notify a
     // cancelled or merely requested reservation as confirmed.
-    if (notification.type === "booking_confirmed") {
+    const testAllowlist = Deno.env.get("PUSH_TEST_ALLOWLIST") ?? "";
+    if (notification.type === "booking_confirmed" && booking.partner_id !== FAST_PARTNER_ID) {
+      const b = booking;
+      if (!confirmedScopeAllows(String(b.partner_id ?? ""), Deno.env.get("CLIENT_CONFIRMED_SCOPE") ?? "", FAST_PARTNER_ID)) {
+        return await skip("CONFIRMED_SCOPE");
+      }
+      const { data: partner, error: pe } = await admin.from("partners")
+        .select("id,provider_type,api_enabled").eq("id", b.partner_id).maybeSingle<BookingRow>();
+      if (pe) throw pe;
+      const { data: w, error: we } = await admin.from("api_booking_workflows")
+        .select("state,paid_at,provider_reference,prepared_quote").eq("booking_id", b.id).maybeSingle<BookingRow>();
+      if (we) throw we;
+      const { data: voucher, error: ve } = await admin.from("vouchers")
+        .select("id").eq("booking_id", b.id).eq("status", "ready").not("pdf_path", "is", null).limit(1).maybeSingle();
+      if (ve) throw ve;
+      const eligible = confirmationEligible({
+        booking: b, workflow: w, partner, clientId: notification.client_id, voucherReady: !!voucher, testAllowlist,
+      });
+      if (!eligible.ok) return await skip(eligible.reason);
+    } else if (notification.type === "booking_confirmed") {
       const b = booking;
       if (b.client_id !== notification.client_id ||
           b.partner_id !== FAST_PARTNER_ID ||
@@ -142,7 +170,7 @@ Deno.serve(async (req) => {
 
     // Every type: the announced state must still be true now (owner, status,
     // payment deadline, sandbox). The TTL never outlives the state.
-    const fresh = clientFreshness(notification.type, booking, { clientId: notification.client_id });
+    const fresh = clientFreshness(notification.type, booking, { clientId: notification.client_id, testAllowlist });
     if (!fresh.ok) return await skip(fresh.reason);
     const ttl = fresh.ttl;
 
