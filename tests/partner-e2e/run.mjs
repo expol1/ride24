@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseEnv } from 'node:util';
 import { migrations } from './schema.mjs';
+import { voucher } from './voucher.mjs';
 import { stripeSmoke } from './stripe.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -22,7 +23,8 @@ execFileSync('docker', ['info'], {stdio:'ignore'});
 execFileSync('supabase', ['--version'], {stdio:'ignore'});
 const work = await mkdtemp(join(tmpdir(), 'ride24-e2e-'));
 const local = join(work, 'supabase');
-const cli = (...args) => execFileSync('supabase', args, {cwd:work, encoding:'utf8', stdio:['ignore','pipe','inherit']});
+const secret = randomUUID();
+const cli = (...args) => execFileSync('supabase', args, {cwd:work, env:{...process.env,RIDE24_E2E_INTERNAL:secret}, encoding:'utf8', stdio:['ignore','pipe','inherit']});
 const sql = input => execFileSync('docker', ['exec','-i','supabase_db_' + project,
   'psql','-X','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres','-Atq'],
   {input, encoding:'utf8'}).trim();
@@ -81,11 +83,17 @@ try {
   await cp(join(root,'supabase/functions/premtimi-sandbox-webhook'),join(functions,'premtimi-sandbox-webhook'),{recursive:true});
   await cp(join(root,'supabase/functions/_shared/premtimi-sandbox.mjs'),join(functions,'_shared/premtimi-sandbox.mjs'));
   await cp(join(root,'supabase/functions/_shared/premtimi-environment.mjs'),join(functions,'_shared/premtimi-environment.mjs'));
+  await cp(join(root,'supabase/functions/generate-voucher'),join(functions,'generate-voucher'),{recursive:true});
+  for (const name of ['ride24-security.ts','voucher-booking-items.mjs','caravel-voucher-pricing.mjs',
+    'partner-voucher-notices.mjs','caravel-voucher-confirmation-guard.mjs','voucher-supplier-reference.mjs']) {
+    await cp(join(root,'supabase/functions/_shared',name),join(functions,'_shared',name));
+  }
   started = true;
   cli('start');
   sql(await readFile(join(dir,'payment.sql'),'utf8'));
   console.log('PASS local payment recording, replay, dispatch claim and confirmation');
   await webhook();
+  await voucher({api,sql,root,secret,key:parseEnv(cli('status','-o','env')).SERVICE_ROLE_KEY});
   await mail();
   const env = await readFile(join(dir,'.env'),'utf8').catch(error=>{
     if(error.code==='ENOENT') return '';

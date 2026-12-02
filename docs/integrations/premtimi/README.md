@@ -219,14 +219,14 @@ Linux/macOS: `node tests/partner-e2e/run.mjs`. The first run downloads the CLI's
 local container images. Keep ports 58320–58324 and 58383 available. Each run
 uses a new temporary project ID and removes its own containers and volumes.
 Only the payment fixture schema, the existing payment migration, sandbox
-SQL and Premtimi webhook are copied. The suite needs no hosted Supabase
+SQL, Premtimi webhook and existing voucher function are copied. The suite needs no hosted Supabase
 project, production dump, customer records or supplier credentials.
 
 The suite checks a synthetic payment replay and single dispatch in PostgreSQL,
 signature rejection, valid and duplicate webhook delivery over HTTP, convergence
-with the polling observation RPC, and actual local Auth email delivery to Mailpit.
+with the polling observation RPC, PDF generation in private local Storage, a single queued booking email, and local Auth email delivery to Mailpit. The PDF uses local system fonts (Arial on Windows/macOS or DejaVu Sans on Linux).
 The fixture calls the verified-payment RPC directly. It does not exercise Stripe
-Checkout, a supplier order, the Ride24 voucher email or device PUSH.
+Checkout, a supplier order, delivery of the queued Ride24 voucher email or device PUSH.
 
 Optional separate Stripe TEST smoke: copy `tests/partner-e2e/.env.example` to
 `tests/partner-e2e/.env` and set a dedicated test key. The runner creates a
