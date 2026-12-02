@@ -102,6 +102,15 @@ try {
   const key = parseEnv(env).RIDE24_E2E_STRIPE_TEST_KEY || process.env.RIDE24_E2E_STRIPE_TEST_KEY;
   if (key) await stripeSmoke(key);
   else console.log('SKIP external Stripe TEST (no test key)');
+} catch(error) {
+  if(started) {
+    const {spawnSync}=await import('node:child_process');
+    const logs=spawnSync('docker',['logs','--tail','400','supabase_edge_runtime_'+project],{encoding:'utf8'});
+    const lines=(String(logs.stdout)+String(logs.stderr)).split('\n')
+      .filter(l=>!/bearer|authorization|apikey|password|token|secret|eyJ[A-Za-z0-9_-]+\.|sk_(?:live|test)_/i.test(l));
+    for(const l of lines.slice(-120)) console.error('EDGE|',l.slice(0,400));
+  }
+  throw error;
 } finally {
   if(started) cli('stop','--no-backup');
   await rm(work,{recursive:true,force:true});
