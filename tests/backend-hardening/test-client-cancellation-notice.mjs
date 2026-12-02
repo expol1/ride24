@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { generateKeyPairSync, webcrypto } from 'node:crypto';
 import ts from 'typescript';
 import * as notice from '../../supabase/functions/_shared/client-cancellation-notice.mjs';
+import * as pushDelivery from '../../supabase/functions/_shared/push-delivery.mjs';
+import * as pushTracking from '../../supabase/functions/_shared/push-tracking.mjs';
 
 const { cancellationConfirmed, clientLanguage, cancellationRefund, cancellationEmailText, cancellationPushText } = notice;
 const ID='30000000-0000-4000-8000-000000000001', CLIENT='10000000-0000-4000-8000-000000000001';
@@ -130,7 +132,8 @@ async function runPush({notification,booking,devices}){
     Deno:{env:{get:k=>env[k]},serve:h=>{handler=h;}},
     fetch:async(url,init)=>{if(String(url).includes('oauth2'))return new Response(JSON.stringify({access_token:'t'}));
       sent.push(JSON.parse(init.body).message);return new Response('{}');},
-    require:(n)=>n.includes('supabase-js')?{createClient:()=>admin}:n.includes('client-cancellation-notice')?notice:(()=>{throw Error(n)})()};
+    require:(n)=>n.includes('supabase-js')?{createClient:()=>admin}:n.includes('client-cancellation-notice')?notice
+      :n.includes('push-delivery')?pushDelivery:n.includes('push-tracking')?pushTracking:(()=>{throw Error(n)})()};
   vm.runInNewContext(code,sandbox);
   const res=await handler(new Request('https://x',{method:'POST',headers:{'x-ride24-push-secret':'s3cret'},body:JSON.stringify({notification_id:'n1'})}));
   return {body:await res.json(),sent};
@@ -157,7 +160,7 @@ test('client-push: API cancellation not yet confirmed by supplier -> skipped', a
 });
 
 test('client-push: existing rejection push unchanged', async()=>{
-  const {body,sent}=await runPush({notification:{...notif,type:'booking_rejected'},booking:{reservation_code:'R24-1F6A28'},devices:[{fcm_token:'a',locale:'pl'}]});
+  const {body,sent}=await runPush({notification:{...notif,type:'booking_rejected'},booking:{client_id:CLIENT,status:'rejected',reservation_code:'R24-1F6A28'},devices:[{fcm_token:'a',locale:'pl'}]});
   assert.equal(body.sent,1);
   assert.equal(sent[0].notification.title,'Partner odrzucił zapytanie');
 });

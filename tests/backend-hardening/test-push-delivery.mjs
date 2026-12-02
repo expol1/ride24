@@ -1,0 +1,104 @@
+// Pure push delivery rules: freshness, TTL, sandbox isolation, dedup keys,
+// deep links, FCM error classification. No network, no database.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as p from '../../supabase/functions/_shared/push-delivery.mjs';
+
+const NOW = Date.parse('2026-12-02T12:00:00Z');
+const B = '30000000-0000-4000-8000-000000000001';
+const C = '10000000-0000-4000-8000-000000000001';
+const P = '20000000-0000-4000-8000-000000000001';
+const iso = (minutes) => new Date(NOW + minutes * 60_000).toISOString();
+
+test('TTL is bounded by the deadline and never uses the FCM 28-day default', () => {
+  assert.equal(p.ttlSeconds({ now: NOW }), p.INFO_TTL_SECONDS);
+  assert.equal(p.ttlSeconds({ now: NOW, deadlineMs: NOW + 30 * 60_000, cap: p.MAX_TTL_SECONDS }), 1800);
+  assert.equal(p.ttlSeconds({ now: NOW, deadlineMs: NOW + 5 * 86400_000, cap: p.MAX_TTL_SECONDS }), 86400);
+  assert.equal(p.ttlSeconds({ now: NOW, deadlineMs: NOW - 1000 }), 0);
+  assert.equal(p.ttlSeconds({ now: NOW, deadlineMs: NOW + 20_000 }), 20, 'never extends past a near deadline');
+  assert.ok(p.ttlSeconds({ now: NOW, cap: 10 * 86400 }) <= 86400);
+  assert.equal(p.earliestDeadline(iso(30), null, 'garbage', iso(10)), NOW + 10 * 60_000);
+});
+
+test('client payment_required: only while awaiting payment, before the deadline, for the owner', () => {
+  const b = { client_id: C, status: 'awaiting_payment', payment_deadline: iso(45), expires_at: iso(90), reservation_code: 'R24-AAAA' };
+  const ok = p.clientFreshness('payment_required', b, { clientId: C, now: NOW });
+  assert.deepEqual(ok, { ok: true, ttl: 2700 });
+  assert.equal(p.clientFreshness('payment_required', { ...b, status: 'accepted' }, { clientId: C, now: NOW }).ok, true);
+  for (const status of ['paid', 'cancelled', 'payment_expired', 'expired', 'pending'])
+    assert.equal(p.clientFreshness('payment_required', { ...b, status }, { clientId: C, now: NOW }).reason, 'STALE_STATUS');
+  assert.equal(p.clientFreshness('payment_required', { ...b, payment_deadline: iso(-1) }, { clientId: C, now: NOW }).reason, 'PAYMENT_DEADLINE_PASSED');
+  assert.equal(p.clientFreshness('payment_required', { ...b, payment_deadline: null, expires_at: iso(-5) }, { clientId: C, now: NOW }).reason, 'PAYMENT_DEADLINE_PASSED');
+  assert.equal(p.clientFreshness('payment_required', b, { clientId: 'someone-else', now: NOW }).reason, 'CLIENT_MISMATCH');
+});
+
+test('client terminal types re-check their status', () => {
+  const base = { client_id: C, reservation_code: 'R24-AAAA' };
+  assert.equal(p.clientFreshness('booking_rejected', { ...base, status: 'rejected' }, { clientId: C, now: NOW }).ok, true);
+  assert.equal(p.clientFreshness('booking_rejected', { ...base, status: 'awaiting_payment' }, { clientId: C, now: NOW }).reason, 'STALE_STATUS');
+  assert.equal(p.clientFreshness('booking_confirmed', { ...base, status: 'paid' }, { clientId: C, now: NOW }).ok, true);
+  assert.equal(p.clientFreshness('booking_confirmed', { ...base, status: 'paid', cancelled_at: iso(-1) }, { clientId: C, now: NOW }).reason, 'STALE_STATUS');
+  assert.equal(p.clientFreshness('booking_cancelled', { ...base, status: 'cancelled' }, { clientId: C, now: NOW }).ok, true);
+  assert.equal(p.clientFreshness('unknown', { ...base, status: 'paid' }, { clientId: C }).reason, 'TYPE');
+  assert.equal(p.clientFreshness('booking_rejected', null, { clientId: C }).reason, 'BOOKING_NOT_FOUND');
+});
+
+test('partner new_booking: only pending, only for the notified partner, before the response deadline', () => {
+  const b = { partner_id: P, status: 'pending', partner_response_deadline: iso(20), reservation_code: 'R24-BBBB' };
+  assert.deepEqual(p.partnerFreshness('new_booking', b, { partnerId: P, now: NOW }), { ok: true, ttl: 1200 });
+  assert.equal(p.partnerFreshness('new_booking', b, { partnerId: 'other', now: NOW }).reason, 'PARTNER_MISMATCH');
+  assert.equal(p.partnerFreshness('new_booking', { ...b, status: 'accepted' }, { partnerId: P, now: NOW }).reason, 'STALE_STATUS');
+  assert.equal(p.partnerFreshness('new_booking', { ...b, partner_response_deadline: iso(-1) }, { partnerId: P, now: NOW }).reason, 'RESPONSE_DEADLINE_PASSED');
+  assert.equal(p.partnerFreshness('paid', { ...b, status: 'paid' }, { partnerId: P, now: NOW }).ok, true);
+  assert.equal(p.partnerFreshness('cancelled', { ...b, status: 'paid' }, { partnerId: P, now: NOW }).reason, 'STALE_STATUS');
+  assert.equal(p.partnerFreshness('bogus', b, { partnerId: P }).reason, 'TYPE');
+});
+
+test('sandbox / certification bookings never notify', () => {
+  assert.equal(p.isSandboxBooking({ reservation_code: 'R24-SBX-CERT200-confirm' }), true);
+  assert.equal(p.isSandboxBooking({ reservation_code: 'R24-1A2B3C', client_email: 'driver@example.invalid' }), true);
+  assert.equal(p.isSandboxBooking({ reservation_code: 'R24-1A2B3C' }, { prepared_quote: { environment: 'sandbox' } }), true);
+  assert.equal(p.isSandboxBooking({ reservation_code: 'R24-1A2B3C' }, { prepared_quote: { provider_quote_data: { environment: 'sandbox' } } }), true);
+  assert.equal(p.isSandboxBooking({ reservation_code: 'R24-1A2B3C', client_email: 'jan@gmail.com' }, { prepared_quote: { environment: 'live' } }), false);
+  assert.equal(p.clientFreshness('booking_rejected', { client_id: C, status: 'rejected', reservation_code: 'R24-SBX-1' }, { clientId: C }).reason, 'SANDBOX');
+  assert.equal(p.partnerFreshness('new_booking', { partner_id: P, status: 'pending', client_email: 'a@example.invalid' }, { partnerId: P }).reason, 'SANDBOX');
+});
+
+test('optional partner types are opt-in; new_booking always enabled', () => {
+  assert.equal(p.partnerTypeEnabled('new_booking', ''), true);
+  assert.equal(p.partnerTypeEnabled('paid', ''), false);
+  assert.equal(p.partnerTypeEnabled('paid', 'paid, cancelled'), true);
+  assert.equal(p.partnerTypeEnabled('expired', 'paid,cancelled'), false);
+  assert.equal(p.partnerTypeEnabled('payment_expired', 'ALL'), true);
+});
+
+test('dedup identifiers and deep links are stable and bounded', () => {
+  assert.equal(p.collapseKey('payment_required', B), `payment_required:${B}`);
+  assert.ok(p.collapseKey('x'.repeat(80), B).length <= 64);
+  assert.equal(p.notificationTag('booking_cancelled', B), `r24-booking_cancelled-${B}`.slice(0, 64));
+  assert.deepEqual(p.deepLinkData('client', B), { screen: 'booking_details', deep_link: `ride24://client/bookings/${B}`, web_url: 'https://ride24.pl/klient.html' });
+  assert.deepEqual(p.deepLinkData('partner', B), { screen: 'partner_booking_details', deep_link: `ride24://partner/bookings/${B}` });
+  assert.equal(p.deepLinkData('client', 'not-a-uuid"><script>').deep_link, 'ride24://client/bookings');
+});
+
+test('FCM errors: dead tokens removed, config errors never delete tokens, transient errors retried', () => {
+  const unreg = p.classifyFcmError(404, { error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } });
+  assert.deepEqual(unreg, { code: 'UNREGISTERED', invalidToken: true, retryable: false });
+  const badToken = p.classifyFcmError(400, { error: { status: 'INVALID_ARGUMENT', message: 'The registration token is not a valid FCM registration token', details: [{ errorCode: 'INVALID_ARGUMENT' }] } });
+  assert.equal(badToken.invalidToken, true);
+  const badPayload = p.classifyFcmError(400, { error: { status: 'INVALID_ARGUMENT', message: 'Invalid value at message.android.ttl', details: [{ errorCode: 'INVALID_ARGUMENT' }] } });
+  assert.equal(badPayload.invalidToken, false, 'a payload bug must not wipe the device table');
+  const sender = p.classifyFcmError(403, { error: { details: [{ errorCode: 'SENDER_ID_MISMATCH' }] } });
+  assert.equal(sender.invalidToken, false);
+  assert.equal(p.classifyFcmError(503, { error: { status: 'UNAVAILABLE' } }).retryable, true);
+  assert.equal(p.classifyFcmError(429, null).retryable, true);
+  assert.equal(p.classifyFcmError(500, null).code, 'HTTP_500');
+});
+
+test('delivery status and token de-duplication', () => {
+  assert.equal(p.deliveryStatus({ devices: 0, sent: 0, failed: 0 }), 'no_devices');
+  assert.equal(p.deliveryStatus({ devices: 2, sent: 2, failed: 0 }), 'sent');
+  assert.equal(p.deliveryStatus({ devices: 2, sent: 1, failed: 1 }), 'partial');
+  assert.equal(p.deliveryStatus({ devices: 2, sent: 0, failed: 2 }), 'failed');
+  assert.deepEqual(p.uniqueTokens([{ fcm_token: ' a ' }, { fcm_token: 'a' }, { fcm_token: '' }, { fcm_token: null }, { fcm_token: 'b' }]).map((d) => d.fcm_token), ['a', 'b']);
+});

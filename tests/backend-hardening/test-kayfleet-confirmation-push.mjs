@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as notice from '../../supabase/functions/_shared/client-cancellation-notice.mjs';
+import * as pushDelivery from '../../supabase/functions/_shared/push-delivery.mjs';
+import * as pushTracking from '../../supabase/functions/_shared/push-tracking.mjs';
 
 const source=readFileSync(new URL('../../supabase/functions/client-push/index.ts',import.meta.url),'utf8');
 const sql=readFileSync(new URL('../../supabase/migrations/20261201073000_kayfleet_voucher_confirmation_push.sql',import.meta.url),'utf8');
@@ -15,7 +18,7 @@ function setup(type='booking_confirmed',changes={},locale='pl-PL'){
  const data={client_app_notifications:notification,bookings:booking,api_booking_workflows:workflow,vouchers:changes.voucher===false?null:{id:'voucher'},client_app_devices:[{fcm_token:'mock-token',locale}]};
  const calls=[],queries=[];let handler;
  const db={from(table){queries.push(table);const q={select(){return q},eq(){return q},not(){return q},limit(){return q},maybeSingle:async()=>({data:data[table],error:null}),then(resolve){return Promise.resolve({data:data[table],error:null}).then(resolve)}};return q;}};
- vm.runInNewContext(compiled,{exports:{},require:()=>({createClient:()=>db}),Deno:{serve:f=>handler=f,env:{get:k=>k==='FIREBASE_SERVICE_ACCOUNT_JSON'?'{"project_id":"test"}':k==='CLIENT_PUSH_SECRET'?'mock-secret':'mock'}},Request,Response,Headers,TextEncoder,console,fetch:async(url,opts)=>{calls.push(JSON.parse(opts.body));return Response.json({name:'mock-message'});}});
+ vm.runInNewContext(compiled,{exports:{},require:(n)=>n.includes('push-delivery')?pushDelivery:n.includes('push-tracking')?pushTracking:n.includes('client-cancellation-notice')?notice:({createClient:()=>db}),Deno:{serve:f=>handler=f,env:{get:k=>k==='FIREBASE_SERVICE_ACCOUNT_JSON'?'{"project_id":"test"}':k==='CLIENT_PUSH_SECRET'?'mock-secret':'mock'}},Request,Response,Headers,TextEncoder,console,fetch:async(url,opts)=>{calls.push(JSON.parse(opts.body));return Response.json({name:'mock-message'});}});
  const run=async(secret='mock-secret')=>{const r=await handler(new Request('https://test.invalid/',{method:'POST',headers:{'x-ride24-push-secret':secret},body:JSON.stringify({notification_id:'notification'})}));return {status:r.status,...await r.json()}};
  return {run,calls,queries};
 }
@@ -36,7 +39,7 @@ test('confirmation push refuses unpaid, foreign, cancelled, mismatched and vouch
 });
 test('existing payment and rejection push behavior is unchanged',async()=>{
  for(const type of ['payment_required','booking_rejected']){
- const s=setup(type,{booking:{partner_id:'other'}});
+ const s=setup(type,{booking:{partner_id:'other',status:type==='payment_required'?'awaiting_payment':'rejected'}});
  assert.equal((await s.run()).sent,1);assert.equal(s.calls[0].message.data.type,type);
  assert.ok(!s.queries.includes('api_booking_workflows'));
  assert.equal(s.calls[0].message.notification.title,type==='payment_required'?'Rezerwacja zaakceptowana — opłać ją':'Partner odrzucił zapytanie');
