@@ -102,6 +102,16 @@ try {
   const key = parseEnv(env).RIDE24_E2E_STRIPE_TEST_KEY || process.env.RIDE24_E2E_STRIPE_TEST_KEY;
   if (key) await stripeSmoke(key);
   else console.log('SKIP external Stripe TEST (no test key)');
+} catch (error) {
+  // Allow-list diagnostic categories; never print request headers, tokens or local credentials.
+  if (started) {
+    const {spawnSync} = await import('node:child_process');
+    const logs = spawnSync('docker',['logs','--tail','100','supabase_edge_runtime_'+project],{encoding:'utf8'});
+    const categories = (String(logs.stdout)+String(logs.stderr)).match(
+      /CPUTime|MemoryExceeded|WallClockTime|InvalidWorkerCreation|BOOT_ERROR|WORKER_LIMIT|InvalidWorkerResponse|REQUEST_FAILED|INTERNAL_AUTH_FAILED|Uncaught [A-Za-z]+Error|worker (?:boot error|has been destroyed)|(?:cpu|memory) (?:time )?limit/gi);
+    if(categories) console.error('Edge diagnostics:',[...new Set(categories)].join(', '));
+  }
+  throw error;
 } finally {
   if(started) cli('stop','--no-backup');
   await rm(work,{recursive:true,force:true});

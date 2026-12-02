@@ -7,7 +7,11 @@ export async function voucher({api,sql,root,key,secret}) {
   async function local(path,options) {
     const response = await fetch(api+path,{...options,headers:{...headers,...options?.headers},
       redirect:'error',signal:AbortSignal.timeout(90000)});
-    assert.ok(response.ok,path+' returned '+response.status);
+    if (!response.ok) {
+      const body = await response.text();
+      const code = body.match(/WORKER_LIMIT|BOOT_ERROR|WORKER_ERROR|Function not found|Bad Gateway|upstream connect error|INTERNAL_SERVER_ERROR/i)?.[0];
+      assert.fail(path+' returned '+response.status+' '+(code || 'request failed'));
+    }
     return response;
   }
   for(const id of ['assets','vouchers']) {
