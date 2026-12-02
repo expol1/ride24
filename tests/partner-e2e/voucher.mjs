@@ -17,13 +17,8 @@ export async function voucher({api,sql,root,key,secret}) {
   for(const id of ['assets','vouchers']) {
     await local('/storage/v1/bucket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,name:id,public:false})});
   }
-  const fonts = process.platform==='win32'
-    ? [join(process.env.WINDIR,'Fonts','arial.ttf'),join(process.env.WINDIR,'Fonts','arialbd.ttf')]
-    : process.platform==='darwin'
-    ? ['/System/Library/Fonts/Supplemental/Arial.ttf','/System/Library/Fonts/Supplemental/Arial Bold.ttf']
-    : ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'];
   for(const [path,file,type] of [
-    ['fonts/Roboto-Regular.ttf',fonts[0],'font/ttf'],['fonts/Roboto-Medium.ttf',fonts[1],'font/ttf'],
+    ['fonts/Roboto-Regular.ttf',join(root,'tests/partner-e2e/fonts/Roboto-Regular.ttf'),'font/ttf'],['fonts/Roboto-Medium.ttf',join(root,'tests/partner-e2e/fonts/Roboto-Medium.ttf'),'font/ttf'],
     ['bez.png',join(root,'bez.png'),'image/png']]) {
     await local('/storage/v1/object/assets/'+path,{method:'POST',headers:{'Content-Type':type},body:await readFile(file)});
   }

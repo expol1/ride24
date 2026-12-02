@@ -19,7 +19,6 @@ enable_confirmations = true
 [analytics]
 enabled = false
 [edge_runtime]
-policy = "oneshot"
 inspector_port = 58383
 [functions.premtimi-sandbox-webhook]
 verify_jwt = false
@@ -27,4 +26,3 @@ verify_jwt = false
 RIDE24_INTERNAL_SECRET = "env(RIDE24_E2E_INTERNAL)"
 [functions.generate-voucher]
 verify_jwt = true
-import_map = "./functions/generate-voucher/deno.json"

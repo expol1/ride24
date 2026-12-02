@@ -84,7 +84,6 @@ try {
   await cp(join(root,'supabase/functions/_shared/premtimi-sandbox.mjs'),join(functions,'_shared/premtimi-sandbox.mjs'));
   await cp(join(root,'supabase/functions/_shared/premtimi-environment.mjs'),join(functions,'_shared/premtimi-environment.mjs'));
   await cp(join(root,'supabase/functions/generate-voucher'),join(functions,'generate-voucher'),{recursive:true});
-  await cp(join(dir,'voucher-deno.json'),join(functions,'generate-voucher','deno.json'));
   for (const name of ['ride24-security.ts','voucher-booking-items.mjs','caravel-voucher-pricing.mjs',
     'partner-voucher-notices.mjs','caravel-voucher-confirmation-guard.mjs','voucher-supplier-reference.mjs']) {
     await cp(join(root,'supabase/functions/_shared',name),join(functions,'_shared',name));
@@ -103,21 +102,6 @@ try {
   const key = parseEnv(env).RIDE24_E2E_STRIPE_TEST_KEY || process.env.RIDE24_E2E_STRIPE_TEST_KEY;
   if (key) await stripeSmoke(key);
   else console.log('SKIP external Stripe TEST (no test key)');
-} catch (error) {
-  // Allow-list diagnostic categories; never print request headers, tokens or local credentials.
-  if (started) {
-    const {spawnSync} = await import('node:child_process');
-    const logs = spawnSync('docker',['logs','--tail','100','supabase_edge_runtime_'+project],{encoding:'utf8'});
-    const categories = (String(logs.stdout)+String(logs.stderr)).match(
-      /CPUTime|MemoryExceeded|WallClockTime|InvalidWorkerCreation|BOOT_ERROR|WORKER_LIMIT|InvalidWorkerResponse|REQUEST_FAILED|INTERNAL_AUTH_FAILED|Uncaught [A-Za-z]+Error|worker (?:boot error|has been destroyed)|(?:cpu|memory) (?:time )?limit/gi);
-    const frames = (String(logs.stdout)+String(logs.stderr)).split('\n')
-      .filter(line=>/uncaught|uncaught exception|event loop error|Error: | at .*\.(?:mjs|js|ts):[0-9]+/.test(line))
-      .filter(line=>!/bearer|authorization|apikey|password|token|secret|eyJ[A-Za-z0-9_-]+\.|sk_(?:live|test)_/i.test(line))
-      .slice(-12);
-    for(const frame of frames) console.error('Edge:',frame.slice(0,320));
-    if(categories) console.error('Edge diagnostics:',[...new Set(categories)].join(', '));
-  }
-  throw error;
 } finally {
   if(started) cli('stop','--no-backup');
   await rm(work,{recursive:true,force:true});
