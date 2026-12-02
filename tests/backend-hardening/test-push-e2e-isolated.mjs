@@ -145,8 +145,8 @@ async function system({ partnerTypes = '' } = {}) {
   await db.exec(await read('tests/backend-hardening/fixtures/push-production-20261202.sql'));
   await db.exec(await read('supabase/migrations/20261201090000_client_cancellation_notifications.sql'));
   await db.exec(await read('supabase/migrations/20261202160000_push_delivery_reliability.sql'));
-  // The rollout instant is in the future while this suite runs on 2026-12-02;
-  // move it back so recovery is exercised (production value tested separately).
+  // The cutoff is the migration time (= now here); move it back so recovery
+  // of notifications created "after rollout" is exercised.
   await db.exec(`create or replace function public.ride24_push_rollout_at() returns timestamptz language sql stable as $$ select now() - interval '1 day' $$;`);
 
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -221,7 +221,6 @@ test('new local booking: exactly one partner push although trigger AND create-bo
   // direct legacy call from create-booking-request (service-role bearer, booking_id + type)
   const legacy = await s.call('partner-push', { booking_id: id, type: 'new_booking' }, { authorization: `Bearer ${SERVICE_KEY}` });
   const dispatched = await s.drain();
-  if (process.env.PUSH_E2E_DEBUG) console.log(JSON.stringify(legacy), JSON.stringify(dispatched), JSON.stringify(await s.ledger()));
   assert.equal(legacy.status, 200); assert.equal(legacy.body.sent, 1);
   assert.equal(dispatched.length, 1); assert.equal(dispatched[0].fn, 'partner-push'); assert.equal(dispatched[0].body.reason, 'DUPLICATE');
   assert.deepEqual(tokens(s.fcm), ['tok-p1']);
@@ -453,7 +452,10 @@ test('schema: ledger private, claim at-most-once, diagnostics view, unregister t
   await fresh.exec(BASE);
   await fresh.exec(await read('supabase/migrations/20261202160000_push_delivery_reliability.sql'));
   await fresh.exec(await read('supabase/migrations/20261202160000_push_delivery_reliability.sql'));
-  const at = (await fresh.query(`select public.ride24_push_rollout_at() as t`)).rows[0].t;
-  assert.equal(at.toISOString(), '2026-12-02T16:00:00.000Z', 'migration is re-runnable; production cutoff unchanged');
+  const at = (await fresh.query(`select extract(epoch from now() - public.ride24_push_rollout_at()) as age`)).rows[0].age;
+  assert.ok(Number(at) >= 0 && Number(at) < 60, 'migration is re-runnable; recovery cutoff frozen at apply time');
+  const before = (await fresh.query(`select public.ride24_push_rollout_at() as t`)).rows[0].t.getTime();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await fresh.query(`select public.ride24_push_rollout_at() as t`)).rows[0].t.getTime(), before, 'cutoff does not move with time');
   assert.equal((await fresh.query(`select count(*)::int n from cron.job where jobname = 'ride24-push-recover'`)).rows[0].n, 1);
 });

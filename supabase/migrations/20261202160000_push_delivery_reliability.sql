@@ -198,12 +198,16 @@ after insert on public.partner_app_notifications
 for each row
 execute function public.ride24_partner_dispatch_push();
 
--- Notifications created before this instant are historical: never recovered.
-create or replace function public.ride24_push_rollout_at()
-returns timestamptz
-language sql
-stable
-as $$ select timestamptz '2026-12-02 16:00:00+00' $$;
+-- Notifications created before this migration ran are historical (delivered,
+-- or not, by the previous path and without a ledger row): never recovered.
+-- The cutoff is frozen at apply time.
+do $$
+begin
+  execute format(
+    'create or replace function public.ride24_push_rollout_at() returns timestamptz language sql stable as %L',
+    format('select %L::timestamptz', now()));
+end;
+$$;
 
 -- Bounded recovery. Never touches notifications created before this rollout
 -- (no historical sends). Freshness is re-checked by the Edge function, so a
