@@ -42,7 +42,9 @@ create function cron.schedule(job_name text, schedule text, command text) return
 create function cron.unschedule(job_name text) returns boolean language sql as $$ delete from cron.job where jobname = job_name returning true $$;
 
 create table public.profiles(id uuid primary key, email text);
-create table public.partners(id uuid primary key, user_id uuid, provider_type text, created_at timestamptz default now());
+create table public.partners(id uuid primary key, user_id uuid, provider_type text, created_at timestamptz default now(), api_enabled boolean default false);
+create table public.api_booking_workflows(booking_id uuid primary key, state text, paid_at timestamptz, provider_reference text, prepared_quote jsonb);
+create table public.vouchers(id uuid primary key default gen_random_uuid(), booking_id uuid, status text, pdf_path text, reservation_code text);
 create table public.bookings(id uuid primary key default gen_random_uuid(), client_id uuid, partner_id uuid, status text,
   provider_type text default 'local', api_status text, api_booking_reference text, manual_review boolean default false,
   cancelled_at timestamptz, reservation_code text, payment_deadline timestamptz, expires_at timestamptz,
@@ -139,12 +141,14 @@ async function loadHandler(rel, env, admin, fetchImpl) {
   return handler;
 }
 
-async function system({ partnerTypes = '' } = {}) {
+async function system({ partnerTypes = '', confirmedScope = '', testAllowlist = '', statusTestPartners = '' } = {}) {
   const db = new PGlite();
   await db.exec(BASE);
   await db.exec(await read('tests/backend-hardening/fixtures/push-production-20261202.sql'));
+  await db.exec(await read('supabase/migrations/20261201073000_kayfleet_voucher_confirmation_push.sql'));
   await db.exec(await read('supabase/migrations/20261201090000_client_cancellation_notifications.sql'));
   await db.exec(await read('supabase/migrations/20261202160000_push_delivery_reliability.sql'));
+  await db.exec(await read('supabase/migrations/20261202200000_booking_confirmed_all_partners.sql'));
   // The cutoff is the migration time (= now here); move it back so recovery
   // of notifications created "after rollout" is exercised.
   await db.exec(`create or replace function public.ride24_push_rollout_at() returns timestamptz language sql stable as $$ select now() - interval '1 day' $$;`);
@@ -156,6 +160,8 @@ async function system({ partnerTypes = '' } = {}) {
     FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({ project_id: 'ride24-test-client', client_email: 'c@test.invalid', private_key: pem }),
     FIREBASE_PROJECT_ID: 'ride24-test-partner', FIREBASE_CLIENT_EMAIL: 'p@test.invalid', FIREBASE_PRIVATE_KEY: pem,
     PARTNER_PUSH_STATUS_TYPES: partnerTypes,
+    CLIENT_CONFIRMED_SCOPE: confirmedScope, PUSH_TEST_ALLOWLIST: testAllowlist,
+    PARTNER_PUSH_STATUS_TEST_PARTNERS: statusTestPartners,
   };
   const fcm = fcmMock();
   const admin = adapter(db);
@@ -186,10 +192,15 @@ async function system({ partnerTypes = '' } = {}) {
   const ids = {
     client: randomUUID(), client2: randomUUID(),
     p1: randomUUID(), p1user: randomUUID(), p2: randomUUID(), p2user: randomUUID(), api: randomUUID(),
+    fast: '776e8e67-0d41-4349-801c-f48fecfdc1d5', draftApi: randomUUID(),
   };
+  // Env is read lazily by the handlers: allowlists may name this system's ids.
+  if (typeof testAllowlist === 'function') env.PUSH_TEST_ALLOWLIST = testAllowlist(ids);
+  if (typeof statusTestPartners === 'function') env.PARTNER_PUSH_STATUS_TEST_PARTNERS = statusTestPartners(ids);
   await db.query(`insert into public.profiles values ($1, 'client@ride24.test'), ($2, 'client2@ride24.test')`, [ids.client, ids.client2]);
-  await db.query(`insert into public.partners(id, user_id, provider_type) values ($1,$2,'local'),($3,$4,'local'),($5,null,'api')`,
-    [ids.p1, ids.p1user, ids.p2, ids.p2user, ids.api]);
+  await db.query(`insert into public.partners(id, user_id, provider_type, api_enabled) values ($1,$2,'local',false),($3,$4,'local',false),
+      ($5,null,'api',true),($6,null,'api',true),($7,null,'api',false)`,
+    [ids.p1, ids.p1user, ids.p2, ids.p2user, ids.api, ids.fast, ids.draftApi]);
   const asUser = async (uid, sql, params = []) => {
     await db.query(`select set_config('test.uid', $1, false)`, [uid ?? '']);
     try { return await db.query(sql, params); } finally { await db.query(`select set_config('test.uid', '', false)`); }
@@ -501,4 +512,109 @@ test('mixed outcome: one device delivered, one dead token -> partial, never rese
   assert.equal((await s.db.query(`select public.ride24_push_recover(20) as r`)).rows[0].r.retried, 0);
   await s.drain();
   assert.deepEqual(tokens(s.fcm, 'client'), ['tok-c-pl']);
+});
+
+// ---- 2026-12-02 (2): booking_confirmed for every partner, test-partner path ----
+async function paidWithVoucher(s, o = {}) {
+  const id = await s.booking({ ...o, status: 'paid' });
+  if (o.workflow) {
+    await s.db.query(`update public.bookings set api_status = $2, api_booking_reference = $3, manual_review = $4 where id = $1`,
+      [id, o.apiStatus ?? 'confirmed', 'REF-' + id.slice(0, 8), o.manualReview ?? false]);
+    await s.db.query(`insert into public.api_booking_workflows values ($1, $2, now(), $3, $4::jsonb)`,
+      [id, o.workflow, o.providerRef ?? 'REF-' + id.slice(0, 8), JSON.stringify(o.quote ?? { provider: 'generic' })]);
+  }
+  if (o.cancelBeforeVoucher) await s.db.query(`update public.bookings set cancelled_at = now() where id = $1`, [id]);
+  await s.db.query(`insert into public.vouchers(booking_id, status) values ($1, 'generating')`, [id]);
+  await s.db.query(`update public.vouchers set status = 'ready', pdf_path = 'vouchers/x.pdf' where booking_id = $1`, [id]);
+  return id;
+}
+const confirmedSent = (s) => s.fcm.sent.filter((x) => x.app === 'client' && x.message.data.type === 'booking_confirmed');
+
+test('booking_confirmed default scope: other partners queued but never sent (= client-push v26), FAST unchanged', async () => {
+  const s = await system();
+  const local = await paidWithVoucher(s);
+  const fast = await paidWithVoucher(s, { partner: s.ids.fast, providerType: 'api', workflow: 'confirmed', quote: { provider: 'kayfleet' } });
+  await s.drain();
+  const sent = confirmedSent(s);
+  assert.deepEqual(sent.map((x) => x.message.data.booking_id), [fast, fast], 'only FAST, once per device');
+  const rows = await s.ledger(`type = 'booking_confirmed'`);
+  assert.deepEqual(rows.map((r) => r.status + ':' + (r.skip_reason ?? '')).sort(), ['sent:', 'skipped:CONFIRMED_SCOPE']);
+  // exactly one FAST notification although two voucher triggers exist
+  const n = await s.db.query(`select count(*)::int c from public.client_app_notifications where booking_id = $1`, [fast]);
+  assert.equal(n.rows[0].c, 1);
+  assert.ok(local);
+});
+
+test('booking_confirmed scope "all": local and active API partners after voucher; never unconfirmed, draft, cancelled or regenerated', async () => {
+  const s = await system({ confirmedScope: 'all' });
+  const local = await paidWithVoucher(s);
+  const api = await paidWithVoucher(s, { partner: s.ids.api, providerType: 'api', workflow: 'confirmed' });
+  const apiPending = await paidWithVoucher(s, { partner: s.ids.api, providerType: 'api', workflow: 'provider_pending' });
+  const apiRefMismatch = await paidWithVoucher(s, { partner: s.ids.api, providerType: 'api', workflow: 'confirmed', providerRef: 'OTHER' });
+  const apiReview = await paidWithVoucher(s, { partner: s.ids.api, providerType: 'api', workflow: 'confirmed', manualReview: true });
+  const draft = await paidWithVoucher(s, { partner: s.ids.draftApi, providerType: 'api', workflow: 'confirmed' });
+  const cancelled = await paidWithVoucher(s, { cancelBeforeVoucher: true });
+  const sandbox = await paidWithVoucher(s, { code: 'R24-SBX-TEST-1' });
+  await s.drain();
+  const ids = confirmedSent(s).map((x) => x.message.data.booking_id);
+  assert.deepEqual([...new Set(ids)].sort(), [api, local].sort());
+  assert.equal(ids.length, 4, 'two devices x two bookings');
+  for (const id of [apiPending, apiRefMismatch, apiReview, draft, cancelled]) {
+    const n = await s.db.query(`select count(*)::int c from public.client_app_notifications where booking_id = $1 and type = 'booking_confirmed'`, [id]);
+    assert.equal(n.rows[0].c, 0, `no confirmation queued for ${id}`);
+  }
+  const sbx = await s.ledger(`type = 'booking_confirmed' and skip_reason is not null`);
+  assert.deepEqual(sbx.map((r) => r.skip_reason), ['SANDBOX']);
+  assert.ok(sandbox);
+  // voucher regenerated / touched again -> no second confirmation
+  const before = s.fcm.sent.length;
+  await s.db.query(`update public.vouchers set pdf_path = 'vouchers/x2.pdf' where booking_id = $1`, [local]);
+  await s.db.query(`update public.vouchers set status = 'ready' where booking_id = $1`, [local]);
+  await s.drain();
+  assert.equal(s.fcm.sent.length, before);
+  // texts are the existing v26 texts, no payment data, deep link to the booking
+  const m = confirmedSent(s).find((x) => x.message.data.booking_id === local).message;
+  assert.match(m.notification.title, /^(Rezerwacja potwierdzona|Booking confirmed)$/);
+  assert.equal(m.data.payment_deadline, '');
+  assert.equal(m.data.deep_link, `ride24://client/bookings/${local}`);
+});
+
+test('booking_confirmed delivery re-check: booking cancelled after queueing is skipped', async () => {
+  const s = await system({ confirmedScope: 'all' });
+  const id = await paidWithVoucher(s);
+  await s.db.query(`update public.bookings set cancelled_at = now(), status = 'cancelled' where id = $1`, [id]);
+  await s.drain();
+  assert.equal(confirmedSent(s).length, 0);
+});
+
+test('test partner path: sandbox pushes only for allowlisted test accounts; status pushes only for the test partner', async () => {
+  const plain = await system();
+  const t0 = await plain.booking({ code: 'R24-SBX-PUSHTEST-1' });
+  await plain.db.query(`update public.bookings set status = 'rejected' where id = $1`, [t0]);
+  await plain.drain();
+  assert.equal(plain.fcm.attempts.length, 0, 'without allowlist sandbox stays blocked');
+
+  const s = await system({
+    testAllowlist: (ids) => `partner:${ids.p1},client:${ids.client}`,
+    statusTestPartners: (ids) => ids.p1,
+  });
+  // test partner p1 + test client: new request, rejection, cancellation all delivered
+  const a = await s.booking({ code: 'R24-SBX-PUSHTEST-2' });
+  await s.drain();
+  await s.db.query(`update public.bookings set status = 'cancelled', cancelled_at = now() where id = $1`, [a]);
+  await s.drain();
+  const pTypes = s.fcm.sent.filter((x) => x.app === 'partner').map((x) => x.message.data.type);
+  assert.deepEqual(pTypes, ['new_booking', 'cancelled'], 'status push enabled for the test partner only');
+  assert.deepEqual(s.fcm.sent.filter((x) => x.app === 'client').map((x) => x.message.data.type), ['booking_cancelled', 'booking_cancelled']);
+  // same sandbox booking for a NON-allowlisted client -> blocked; partner p2 status pushes stay off
+  const b = await s.booking({ code: 'R24-SBX-PUSHTEST-3', client: s.ids.client2 });
+  await s.db.query(`update public.bookings set status = 'rejected' where id = $1`, [b]);
+  const c = await s.booking({ partner: s.ids.p2 });
+  await s.drain();
+  await s.db.query(`update public.bookings set status = 'cancelled', cancelled_at = now() where id = $1`, [c]);
+  const res = await s.drain();
+  assert.ok(res.some((x) => x.fn === 'partner-push' && x.body.reason === 'TYPE_DISABLED'), 'p2 cancelled stays disabled');
+  const blocked = await s.ledger(`skip_reason = 'SANDBOX'`);
+  assert.ok(blocked.length >= 1);
+  assert.ok(!s.fcm.sent.some((x) => x.message.data.booking_id === b), 'non-allowlisted sandbox booking never sent');
 });

@@ -82,14 +82,14 @@ export function isSandboxBooking(booking, workflow = null) {
 /**
  * @param {string} type
  * @param {any} booking
- * @param {{clientId?: string | null, now?: number}} [opts]
+ * @param {{clientId?: string | null, now?: number, testAllowlist?: string}} [opts]
  * @returns {Freshness}
  */
-export function clientFreshness(type, booking, { clientId, now = Date.now() } = {}) {
+export function clientFreshness(type, booking, { clientId, now = Date.now(), testAllowlist = "" } = {}) {
   if (!CLIENT_TYPES.includes(type)) return { ok: false, reason: "TYPE" };
   if (!booking) return { ok: false, reason: "BOOKING_NOT_FOUND" };
   if (clientId && booking.client_id !== clientId) return { ok: false, reason: "CLIENT_MISMATCH" };
-  if (isSandboxBooking(booking)) return { ok: false, reason: "SANDBOX" };
+  if (isSandboxBooking(booking) && !testBookingAllowed(booking, testAllowlist, "client")) return { ok: false, reason: "SANDBOX" };
   const status = String(booking.status ?? "");
   switch (type) {
     case "payment_required": {
@@ -118,14 +118,14 @@ export function clientFreshness(type, booking, { clientId, now = Date.now() } = 
 /**
  * @param {string} type
  * @param {any} booking
- * @param {{partnerId?: string | null, now?: number}} [opts]
+ * @param {{partnerId?: string | null, now?: number, testAllowlist?: string}} [opts]
  * @returns {Freshness}
  */
-export function partnerFreshness(type, booking, { partnerId, now = Date.now() } = {}) {
+export function partnerFreshness(type, booking, { partnerId, now = Date.now(), testAllowlist = "" } = {}) {
   if (!PARTNER_TYPES.includes(type)) return { ok: false, reason: "TYPE" };
   if (!booking) return { ok: false, reason: "BOOKING_NOT_FOUND" };
   if (!partnerId || booking.partner_id !== partnerId) return { ok: false, reason: "PARTNER_MISMATCH" };
-  if (isSandboxBooking(booking)) return { ok: false, reason: "SANDBOX" };
+  if (isSandboxBooking(booking) && !testBookingAllowed(booking, testAllowlist, "partner")) return { ok: false, reason: "SANDBOX" };
   const status = String(booking.status ?? "");
   const expected = type === "new_booking" ? "pending" : type;
   if (status !== expected) return { ok: false, reason: "STALE_STATUS" };
@@ -141,11 +141,84 @@ export function partnerFreshness(type, booking, { partnerId, now = Date.now() } 
 // Optional partner types beyond new_booking are opt-in (the partner Android app
 // renders data-only messages itself; enable a type only after app acceptance).
 // PARTNER_PUSH_STATUS_TYPES="paid,cancelled" (comma list) or "all".
-/** @param {string} type @param {string} [envValue] */
-export function partnerTypeEnabled(type, envValue = "") {
+// 2026-12-02 (2): PARTNER_PUSH_STATUS_TEST_PARTNERS="<partner uuid>,..." enables
+// the status types ONLY for those (test) partners; every other partner keeps
+// the global setting above (default: off).
+/** @param {string} type @param {string} [envValue] @param {{partnerId?: string | null, testPartnerIds?: string}} [opts] */
+export function partnerTypeEnabled(type, envValue = "", { partnerId = null, testPartnerIds = "" } = {}) {
   if (type === "new_booking") return true;
-  const list = String(envValue ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  return list.includes("all") || list.includes(type);
+  const list = csv(envValue);
+  if (list.includes("all") || list.includes(type)) return true;
+  return PARTNER_TYPES.includes(type) && !!partnerId && isUuid(partnerId) &&
+    csv(testPartnerIds).includes(String(partnerId).trim().toLowerCase());
+}
+
+function csv(value) {
+  return String(value ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+}
+
+// ---------------------------------------------------------------------------
+// Test path (2026-12-02 (2)). Sandbox bookings stay blocked for everybody,
+// except an explicit allowlist of TEST accounts set as an Edge secret:
+//   PUSH_TEST_ALLOWLIST="partner:<uuid>,client:<uuid>,..."
+// A sandbox booking reaches a device only if its partner is allowlisted and,
+// for a client push, its client too. Empty (default) = no exception.
+/** @param {any} booking @param {string} allowlist @param {"client" | "partner"} audience */
+export function testBookingAllowed(booking, allowlist, audience) {
+  if (!booking) return false;
+  const entries = csv(allowlist);
+  if (!entries.length) return false;
+  const has = (kind, id) => isUuid(String(id ?? "")) && entries.includes(`${kind}:${String(id).trim().toLowerCase()}`);
+  if (!has("partner", booking.partner_id)) return false;
+  return audience === "partner" || has("client", booking.client_id);
+}
+
+// ---------------------------------------------------------------------------
+// booking_confirmed beyond FAST (2026-12-02 (2)).
+// FAST (KayFleet) keeps its own, unchanged verification in client-push.
+// Other partners are covered only when CLIENT_CONFIRMED_SCOPE allows them:
+//   ""          (default) FAST only — identical to client-push v26;
+//   "all"       every active partner;
+//   "<uuid>,..." only these partners (e.g. the test partner).
+/** @param {string} partnerId @param {string} scopeEnv @param {string} fastPartnerId */
+export function confirmedScopeAllows(partnerId, scopeEnv, fastPartnerId) {
+  if (partnerId && partnerId === fastPartnerId) return true;
+  const list = csv(scopeEnv);
+  if (list.includes("all")) return true;
+  return !!partnerId && list.includes(String(partnerId).trim().toLowerCase());
+}
+
+// Generic confirmation rule for a non-FAST booking. generate-voucher creates
+// the voucher only after the process-specific conditions (booking paid, a paid
+// payment row, and for API partners — Caravel, Arvent, AVIA, ... — a confirmed
+// supplier workflow with a matching provider reference). The push re-checks
+// the same evidence at delivery time.
+/**
+ * @param {{booking: any, workflow?: any, partner?: any, clientId: string, voucherReady: boolean, testAllowlist?: string}} input
+ * @returns {{ok: true} | {ok: false, reason: string}}
+ */
+export function confirmationEligible({ booking, workflow = null, partner = null, clientId, voucherReady, testAllowlist = "" }) {
+  if (!booking) return { ok: false, reason: "BOOKING_NOT_FOUND" };
+  if (booking.client_id !== clientId) return { ok: false, reason: "CLIENT_MISMATCH" };
+  if (String(booking.status ?? "") !== "paid" || booking.cancelled_at || booking.manual_review === true) {
+    return { ok: false, reason: "BOOKING_NOT_CONFIRMED" };
+  }
+  if (!partner || partner.id !== booking.partner_id) return { ok: false, reason: "PARTNER_NOT_FOUND" };
+  const api = String(booking.provider_type ?? "local") === "api" || String(partner.provider_type ?? "local") === "api";
+  // Draft / disabled API partners (e.g. Premtimi, sandbox only) never notify.
+  if (api && partner.api_enabled !== true) return { ok: false, reason: "PARTNER_NOT_ACTIVE" };
+  if (api) {
+    const w = workflow;
+    if (booking.api_status !== "confirmed" || !booking.api_booking_reference || !w || w.state !== "confirmed" ||
+        !w.paid_at || w.provider_reference !== booking.api_booking_reference) {
+      return { ok: false, reason: "WORKFLOW_NOT_CONFIRMED" };
+    }
+  }
+  if (isSandboxBooking(booking, workflow) && !testBookingAllowed(booking, testAllowlist, "client")) {
+    return { ok: false, reason: "SANDBOX" };
+  }
+  if (!voucherReady) return { ok: false, reason: "VOUCHER_NOT_READY" };
+  return { ok: true };
 }
 
 // Stable identifiers for de-duplication.

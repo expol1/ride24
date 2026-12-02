@@ -121,3 +121,65 @@ test('delivery status and token de-duplication', () => {
   assert.equal(p.deliveryStatus({ devices: 2, sent: 0, failed: 2 }), 'failed');
   assert.deepEqual(p.uniqueTokens([{ fcm_token: ' a ' }, { fcm_token: 'a' }, { fcm_token: '' }, { fcm_token: null }, { fcm_token: 'b' }]).map((d) => d.fcm_token), ['a', 'b']);
 });
+
+// ---- 2026-12-02 (2): scoped booking_confirmed, test partner path ----
+const FAST = '776e8e67-0d41-4349-801c-f48fecfdc1d5';
+const paidLocal = { id: B, client_id: C, partner_id: P, status: 'paid', provider_type: 'local', reservation_code: 'R24-ABC' };
+const localPartner = { id: P, provider_type: 'local', api_enabled: false };
+const apiPartner = { id: P, provider_type: 'api', api_enabled: true };
+const apiBooking = { ...paidLocal, provider_type: 'api', api_status: 'confirmed', api_booking_reference: 'REF' };
+const wf = { state: 'confirmed', paid_at: '2026-12-01', provider_reference: 'REF', prepared_quote: { provider: 'caravel' } };
+
+test('confirmed scope: default FAST only, "all", explicit partner list', () => {
+  assert.equal(p.confirmedScopeAllows(FAST, '', FAST), true);
+  assert.equal(p.confirmedScopeAllows(P, '', FAST), false);
+  assert.equal(p.confirmedScopeAllows(P, 'all', FAST), true);
+  assert.equal(p.confirmedScopeAllows(P, ` ${P.toUpperCase()} , x`, FAST), true);
+  assert.equal(p.confirmedScopeAllows('', 'x', FAST), false);
+});
+
+test('confirmationEligible: local and API rules, Premtimi-like draft partner, sandbox, voucher', () => {
+  const ok = (x) => assert.deepEqual(x, { ok: true });
+  const no = (x, reason) => assert.deepEqual(x, { ok: false, reason });
+  ok(p.confirmationEligible({ booking: paidLocal, partner: localPartner, clientId: C, voucherReady: true }));
+  no(p.confirmationEligible({ booking: paidLocal, partner: localPartner, clientId: C, voucherReady: false }), 'VOUCHER_NOT_READY');
+  no(p.confirmationEligible({ booking: paidLocal, partner: localPartner, clientId: 'other', voucherReady: true }), 'CLIENT_MISMATCH');
+  for (const b of [{ status: 'accepted' }, { cancelled_at: 'x' }, { manual_review: true }]) {
+    no(p.confirmationEligible({ booking: { ...paidLocal, ...b }, partner: localPartner, clientId: C, voucherReady: true }), 'BOOKING_NOT_CONFIRMED');
+  }
+  no(p.confirmationEligible({ booking: paidLocal, partner: null, clientId: C, voucherReady: true }), 'PARTNER_NOT_FOUND');
+  ok(p.confirmationEligible({ booking: apiBooking, workflow: wf, partner: apiPartner, clientId: C, voucherReady: true }));
+  no(p.confirmationEligible({ booking: apiBooking, workflow: wf, partner: { ...apiPartner, api_enabled: false }, clientId: C, voucherReady: true }), 'PARTNER_NOT_ACTIVE');
+  for (const w of [null, { ...wf, state: 'provider_pending' }, { ...wf, paid_at: null }, { ...wf, provider_reference: 'X' }]) {
+    no(p.confirmationEligible({ booking: apiBooking, workflow: w, partner: apiPartner, clientId: C, voucherReady: true }), 'WORKFLOW_NOT_CONFIRMED');
+  }
+  no(p.confirmationEligible({ booking: { ...apiBooking, api_status: 'pending' }, workflow: wf, partner: apiPartner, clientId: C, voucherReady: true }), 'WORKFLOW_NOT_CONFIRMED');
+  const sbx = { ...paidLocal, reservation_code: 'R24-SBX-1' };
+  no(p.confirmationEligible({ booking: sbx, partner: localPartner, clientId: C, voucherReady: true }), 'SANDBOX');
+  ok(p.confirmationEligible({ booking: sbx, partner: localPartner, clientId: C, voucherReady: true, testAllowlist: `partner:${P},client:${C}` }));
+});
+
+test('test allowlist: sandbox exception only for listed partner (+ client for client pushes); default blocks', () => {
+  const sbx = { client_id: C, partner_id: P, status: 'rejected', reservation_code: 'R24-SBX-T' };
+  assert.equal(p.testBookingAllowed(sbx, '', 'client'), false);
+  assert.equal(p.testBookingAllowed(sbx, `partner:${P}`, 'client'), false);
+  assert.equal(p.testBookingAllowed(sbx, `partner:${P}`, 'partner'), true);
+  assert.equal(p.testBookingAllowed(sbx, `client:${C}`, 'client'), false);
+  assert.equal(p.testBookingAllowed(sbx, `partner:${P},client:${C}`, 'client'), true);
+  assert.equal(p.testBookingAllowed(sbx, `partner:not-a-uuid,client:${C}`, 'client'), false);
+  assert.equal(p.clientFreshness('booking_rejected', sbx, { clientId: C, now: NOW }).reason, 'SANDBOX');
+  assert.equal(p.clientFreshness('booking_rejected', sbx, { clientId: C, now: NOW, testAllowlist: `partner:${P},client:${C}` }).ok, true);
+  const pending = { ...sbx, status: 'pending', partner_response_deadline: iso(30) };
+  assert.equal(p.partnerFreshness('new_booking', pending, { partnerId: P, now: NOW }).reason, 'SANDBOX');
+  assert.equal(p.partnerFreshness('new_booking', pending, { partnerId: P, now: NOW, testAllowlist: `partner:${P}` }).ok, true);
+});
+
+test('partner status types: global setting unchanged, test partners only when listed', () => {
+  assert.equal(p.partnerTypeEnabled('new_booking', ''), true);
+  assert.equal(p.partnerTypeEnabled('paid', ''), false);
+  assert.equal(p.partnerTypeEnabled('paid', 'paid'), true);
+  assert.equal(p.partnerTypeEnabled('paid', '', { partnerId: P, testPartnerIds: P }), true);
+  assert.equal(p.partnerTypeEnabled('paid', '', { partnerId: P, testPartnerIds: '' }), false);
+  assert.equal(p.partnerTypeEnabled('paid', '', { partnerId: C, testPartnerIds: P }), false);
+  assert.equal(p.partnerTypeEnabled('bogus', '', { partnerId: P, testPartnerIds: P }), false);
+});
