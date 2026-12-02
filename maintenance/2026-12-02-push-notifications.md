@@ -4,17 +4,44 @@ Branch `fix/push-notifications-20261202`, PR #218. Scope: **push only**. No chan
 bookings, payments, refunds, vouchers, e-mail, `create-booking-request` or any provider
 integration (Caravel, Premtimi — not activated —, KayFleet, Arvent, AVIA).
 
-## Status
+## Status — DEPLOYED 2026-12-02 (owner approval)
 
-| Step | State |
+| Step | Result |
 |---|---|
-| Audit (production read-only) | done |
-| Code + migration on branch | done (commits `ce9b18b` … `a7f3583`) |
-| Local regression (full CI list) | main 625 → branch 646 tests, 0 fail (1 pre-existing skip) |
-| Isolated E2E (PGlite + real handlers + mocked FCM) | 12/12 |
-| GitHub CI (PR #218) | green: tests + Deno check (incl. partner-push) |
-| Migration dry-run on production (`BEGIN … ROLLBACK`) | OK, verified nothing persisted |
-| **Production deploy** | **NOT DONE — blocked by the session permission guard; awaiting owner approval** |
+| main before merge | `36c5e87`, no conflicts; PR #218 `clean`, CI green on `be1b3d9` (tests + Deno check) |
+| Rollback copies vs production | byte-identical: partner-push v20 `index.ts` 8940 B, client-push v25 `index.ts` 12014 B + `client-cancellation-notice.mjs` 6433 B |
+| Ambiguous FCM outcome hardening | added before deploy (`be1b3d9`): network error / timeout / 500,502,504 -> `uncertain`, never resent |
+| PR #218 merged | merge commit `f18fa6e` (tree identical to tested `be1b3d9`) |
+| Local regression (full CI list) | 649 tests, 648 pass, 0 fail, 1 pre-existing skip |
+| `partner-push` | **v21** deployed 15:49 UTC (ezbr `d828f22b...`), `verify_jwt=false` |
+| `client-push` | **v26** deployed 15:52 UTC (ezbr `2083ffcb...`), `verify_jwt=false` |
+| Migration `push_delivery_reliability` | applied, version `20261202155518`; recovery cutoff `2026-12-02 15:55:18 UTC` |
+| `PARTNER_PUSH_STATUS_TYPES` | **not set** -> partner status pushes off (only `new_booking`) |
+
+### Production smoke tests (dry_run: no FCM call, no ledger row, no real push)
+- partner-push, DB secret: `TYPE_DISABLED` for a `cancelled` notification; `STALE_STATUS` for a historical
+  `new_booking` (booking already cancelled); legacy `{booking_id,type}` with service-role bearer -> 200 `STALE_STATUS`;
+  wrong secret -> 401.
+- client-push: `booking_cancelled` -> would_send 1, TTL 43200 s, PL title, deep-link keys present;
+  `booking_rejected` -> would_send 1; historical `payment_required` -> `STALE_STATUS`;
+  historical `booking_confirmed` -> `BOOKING_NOT_CONFIRMED`; wrong secret -> 401.
+
+### Post-migration checks (production)
+- Triggers enabled: `trg_ride24_partner_push_dispatch` (new) + the five existing `trg_ride24_*` unchanged.
+- Cron `ride24-push-recover` `*/5`, first run 16:00 UTC `succeeded`.
+- Privileges: anon/authenticated cannot read `push_deliveries` / health view or execute claim/recover.
+- Dedup in a rolled-back transaction: claim -> `true`; same key -> `false`; after `uncertain` -> `false`;
+  after `failed, sent=0` (+60 s) -> `true`. A partner notification insert queued exactly one pg_net request to
+  `partner-push`. Rollback left 0 ledger rows, 17 partner notifications, empty queue.
+- History: all 18 client + 17 partner notifications predate the cutoff; `ride24_push_recover()` ->
+  `{"retried":0,"recovered":0}`, 0 rows in the recovery window, pg_net queue stayed empty.
+- Premtimi: partner `api_enabled=false`, `api_status=draft`, provider `api` (not a partner-app target), 0 bookings,
+  0 notifications, 0 devices; sandbox certification drivers use `@example.invalid` (blocked by the sandbox guard).
+  Not activated; functions unchanged (certification v12, webhook v5).
+- Logs 15:48-16:03 UTC: no function errors/warnings, no Postgres errors; cron 17 runs / 0 failures; integration
+  endpoints (api-booking-status-sync, avia-cancel-watch, email-worker, google-ads, admin-seo) all 200. Only
+  non-200 pg_net results: two intentional 401 probes and one pre-existing hourly 5 s timeout at :00 (present
+  before the deploy, unrelated to push). No regression -> no rollback.
 
 ## Audit findings (production 2026-12-02)
 
