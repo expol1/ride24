@@ -161,6 +161,8 @@ Branch head at start: fe853c3, already containing main a177baf (#216, #217); no 
 
 ## Owner test scenario (isolated environment, before LIVE)
 
+> Superseded on 2 December 2026 by the owner decision below: the acceptance test is the controlled production booking. Kept for reference only.
+
 Pre-requisites: the free local Supabase stack on the owner’s Docker host, with its own Auth, Postgres, Storage and mail capture with this branch deployed, a synthetic Premtimi partner enabled only in the local database, `PREMTIMI_SANDBOX_API_KEY`, a Stripe TEST `STRIPE_SECRET_KEY` and webhook secret, `PREMTIMI_SANDBOX_CHECKOUT_ENABLED=true`, a synthetic account ending in `@example.invalid` with mail captured by a local SMTP mailbox, saved driver licence date, and a test build of the WWW client and Android app pointing at that environment.
 
 1. WWW and Android, PL and EN: search Pristina → Prishtina Bus Station and back; check Ride24 categories, model names without "or similar", supplier photos, location names, prices equal to the supplier total, Kasko shown as included, no EUR 10 fee.
@@ -197,19 +199,66 @@ Run on 1 December 2026 on the owner's Windows workstation, three LF checkouts (m
 4. Provide the LIVE webhook signing secret and confirm the same signature contract (or confirm LIVE may run polling-only at launch).
 5. Confirm that the agreed place fees (1 Dec) are live in sandbox and `return_to_a_different_location` is no longer offered; until then airport one-way stays closed. International returns stay closed.
 6. Confirm that LIVE prices, Kasko inclusion, free city/bus-station returns and the 18–67 / 1-year licence rules equal sandbox.
-7. Process one controlled LIVE reservation from Ride24 after owner approval.
+7. Process (confirm in the office) one controlled LIVE reservation from Ride24 after owner approval, and then its cancellation.
 
-## Production activation procedure
+## Owner decision, 2 December 2026, 08:46 CET
 
-Only after: partner items 2–4, a passed isolated E2E (scenario above), owner approval of this PR and a separate owner approval for LIVE.
+The local E2E environment and Stripe TEST configuration are frozen as they are (CI 11/11 on e40cd61). They will not be extended. The final acceptance test is a **controlled production booking**, as for Fast and Arvent: Stripe LIVE, a real Premtimi LIVE reservation, owner account only. The owner performs the standard refund manually after the cancellation. Existing refund rules are unchanged: manual after a standard client cancellation, and automatic single refund after supplier rejection or expiry. Android 1.0.31 and the working partners stay unchanged. Public sales stay closed until the controlled LIVE booking passes and the owner approves.
 
-1. Record current state: deployed versions of `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, `stripe-webhook`, `api-booking-dispatch`, `api-booking-status-sync`; the Premtimi `partners` and `partner_api_credentials` rows; list of pending/paid Premtimi workflows (expected: none).
-2. Merge PR 200 (owner) and deploy the shared functions from the merged revision with Premtimi still `api_enabled=false`, `api_status=draft`. Run the existing smoke checks for AVIA, Arvent, Caravel, Fast, Renteon and a local partner.
-3. Set Edge secrets: `PREMTIMI_LIVE_API_KEY`, `PREMTIMI_LIVE_API_URL` (exact base URL). Create Vault secret `PREMTIMI_LIVE_WEBHOOK_SECRET` only if a LIVE webhook will be used. Do not set `PREMTIMI_LIVE_FULFILLMENT_APPROVED` yet.
-4. Switch configuration in one transaction: `partner_api_credentials.api_url` = LIVE base URL and `partners.api_settings.premtimi_environment = 'live'`. Sales remain closed.
-5. Read-only LIVE checks via the admin connection test: ping identity, locations (city + bus station present), vehicles, city-pair offers in both directions and one airport same-point offer; compare totals with the partner price list.
-6. Controlled booking (owner only, offers stay hidden from everyone else): set `PREMTIMI_CONTROLLED_USER_ID=<owner auth user UUID>` (account with `profiles.role='admin'`), `PREMTIMI_CONTROLLED_ACCESS_ENABLED=true`, `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true`, and `api_settings.premtimi_controlled_live=true`, keeping `api_enabled=false`. Sign in as the owner, search, quote, book and pay one real booking; verify quote, PLN payment, supplier `PR-…`, confirmation, voucher, e-mail, PUSH; cancel per agreement and verify the single refund. Check from a second, non-owner account and logged out that no Premtimi offer appears. Then switch the controlled mode off.
-7. Open public sales only with explicit release approval: `PREMTIMI_LIVE_PUBLIC_SALES=true`, `api_enabled=true`, `api_status` per the existing release convention.
+## Production procedure (controlled LIVE test)
+
+Each step needs the owner's go-ahead. Stop at the first failed check and go to Rollback.
+
+### 1. Merge PR 200 and deploy with Premtimi sales closed
+
+1. Pre-checks: PR CI green on the head. `partners` row 510e5ce5-… shows `api_enabled=false`, `api_status=draft`, `api_settings` without `premtimi_controlled_live`. No Premtimi workflows exist. Edge secrets `PREMTIMI_CONTROLLED_ACCESS_ENABLED`, `PREMTIMI_LIVE_FULFILLMENT_APPROVED` and `PREMTIMI_LIVE_PUBLIC_SALES` are unset.
+2. Record, for rollback, the deployed version and the source commit of every function below (`supabase functions list`).
+3. The owner merges PR 200, with a merge commit and no squash of unrelated history. No database migration is part of this PR.
+4. Deploy from the merged `main` **only** the functions on the Premtimi path, one at a time, with the repository `config.toml` (it keeps `create_checkout_session verify_jwt=false`): `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, `stripe-webhook`, `api-booking-dispatch`, `api-booking-status-sync`, `generate-voucher`, `client-cancel-booking`, `api-partner-admin`. The other functions that import the changed shared modules are not redeployed and keep running their current build. `premtimi-sandbox-*` stay as deployed.
+5. Smoke test immediately after each deployment, with no new bookings. Search, read-only options and a quote for Fast, Arvent, Caravel, AVIA, Renteon and one local partner: same offers and prices as before the deployment. Anonymous and normal-user search shows **no** Premtimi offer. Check function logs for new errors.
+
+### 2. LIVE configuration (after the partner sends the address and key)
+
+1. Edge secrets: `PREMTIMI_LIVE_API_KEY`, which must differ from the sandbox key, and `PREMTIMI_LIVE_API_URL`, the exact base URL: HTTPS `rentacarpremtimi.com` or a sub-domain, path `/api/partner/v1`. Do not set `PREMTIMI_LIVE_FULFILLMENT_APPROVED` yet.
+2. In one transaction: `partner_api_credentials.api_url` = the LIVE base URL and `partners.api_settings.premtimi_environment='live'`. `api_enabled` stays false.
+3. Admin connection test: `GET /ping` returns `partner=ride24`, and `environment`, if reported, is production.
+
+### 3. Verify real offers and prices (read-only)
+
+Through the admin connection test and searches as the owner after step 4, with no booking:
+- Locations: Prishtina Airport, Pristina city and Prishtina Bus Station are present. Models carry Ride24 categories, display names without the supplier's "or similar", and supplier-owned photos.
+- Price shown = supplier `total` + border fee only. CASCO (Kasko) is included in the price. No deposit, no credit card required, unlimited km. Payment at pickup, plus the separate Ride24 booking fee (PLN, online).
+- Extras: roof box (paid), child seat and additional driver (free). Re-quote after a change of border or extras.
+- Place fees, compared with `total` and `breakdown.place_fees`:
+  - 1–4 days, airport pickup: +10 EUR; airport return: +10 EUR; both: +20 EUR.
+  - 5 days or more, airport: 0 EUR.
+  - City and bus station: 0 EUR.
+  - Ride24 never adds a fee of its own.
+- `return_to_a_different_location` is not offered. If LIVE still offers it, airport one-way stays closed (`PREMTIMI_AIRPORT_ONE_WAY_ENABLED` unset). Only same-point and city↔bus-station rentals are tested.
+- Driver rules: 18–67 years and one year of licence.
+
+### 4. Owner-only access
+
+Set `PREMTIMI_CONTROLLED_USER_ID`, the owner's auth UUID (`profiles.role='admin'`), then `PREMTIMI_CONTROLLED_ACCESS_ENABLED=true`, and in the database `api_settings.premtimi_controlled_live=true`. Keep `api_enabled=false`. Check that a second account and a logged-out session see no Premtimi offers on WWW and on Android 1.0.31.
+
+### 5. Real booking
+
+1. Set `PREMTIMI_LIVE_FULFILLMENT_APPROVED=true`. The production `STRIPE_SECRET_KEY` (`sk_live_`) is used unchanged.
+2. The owner books on WWW (or Android 1.0.31): a city or bus-station rental, preferably with a date far ahead and at least one extra. The owner pays the Ride24 fee with Stripe LIVE.
+3. Check:
+   - exactly one `bookings` row and one `api_booking_workflows` row;
+   - `partner_reference=R24-PRM-<booking id>`;
+   - one supplier `PR-…` reference;
+   - the price equals the supplier total.
+4. The partner confirms in its office. Check: workflow `confirmed`, one voucher PDF (PL/EN terms: CASCO, airport fees, free city and bus station), one confirmation e-mail, and one PUSH on the owner's device. A re-run of the worker sends no duplicate.
+
+### 6. Cancellation and synchronisation
+
+The owner cancels as a client on WWW or Android. Check that the supplier status is `cancelled` (status sync, GET API) and that Ride24 shows "cancelled" in both clients. Following the existing rules there is **no** automatic refund: the owner issues the standard refund manually in Stripe. Check that no second refund is created by the system. Then switch off the owner-only mode: `premtimi_controlled_live=false` and unset `PREMTIMI_CONTROLLED_ACCESS_ENABLED`. Record the evidence in this README.
+
+### 7. Public sales (only after a passed step 5–6 and explicit owner approval)
+
+`PREMTIMI_LIVE_PUBLIC_SALES=true`, `api_enabled=true`, `api_status` according to the existing release convention. Monitor the first public bookings.
 
 ## Rollback
 
