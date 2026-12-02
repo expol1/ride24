@@ -27,7 +27,7 @@ create table if not exists public.push_deliveries (
   booking_id uuid,
   type text not null,
   status text not null default 'claimed'
-    check (status in ('claimed', 'sent', 'partial', 'failed', 'skipped', 'no_devices')),
+    check (status in ('claimed', 'sent', 'partial', 'failed', 'uncertain', 'skipped', 'no_devices')),
   attempts integer not null default 1,
   devices integer not null default 0,
   sent integer not null default 0,
@@ -53,8 +53,11 @@ revoke all on table public.push_deliveries from public, anon, authenticated;
 grant select, insert, update, delete on table public.push_deliveries to service_role;
 
 -- Atomic claim. TRUE = caller may send now. A notification is sent at most
--- once; only a delivery that reached NO device (status failed, sent=0) may be
--- claimed again, at most 3 attempts, not more often than once a minute.
+-- once; only a delivery that certainly reached NO device (status failed,
+-- sent=0) may be claimed again, at most 3 attempts, not more often than once
+-- a minute. 'uncertain' (network error / timeout / FCM 5xx other than 503:
+-- FCM may have accepted it), 'partial', 'sent' and a 'claimed' row left by a
+-- crashed run are never re-sent.
 create or replace function public.ride24_push_claim(
   p_dedup_key text,
   p_audience text,

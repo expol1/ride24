@@ -171,7 +171,10 @@ export function deepLinkData(audience, bookingId) {
 
 // FCM v1 error classification (no token in output).
 // invalidToken: the device token is dead and may be deleted.
-// retryable:    transient; a later attempt may succeed.
+// retryable:    FCM did NOT accept the message (429 quota, 503 unavailable),
+//               so sending again cannot create a duplicate.
+// uncertain:    FCM may or may not have accepted it (500/502/504, other 5xx).
+//               Never retried, neither in-call nor by ride24_push_recover.
 /** @param {number} status @param {any} payload */
 export function classifyFcmError(status, payload) {
   const err = payload && typeof payload === "object" ? payload.error : null;
@@ -186,14 +189,28 @@ export function classifyFcmError(status, payload) {
     (status === 404 && code !== "SENDER_ID_MISMATCH") ||
     (code === "INVALID_ARGUMENT" && tokenInvalidMessage);
   const retryable = !invalidToken &&
-    (status === 429 || status >= 500 || ["UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED"].includes(code));
-  return { code: String(code).slice(0, 60), invalidToken, retryable };
+    (status === 429 || status === 503 || code === "UNAVAILABLE" || code === "QUOTA_EXCEEDED");
+  const uncertain = !invalidToken && !retryable && status >= 500;
+  return { code: String(code).slice(0, 60), invalidToken, retryable, uncertain };
 }
 
-// Delivery outcome for push_deliveries.status.
-/** @param {{devices: number, sent: number, failed: number}} counts */
-export function deliveryStatus({ devices, sent, failed }) {
+// A request that threw (network error, connection reset, timeout) has an
+// unknown outcome: FCM may already have delivered it.
+/** @param {unknown} error */
+export function classifySendException(error) {
+  const name = String(/** @type {any} */ (error)?.name ?? "");
+  const code = name === "TimeoutError" || name === "AbortError" ? "TIMEOUT" : "NETWORK_ERROR";
+  return { code, invalidToken: false, retryable: false, uncertain: true };
+}
+
+export const FCM_REQUEST_TIMEOUT_MS = 10_000;
+
+// Delivery outcome for push_deliveries.status. "uncertain" wins over
+// everything except a clean send: such a delivery is never retried.
+/** @param {{devices: number, sent: number, failed: number, uncertain?: number}} counts */
+export function deliveryStatus({ devices, sent, failed, uncertain = 0 }) {
   if (!devices) return "no_devices";
+  if (uncertain > 0) return "uncertain";
   if (sent > 0 && failed === 0) return "sent";
   if (sent > 0) return "partial";
   return "failed";

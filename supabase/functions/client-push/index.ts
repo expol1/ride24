@@ -3,6 +3,8 @@ import { cancellationConfirmed, cancellationPushText } from "../_shared/client-c
 import {
   CLIENT_TYPES,
   classifyFcmError,
+  classifySendException,
+  FCM_REQUEST_TIMEOUT_MS,
   clientFreshness,
   collapseKey,
   deepLinkData,
@@ -17,7 +19,9 @@ import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
 // v26 vs v25: delivery-time freshness for every type (status, owner, payment
 // deadline), deadline-bound TTL, at-most-once delivery (push_deliveries),
 // on-device collapse key/tag, sandbox isolation, deep-link data keys, dry-run
-// diagnostics, FCM error classification and one retry for transient errors.
+// diagnostics, FCM error classification; one in-call retry only when FCM did
+// not accept the message (429/503); network errors/timeouts/5xx are recorded
+// as "uncertain" and never resent (no duplicates).
 // Texts, channel and existing data keys are unchanged.
 
 type ServiceAccount = {
@@ -37,7 +41,7 @@ type ClientNotificationRow = {
 // deno-lint-ignore no-explicit-any
 type BookingRow = Record<string, any>;
 
-type SendResult = { ok: boolean; invalid: boolean; code?: string };
+type SendResult = { ok: boolean; invalid: boolean; code?: string; retryable?: boolean; uncertain?: boolean };
 
 const FAST_PARTNER_ID = "776e8e67-0d41-4349-801c-f48fecfdc1d5";
 const BOOKING_COLUMNS =
@@ -226,28 +230,39 @@ Deno.serve(async (req) => {
     const accessToken = await getGoogleAccessToken(serviceAccount);
     const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/messages:send`;
 
-    const sendOnce = async (message: unknown): Promise<SendResult & { retryable?: boolean }> => {
-      const fcmResponse = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          "content-type": "application/json; charset=utf-8",
-        },
-        body: JSON.stringify({ message }),
-      });
-      if (fcmResponse.ok) {
-        await fcmResponse.body?.cancel().catch(() => undefined);
-        return { ok: true, invalid: false };
+    // One FCM request. Never throws: a network error or timeout is reported
+    // as "uncertain" (FCM may have accepted the message) and is never resent.
+    const sendOnce = async (message: unknown): Promise<SendResult> => {
+      try {
+        const fcmResponse = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            "content-type": "application/json; charset=utf-8",
+          },
+          body: JSON.stringify({ message }),
+          signal: AbortSignal.timeout(FCM_REQUEST_TIMEOUT_MS),
+        });
+        if (fcmResponse.ok) {
+          await fcmResponse.body?.cancel().catch(() => undefined);
+          return { ok: true, invalid: false };
+        }
+        const text = await fcmResponse.text().catch(() => "");
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(text); } catch { parsed = null; }
+        const c = classifyFcmError(fcmResponse.status, parsed);
+        const invalid = c.invalidToken || text.includes("registration-token-not-registered");
+        if (!invalid) console.error("FCM client send failed", fcmResponse.status, c.code);
+        return { ok: false, invalid, code: c.code, retryable: c.retryable && !invalid, uncertain: c.uncertain && !invalid };
+      } catch (error) {
+        const c = classifySendException(error);
+        console.error("FCM client send uncertain", c.code);
+        return { ok: false, invalid: false, code: c.code, retryable: false, uncertain: true };
       }
-      const text = await fcmResponse.text();
-      let parsed: unknown = null;
-      try { parsed = JSON.parse(text); } catch { parsed = null; }
-      const c = classifyFcmError(fcmResponse.status, parsed);
-      const invalid = c.invalidToken || text.includes("registration-token-not-registered");
-      if (!invalid) console.error("FCM client send failed", fcmResponse.status, c.code);
-      return { ok: false, invalid, code: c.code, retryable: c.retryable };
     };
 
+    // In-call retry ONLY when FCM certainly did not accept the message
+    // (429 / 503): a retry can never produce a duplicate.
     const results: SendResult[] = await Promise.all(
       devices.map(async ({ fcm_token, locale }) => {
         const message = buildMessage(fcm_token, locale);
@@ -271,9 +286,10 @@ Deno.serve(async (req) => {
 
     const sent = results.filter((x) => x.ok).length;
     const failed = results.length - sent;
+    const uncertain = results.filter((x) => x.uncertain).length;
     const errorCodes = [...new Set(results.filter((x) => !x.ok).map((x) => x.code || "UNKNOWN"))].join(",");
     await finishDelivery(admin, tracked, dedupKey, {
-      status: deliveryStatus({ devices: devices.length, sent, failed }),
+      status: deliveryStatus({ devices: devices.length, sent, failed, uncertain }),
       devices: devices.length,
       sent,
       failed,
@@ -282,7 +298,7 @@ Deno.serve(async (req) => {
       error: errorCodes || null,
     });
 
-    return json({ ok: true, sent, failed, removed: invalidTokens.length, ttl });
+    return json({ ok: true, sent, failed, uncertain, removed: invalidTokens.length, ttl });
   } catch (error) {
     console.error("client-push", error);
     if (admin) {

@@ -39,7 +39,10 @@ in both tables, 0 sandbox bookings in `bookings`.
 
 - `supabase/migrations/20261202160000_push_delivery_reliability.sql`
   - `push_deliveries` ledger (RLS on, service_role only), `ride24_push_claim` / `ride24_push_finish`
-    (at-most-once; retry only if **no** device was reached; ≤3 attempts; ≥60 s apart).
+    (at-most-once; retry only if **certainly no** device was reached; ≤3 attempts; ≥60 s apart).
+  - Ambiguous FCM outcome (network error, 10 s timeout, HTTP 500/502/504) → status `uncertain`:
+    never retried in-call, never claimed again, never recovered (FCM may already have delivered).
+    In-call retry only for 429/503 (FCM did not accept the message).
   - `trg_ride24_partner_push_dispatch` on `partner_app_notifications` → `partner-push {notification_id}`.
   - `ride24_push_recover()` + cron `ride24-push-recover` (`*/5`): retries failed deliveries (<1 h) and
     re-dispatches notifications with no ledger row (3 min – 1 h old, created **after** the migration;

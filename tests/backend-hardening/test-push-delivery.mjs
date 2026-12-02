@@ -83,7 +83,7 @@ test('dedup identifiers and deep links are stable and bounded', () => {
 
 test('FCM errors: dead tokens removed, config errors never delete tokens, transient errors retried', () => {
   const unreg = p.classifyFcmError(404, { error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } });
-  assert.deepEqual(unreg, { code: 'UNREGISTERED', invalidToken: true, retryable: false });
+  assert.deepEqual(unreg, { code: 'UNREGISTERED', invalidToken: true, retryable: false, uncertain: false });
   const badToken = p.classifyFcmError(400, { error: { status: 'INVALID_ARGUMENT', message: 'The registration token is not a valid FCM registration token', details: [{ errorCode: 'INVALID_ARGUMENT' }] } });
   assert.equal(badToken.invalidToken, true);
   const badPayload = p.classifyFcmError(400, { error: { status: 'INVALID_ARGUMENT', message: 'Invalid value at message.android.ttl', details: [{ errorCode: 'INVALID_ARGUMENT' }] } });
@@ -93,6 +93,25 @@ test('FCM errors: dead tokens removed, config errors never delete tokens, transi
   assert.equal(p.classifyFcmError(503, { error: { status: 'UNAVAILABLE' } }).retryable, true);
   assert.equal(p.classifyFcmError(429, null).retryable, true);
   assert.equal(p.classifyFcmError(500, null).code, 'HTTP_500');
+});
+
+test('ambiguous FCM outcomes are never resent; only "not accepted" (429/503) is retried', () => {
+  for (const [status, body] of [[429, { error: { status: 'RESOURCE_EXHAUSTED', details: [{ errorCode: 'QUOTA_EXCEEDED' }] } }], [503, { error: { status: 'UNAVAILABLE' } }]]) {
+    const c = p.classifyFcmError(status, body);
+    assert.equal(c.retryable, true, `${status} retryable`); assert.equal(c.uncertain, false);
+  }
+  for (const status of [500, 502, 504]) {
+    const c = p.classifyFcmError(status, status === 500 ? { error: { status: 'INTERNAL' } } : null);
+    assert.equal(c.retryable, false, `${status} must not be retried`); assert.equal(c.uncertain, true);
+  }
+  for (const status of [400, 401, 403]) assert.equal(p.classifyFcmError(status, null).uncertain, false);
+  const timeout = Object.assign(new Error('t'), { name: 'TimeoutError' });
+  assert.deepEqual(p.classifySendException(timeout), { code: 'TIMEOUT', invalidToken: false, retryable: false, uncertain: true });
+  assert.equal(p.classifySendException(new TypeError('connection reset')).code, 'NETWORK_ERROR');
+  assert.equal(p.deliveryStatus({ devices: 2, sent: 1, failed: 1, uncertain: 1 }), 'uncertain');
+  assert.equal(p.deliveryStatus({ devices: 1, sent: 0, failed: 1, uncertain: 1 }), 'uncertain');
+  assert.equal(p.deliveryStatus({ devices: 1, sent: 0, failed: 1, uncertain: 0 }), 'failed');
+  assert.ok(p.FCM_REQUEST_TIMEOUT_MS > 0 && p.FCM_REQUEST_TIMEOUT_MS <= 15_000, 'below the pg_net timeout');
 });
 
 test('delivery status and token de-duplication', () => {

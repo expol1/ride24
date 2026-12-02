@@ -112,7 +112,7 @@ function fcmMock() {
     const { message } = JSON.parse(init.body);
     attempts.push(message);
     const f = failures.get(message.token);
-    if (f) { const r = typeof f === 'function' ? f() : f; if (r) return Response.json(r.body, { status: r.status }); }
+    if (f) { const r = typeof f === 'function' ? f(init) : f; if (r) return Response.json(r.body, { status: r.status }); }
     sent.push({ app: u.includes('ride24-test-partner') ? 'partner' : 'client', message });
     return Response.json({ name: `projects/x/messages/${sent.length}` });
   };
@@ -125,7 +125,7 @@ async function loadHandler(rel, env, admin, fetchImpl) {
   let handler;
   const quiet = process.env.PUSH_E2E_DEBUG ? console : { ...console, error: () => {}, warn: () => {} };
   vm.runInNewContext(code, {
-    exports: {}, console: quiet, URL, URLSearchParams, TextEncoder, atob, btoa, Uint8Array, JSON, Promise, Date, setTimeout,
+    exports: {}, console: quiet, URL, URLSearchParams, TextEncoder, atob, btoa, Uint8Array, JSON, Promise, Date, setTimeout, AbortSignal,
     crypto: webcrypto, Request, Response, Headers,
     Deno: { env: { get: (k) => env[k] }, serve: (h) => { handler = h; } },
     fetch: fetchImpl,
@@ -458,4 +458,47 @@ test('schema: ledger private, claim at-most-once, diagnostics view, unregister t
   await new Promise((r) => setTimeout(r, 20));
   assert.equal((await fresh.query(`select public.ride24_push_rollout_at() as t`)).rows[0].t.getTime(), before, 'cutoff does not move with time');
   assert.equal((await fresh.query(`select count(*)::int n from cron.job where jobname = 'ride24-push-recover'`)).rows[0].n, 1);
+});
+
+test('ambiguous Firebase outcome: network error / timeout / 500 recorded as uncertain and never resent', async () => {
+  const s = await system();
+  s.fcm.failures.set('tok-c-en', () => { throw new TypeError('connection reset by peer'); });
+  s.fcm.failures.set('tok-c-pl', () => ({ status: 500, body: { error: { status: 'INTERNAL' } } }));
+  s.fcm.failures.set('tok-p1', (init) => { const e = new Error('The signal has been aborted'); e.name = 'TimeoutError'; void init; throw e; });
+  const id = await s.booking();
+  const partnerRes = await s.drain();
+  assert.equal(partnerRes[0].body.uncertain, 1);
+  await s.db.query(`update public.bookings set status = 'rejected' where id = $1`, [id]);
+  const res = await s.drain();
+  const client = res.find((r) => r.fn === 'client-push').body;
+  assert.equal(client.uncertain, 2); assert.equal(client.sent, 0);
+  assert.equal(s.fcm.attempts.filter((m) => m.token === 'tok-c-pl').length, 1, 'HTTP 500 is not retried in-call');
+  assert.equal(s.fcm.attempts.filter((m) => m.token === 'tok-c-en').length, 1, 'network error is not retried in-call');
+  const devices = (await s.db.query(`select count(*)::int n from public.client_app_devices`)).rows[0].n;
+  assert.equal(devices, 2, 'no token deleted on an ambiguous outcome');
+  const rows = await s.ledger();
+  assert.deepEqual(rows.map((r) => [r.audience, r.status]).sort(), [['client', 'uncertain'], ['partner', 'uncertain']]);
+  assert.match(rows.find((r) => r.audience === 'client').last_error, /INTERNAL|NETWORK_ERROR/);
+  assert.equal(rows.find((r) => r.audience === 'partner').last_error, 'TIMEOUT');
+  // neither the recovery job nor a manual re-dispatch may resend
+  s.fcm.failures.clear();
+  await s.db.query(`update public.push_deliveries set updated_at = now() - interval '10 minutes'`);
+  assert.deepEqual((await s.db.query(`select public.ride24_push_recover(20) as r`)).rows[0].r, { retried: 0, recovered: 0 });
+  const n = (await s.db.query(`select id from public.client_app_notifications where booking_id = $1`, [id])).rows[0].id;
+  assert.equal((await s.call('client-push', { notification_id: n })).body.skipped, 'DUPLICATE');
+  assert.equal(s.fcm.sent.length, 0);
+});
+
+test('mixed outcome: one device delivered, one dead token -> partial, never resent to the delivered device', async () => {
+  const s = await system();
+  s.fcm.failures.set('tok-c-en', { status: 404, body: { error: { details: [{ errorCode: 'UNREGISTERED' }] } } });
+  const id = await s.booking();
+  await s.db.query(`update public.bookings set status = 'rejected' where id = $1`, [id]);
+  await s.drain();
+  const [row] = await s.ledger(`audience = 'client'`);
+  assert.equal(row.status, 'partial'); assert.equal(row.sent, 1); assert.equal(row.removed_tokens, 1);
+  await s.db.query(`update public.push_deliveries set updated_at = now() - interval '10 minutes'`);
+  assert.equal((await s.db.query(`select public.ride24_push_recover(20) as r`)).rows[0].r.retried, 0);
+  await s.drain();
+  assert.deepEqual(tokens(s.fcm, 'client'), ['tok-c-pl']);
 });

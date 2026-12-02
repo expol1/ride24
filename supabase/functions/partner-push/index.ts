@@ -1,6 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   classifyFcmError,
+  classifySendException,
+  FCM_REQUEST_TIMEOUT_MS,
   collapseKey,
   deepLinkData,
   deliveryStatus,
@@ -24,6 +26,8 @@ import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
 //    TTL = FCM default 28 days, so an expired request could pop up days later);
 //  * devices limited to the partner account's current user (account change);
 //  * sandbox isolation, deep-link data keys, dry-run, error classification;
+//    network errors / timeouts / 5xx other than 503 are "uncertain" and never
+//    resent (no duplicate when FCM may already have delivered);
 //  * status types other than new_booking are opt-in (PARTNER_PUSH_STATUS_TYPES)
 //    until the partner app is accepted for them.
 // Message format for new_booking is unchanged (data-only, same keys + extras).
@@ -284,24 +288,33 @@ Deno.serve(async (req) => {
 
     let sent = 0;
     let failed = 0;
+    let uncertain = 0;
     const staleTokenIds: string[] = [];
     const errorCodes = new Set<string>();
 
     for (const device of devices) {
+      // Never throws: network error / timeout = uncertain (FCM may have
+      // accepted the message) and is never resent.
       const sendOnce = async () => {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json; charset=utf-8" },
-          body: JSON.stringify({ message: { token: device.fcm_token, data, android } }),
-        });
-        if (response.ok) {
-          await response.body?.cancel().catch(() => undefined);
-          return { ok: true as const };
+        try {
+          const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json; charset=utf-8" },
+            body: JSON.stringify({ message: { token: device.fcm_token, data, android } }),
+            signal: AbortSignal.timeout(FCM_REQUEST_TIMEOUT_MS),
+          });
+          if (response.ok) {
+            await response.body?.cancel().catch(() => undefined);
+            return { ok: true as const };
+          }
+          const payload = await response.json().catch(() => null);
+          return { ok: false as const, status: response.status, ...classifyFcmError(response.status, payload) };
+        } catch (error) {
+          return { ok: false as const, status: 0, ...classifySendException(error) };
         }
-        const payload = await response.json().catch(() => null);
-        return { ok: false as const, status: response.status, ...classifyFcmError(response.status, payload) };
       };
 
+      // In-call retry only when FCM certainly did not accept it (429/503).
       let result = await sendOnce();
       if (!result.ok && result.retryable) {
         await new Promise((r) => setTimeout(r, 500));
@@ -312,8 +325,9 @@ Deno.serve(async (req) => {
         continue;
       }
       failed += 1;
+      if (result.uncertain) uncertain += 1;
       errorCodes.add(result.code);
-      console.error("partner-push FCM send failed", result.status, result.code);
+      console.error(result.uncertain ? "partner-push FCM send uncertain" : "partner-push FCM send failed", result.status, result.code);
       if (result.invalidToken && typeof device.id === "string") staleTokenIds.push(device.id);
     }
 
@@ -323,7 +337,7 @@ Deno.serve(async (req) => {
     }
 
     await finishDelivery(admin, tracked, dedupKey, {
-      status: deliveryStatus({ devices: devices.length, sent, failed }),
+      status: deliveryStatus({ devices: devices.length, sent, failed, uncertain }),
       devices: devices.length,
       sent,
       failed,
@@ -337,6 +351,7 @@ Deno.serve(async (req) => {
       booking_id: bookingId,
       sent,
       failed,
+      uncertain,
       stale_tokens_removed: staleTokenIds.length,
       ttl,
     });

@@ -128,7 +128,7 @@ async function runPush({notification,booking,devices}){
     :t==='client_app_devices'?{...chain({data:devices,error:null}),delete:()=>({in:async()=>({})})}
     :t==='bookings'?chain({data:booking,error:null}):chain({data:null,error:null})};
   const sandbox={exports:{},console,URL,URLSearchParams,TextEncoder,atob,btoa,Uint8Array,JSON,Promise,
-    crypto:webcrypto,Response,
+    crypto:webcrypto,Response,AbortSignal,setTimeout,
     Deno:{env:{get:k=>env[k]},serve:h=>{handler=h;}},
     fetch:async(url,init)=>{if(String(url).includes('oauth2'))return new Response(JSON.stringify({access_token:'t'}));
       sent.push(JSON.parse(init.body).message);return new Response('{}');},
