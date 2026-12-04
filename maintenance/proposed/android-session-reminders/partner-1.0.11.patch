@@ -1,0 +1,215 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 5538ce8..813d856 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -29,8 +29,8 @@ android {
+         applicationId = "pl.ride24.partner"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 11
+-        versionName = "1.0.10"
++        versionCode = 12
++        versionName = "1.0.11"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+ 
+diff --git a/app/src/main/java/pl/ride24/partner/data/Ride24Api.kt b/app/src/main/java/pl/ride24/partner/data/Ride24Api.kt
+index cf2732e..fd9b835 100644
+--- a/app/src/main/java/pl/ride24/partner/data/Ride24Api.kt
++++ b/app/src/main/java/pl/ride24/partner/data/Ride24Api.kt
+@@ -52,7 +52,10 @@ class Ride24Api(
+                 runCatching {
+                     execute(
+                         Request.Builder()
+-                            .url("${baseUrl()}/auth/v1/logout")
++                            // 1.0.11: scope=local ends ONLY this device's session. Without it GoTrue
++                            // uses scope=global: a logout on another device of the same account (on
++                            // 2026-12-03 most likely the Google Play test robot) revoked this phone too.
++                            .url("${baseUrl()}$LOGOUT_PATH")
+                             .header("apikey", anonKey())
+                             .header("Authorization", "Bearer ${session.accessToken}")
+                             .post("{}".toRequestBody(jsonMedia))
+@@ -388,3 +391,6 @@ class Ride24Api(
+ 
+ open class ApiException(message: String, val httpCode: Int? = null, val errorCode: String = "") : IOException(message)
+ open class AuthException(message: String, errorCode: String = "") : ApiException(message, 401, errorCode)
++
++/** 1.0.11: Supabase logout of the current device only (never scope=global). */
++internal const val LOGOUT_PATH = "/auth/v1/logout?scope=local"
+diff --git a/app/src/test/java/pl/ride24/partner/data/SessionScopeTest.kt b/app/src/test/java/pl/ride24/partner/data/SessionScopeTest.kt
+new file mode 100644
+index 0000000..1315672
+--- /dev/null
++++ b/app/src/test/java/pl/ride24/partner/data/SessionScopeTest.kt
+@@ -0,0 +1,171 @@
++package pl.ride24.partner.data
++
++import kotlinx.coroutines.*
++import okhttp3.*
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.RequestBody.Companion.toRequestBody
++import okhttp3.ResponseBody.Companion.toResponseBody
++import org.json.JSONObject
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.IOException
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicInteger
++
++/**
++ * 1.0.11 — sign-out of one device must never end the session of another device.
++ * A small GoTrue model: every device has its own refresh token / session; logout without
++ * scope (= GoTrue default "global") revokes all sessions of the user, scope=local only the caller's.
++ */
++class SessionScopeTest {
++    private val media = "application/json".toMediaType()
++
++    private class FakeAuth {
++        val refreshOwner = ConcurrentHashMap<String, String>()   // refresh token -> device
++        val accessOwner = ConcurrentHashMap<String, String>()    // access token  -> device
++        val logoutUrls = mutableListOf<String>()
++        val refreshes = AtomicInteger()
++        var counter = AtomicInteger()
++        fun issue(device: String): Pair<String, String> {
++            val n = counter.incrementAndGet()
++            val access = "access-$device-$n"; val refresh = "refresh-$device-$n"
++            accessOwner[access] = device; refreshOwner[refresh] = device
++            return access to refresh
++        }
++    }
++
++    private fun response(request: Request, status: Int, body: String) = Response.Builder()
++        .request(request).protocol(Protocol.HTTP_1_1).code(status).message("Test")
++        .body(body.toResponseBody(media)).build()
++
++    private fun authJson(access: String, refresh: String) =
++        """{"access_token":"$access","refresh_token":"$refresh","expires_in":3600,"user":{"id":"partner-a","email":"p@example.invalid"}}"""
++
++    private fun httpFor(auth: FakeAuth, offline: () -> Boolean = { false }) = OkHttpClient.Builder().addInterceptor { chain ->
++        val request = chain.request()
++        if (offline()) throw IOException("offline")
++        val path = request.url.encodedPath
++        when {
++            path.endsWith("/token") -> {
++                auth.refreshes.incrementAndGet()
++                val token = JSONObject(request.body!!.let { b -> okio.Buffer().also { b.writeTo(it) }.readUtf8() }).getString("refresh_token")
++                val device = auth.refreshOwner.remove(token)
++                    ?: return@addInterceptor response(request, 400, """{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}""")
++                val (a, r) = auth.issue(device)
++                response(request, 200, authJson(a, r))
++            }
++            path.endsWith("/logout") -> {
++                synchronized(auth.logoutUrls) { auth.logoutUrls += request.url.toString() }
++                val device = auth.accessOwner[request.header("Authorization")!!.removePrefix("Bearer ")]
++                if (request.url.queryParameter("scope") == "local") {
++                    auth.refreshOwner.entries.removeIf { it.value == device }
++                    auth.accessOwner.entries.removeIf { it.value == device }
++                } else { // GoTrue default: global
++                    auth.refreshOwner.clear(); auth.accessOwner.clear()
++                }
++                response(request, 204, "")
++            }
++            else -> response(request, 200, "[]")
++        }
++    }.build()
++
++    private fun deviceSession(auth: FakeAuth, device: String, expired: Boolean = true): Session {
++        val (a, r) = auth.issue(device)
++        return Session(a, r, if (expired) 1 else Long.MAX_VALUE / 4, "partner-a", "p@example.invalid")
++    }
++
++    @Test fun logoutUsesLocalScope() = runBlocking {
++        val auth = FakeAuth()
++        val store = MemorySessionStore(deviceSession(auth, "phone", expired = false))
++        Ride24Api(store, httpFor(auth)).logout()
++        assertEquals(1, auth.logoutUrls.size)
++        assertTrue(auth.logoutUrls.single(), auth.logoutUrls.single().endsWith("/auth/v1/logout?scope=local"))
++        assertNull(store.value)
++    }
++
++    @Test fun logoutOnSecondDeviceKeepsTheFirstDeviceSignedIn() = runBlocking {
++        val auth = FakeAuth()
++        val phone = MemorySessionStore(deviceSession(auth, "phone"))
++        val robot = MemorySessionStore(deviceSession(auth, "robot", expired = false))
++        Ride24Api(robot, httpFor(auth)).logout()                    // e.g. Google Play test device
++        val phoneApi = Ride24Api(phone, httpFor(auth))
++        val restored = phoneApi.restoreSession()                     // phone refreshes afterwards
++        assertNotNull("phone must stay signed in", restored)
++        assertFalse(phoneApi.isSessionRecoveryPending())
++        assertEquals(0, phone.clears)
++    }
++
++    @Test fun globalLogoutModelReproducesTheReportedIncident() = runBlocking {
++        // Same model, old URL (no scope): the phone is revoked -> refresh_token_not_found twice -> recovery.
++        val auth = FakeAuth()
++        val phone = MemorySessionStore(deviceSession(auth, "phone"))
++        val robotAccess = auth.issue("robot").first
++        httpFor(auth).newCall(Request.Builder().url("https://x.invalid/auth/v1/logout").header("Authorization", "Bearer $robotAccess")
++            .post("{}".toRequestBody(media)).build()).execute().close()
++        val api = Ride24Api(phone, httpFor(auth))
++        assertNull(api.restoreSession())
++        assertTrue(api.isSessionRecoveryPending())
++        assertEquals("two refresh attempts, as in the Auth log at 06:27:37/38", 2, auth.refreshes.get())
++        assertNotNull("credential kept for recovery, not silently wiped", phone.value)
++    }
++
++    @Test fun parallelRefreshFromUiAndFcmUsesTheRefreshTokenOnce() = runBlocking {
++        val auth = FakeAuth()
++        val store = MemorySessionStore(deviceSession(auth, "phone"))
++        val api = Ride24Api(store, httpFor(auth))
++        (1..12).map { i -> async(Dispatchers.Default) { if (i % 2 == 0) api.restoreSession() else runCatching { api.registerDevice("t", "pl") } } }.awaitAll()
++        assertEquals(1, auth.refreshes.get())
++        assertEquals(0, store.clears)
++        assertFalse(api.isSessionRecoveryPending())
++    }
++
++    @Test fun offlineLogoutStillEndsTheLocalSessionAndNothingIsRestoredAfterwards() = runBlocking {
++        val auth = FakeAuth()
++        val store = MemorySessionStore(deviceSession(auth, "phone", expired = false))
++        var offline = true
++        val api = Ride24Api(store, httpFor(auth) { offline })
++        api.logout()
++        assertNull(store.value)
++        offline = false
++        assertNull("no silent restore after a deliberate logout", api.restoreSession())
++        assertNull(Ride24Api(store, httpFor(auth)).restoreSession())   // app restart
++    }
++
++    @Test fun transientRefreshFailuresKeepTheSession() = runBlocking {
++        for ((status, body) in listOf(
++            500 to "Internal", 502 to "<html>Bad gateway</html>", 503 to "Maintenance", 504 to "Timeout",
++            429 to """{"error_code":"over_request_rate_limit"}""", 200 to "<html>captive portal</html>"
++        )) {
++            val store = MemorySessionStore(savedSession())
++            val http = OkHttpClient.Builder().addInterceptor { response(it.request(), status, body) }.build()
++            val api = Ride24Api(store, http)
++            assertEquals("$status", "old", api.restoreSession()?.accessToken)
++            assertFalse("$status", api.isSessionRecoveryPending())
++            assertEquals("$status", 0, store.clears)
++        }
++    }
++
++    @Test fun storedSessionSurvivesAppRestartAndUpdate() = runBlocking {
++        val auth = FakeAuth()
++        val store = MemorySessionStore(deviceSession(auth, "phone", expired = false))
++        val first = Ride24Api(store, httpFor(auth)).restoreSession()
++        val afterRestart = Ride24Api(store, httpFor(auth)).restoreSession()   // new process, same encrypted store
++        assertEquals(first?.accessToken, afterRestart?.accessToken)
++        assertEquals(0, auth.refreshes.get())
++    }
++
++    @Test fun accountChangeReplacesTheSession() = runBlocking {
++        val store = MemorySessionStore(savedSession(expired = false, user = "partner-a"))
++        val http = OkHttpClient.Builder().addInterceptor { chain ->
++            val r = chain.request()
++            if (r.url.encodedPath.endsWith("/token")) response(r, 200,
++                """{"access_token":"b","refresh_token":"rb","expires_in":3600,"user":{"id":"partner-b","email":"b@example.invalid"}}""")
++            else response(r, 204, "")
++        }.build()
++        val api = Ride24Api(store, http)
++        api.logout()
++        api.login("b@example.invalid", "x")
++        assertEquals("partner-b", store.value?.userId)
++    }
++
++}
