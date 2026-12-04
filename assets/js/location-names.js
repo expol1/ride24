@@ -90,11 +90,18 @@
 
   function dictionaryLocation(location) {
     const country = normalized(canonicalCountry(location?.country));
-    const name = normalized(location?.location_name || location?.display_name);
-    if (!country || !name) return null;
-    return dictionaryRows.find(row => row.category === "location"
-      && normalized(canonicalCountry(row.parent_country_en)) === country
-      && [row.name_en, row.name_pl].some(candidate => normalized(candidate) === name)) || null;
+    const names = [location?.location_name, location?.display_name]
+      .map(normalized).filter(Boolean);
+    if (!country || !names.length) return null;
+    // Keep legacy location_name as the booking key. Use a canonical display_name
+    // only as a translation fallback, so old Android/booking references still work.
+    for (const name of names) {
+      const match = dictionaryRows.find(row => row.category === "location"
+        && normalized(canonicalCountry(row.parent_country_en)) === country
+        && [row.name_en, row.name_pl].some(candidate => normalized(candidate) === name));
+      if (match) return match;
+    }
+    return null;
   }
 
   function canonicalLocationName(value, country) {
