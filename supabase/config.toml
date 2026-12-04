@@ -538,3 +538,13 @@ verify_jwt = false
 
 [functions.partner-push]
 verify_jwt = false
+
+# Premtimi LIVE: internal readiness auditor uses service-role JWT.
+[functions.premtimi-live-audit]
+verify_jwt = true
+entrypoint = "./functions/premtimi-live-audit/index.ts"
+
+# External Premtimi supplier uses raw-body HMAC verification, not Supabase JWT.
+[functions.premtimi-live-webhook]
+verify_jwt = false
+entrypoint = "./functions/premtimi-live-webhook/index.ts"
