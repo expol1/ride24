@@ -265,11 +265,14 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
                 ['regional','Albania, Macedonia Północna i Czarnogóra','Albania, North Macedonia and Montenegro'],
                 ['serbia','Serbia','Serbia'], ['regional_serbia','Kraje regionalne i Serbia','Regional countries and Serbia'],
                 ['schengen','Strefa Schengen','Schengen area']]) {
-                const option=node('option',label(pl,en)); option.value=code; select.append(option);
+                const rate=quote.premtimi.border_options?.find(x=>x.code===code&&Number.isSafeInteger(x.price_cents)&&x.price_cents>=0);
+                const suffix=rate?' — '+money(rate.price_cents,'EUR')+' / '+label('wynajem','rental'):'';
+                const option=node('option',label(pl,en)+suffix); option.value=code; select.append(option);
             }
             select.value=quote.premtimi.border;
             select.onchange=()=>{border=select.value; refresh();};
             borderLabel.append(select); picker.append(borderLabel);
+            picker.append(node('small',label('Schengen: minimalna stawka samochodu 50 EUR za dzień. Pełna cena aktualizuje się po wyborze.', 'Schengen: minimum car rate EUR 50 per day. The full price is updated after selection.')));
         }
         const visibleCatalog = isKayfleet ? quote.catalog.filter(extra => extra.id !== 'kayfleet:additional_drivers') : quote.catalog;
         if (!visibleCatalog.length) picker.append(node('p', label('Partner nie udostępnił dodatków do rezerwacji online.', 'This partner has no extras available to book online.')));
@@ -338,6 +341,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             if (quote.premtimi) {
                 const rental=p.items.find(item=>item.kind==='rental');
                 row(total,label('Wynajem','Car rental'),money(rental.customer_cents,p.currency));
+                for(const item of p.items.filter(item=>item.kind==='fee' && ['premtimi:airport_fee','premtimi:border_fee'].includes(item.id))) row(total,isEn()?item.name_en:item.name_pl,money(item.customer_cents,p.currency));
                 for(const item of selected) row(total,(isEn()?item.name_en:item.name_pl)+' × '+item.quantity,money(item.customer_cents,p.currency));
                 row(total,label('Łącznie','Total'),money(p.total_cents,p.currency),true);
                 return;
