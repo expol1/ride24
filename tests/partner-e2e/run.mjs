@@ -88,7 +88,7 @@ try {
   await cp(join(root,'supabase/functions/_shared/premtimi-environment.mjs'),join(functions,'_shared/premtimi-environment.mjs'));
   await cp(join(root,'supabase/functions/generate-voucher'),join(functions,'generate-voucher'),{recursive:true});
   for (const name of ['ride24-security.ts','voucher-booking-items.mjs','caravel-voucher-pricing.mjs',
-    'partner-voucher-notices.mjs','caravel-voucher-confirmation-guard.mjs','voucher-supplier-reference.mjs']) {
+    'partner-voucher-notices.mjs','caravel-voucher-confirmation-guard.mjs','voucher-supplier-reference.mjs','premtimi-price-display.mjs']) {
     await cp(join(root,'supabase/functions/_shared',name),join(functions,'_shared',name));
   }
   started = true;
