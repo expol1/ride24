@@ -168,3 +168,22 @@ test('Premtimi border fee names follow the confirmed package in both languages',
     assert.deepEqual(splitPremtimiPrice(old,offer),result);
   }
 });
+
+
+test('Premtimi final voucher notice follows every accepted border option',async()=>{
+  const {premtimiVoucherBorderDetail}=await import('../supabase/functions/_shared/partner-voucher-notices.mjs');
+  const booking={partner_id:'510e5ce5-60e7-4c51-82d5-0308bcf9b446'};
+  for(const [code,en,pl] of [
+    ['none','Kosovo only','Tylko Kosowo'],
+    ['regional','Albania, North Macedonia, Montenegro','Albania, Macedonia Północna, Czarnogóra'],
+    ['serbia','Serbia','Serbia'],
+    ['regional_serbia','Albania, North Macedonia, Montenegro, Serbia','Albania, Macedonia Północna, Czarnogóra, Serbia'],
+    ['schengen','Schengen countries, Albania, North Macedonia, Montenegro, Serbia','Kraje strefy Schengen, Albania, Macedonia Północna, Czarnogóra, Serbia']
+  ]){
+    const row={...booking,pricing_items_snapshot:{premtimi_border:code}};
+    assert.equal(premtimiVoucherBorderDetail(row,'en'),'Cross-border cover: '+en+'.');
+    assert.equal(premtimiVoucherBorderDetail(row,'pl'),'Wyjazd za granicę: '+pl+'.');
+  }
+  assert.match(premtimiVoucherBorderDetail(booking,'en'),/Not specified/);
+  assert.equal(premtimiVoucherBorderDetail({partner_id:'other'},'en'),'');
+});
