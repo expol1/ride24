@@ -148,3 +148,23 @@ test('Premtimi airport and border fees are split once without changing accepted 
   assert.deepEqual(premtimiBorderRates({currency:'EUR',border_options:[{code:'regional',price:10,per:'rental'},{code:'none',price:0,per:'rental'},{code:'schengen',price:65,per:'rental'}]}),[{code:'regional',price_cents:1000},{code:'none',price_cents:0},{code:'schengen',price_cents:6500}]);
   assert.deepEqual(premtimiBorderRates({currency:'EUR',border_options:[{code:'regional',price:10,per:'rental'},{code:'regional',price:20,per:'rental'}]}),[]);
 });
+
+
+test('Premtimi border fee names follow the confirmed package in both languages', async()=>{
+  const {splitPremtimiPrice}=await import('../supabase/functions/_shared/premtimi-price-display.mjs');
+  for(const [code,suffix,price] of [['regional','AL, MK, ME',10],['serbia','RS',10],['regional_serbia','AL, MK, ME, RS',20],['schengen','Schengen + AL, MK, ME, RS',65]]) {
+    const cents=3699+1000+price*100;
+    const snapshot={version:2,currency:'EUR',premtimi_border:code,partner_cents:cents,gross_cents:cents+134,online_pln_cents:596,items:[{kind:'rental',partner_cents:cents,customer_cents:cents+134}]};
+    const offer={total:cents/100,breakdown:{rental:30,kasko:6.99,place_fees:10,border_fee:price}};
+    const result=splitPremtimiPrice(snapshot,offer);
+    const fee=result.items.find(x=>x.id==='premtimi:border_fee');
+    assert.equal(fee.name_pl,'Wyjazd zagraniczny ('+suffix+')');
+    assert.equal(fee.name_en,'Cross-border fee ('+suffix+')');
+    assert.equal(fee.customer_cents,price*100);
+    assert.equal(result.gross_cents,snapshot.gross_cents);
+    assert.equal(result.items.reduce((s,x)=>s+x.customer_cents,0),snapshot.gross_cents);
+    assert.equal(splitPremtimiPrice(result,offer),result);
+    const old={...result,items:result.items.map(x=>x.id===fee.id?{...x,name_pl:'Wyjazd zagraniczny (w cenie)',name_en:'Cross-border fee (included)'}:x)};
+    assert.deepEqual(splitPremtimiPrice(old,offer),result);
+  }
+});
