@@ -106,3 +106,26 @@ test('a search quote cannot be repriced after a switch of the Premtimi environme
       err => err.code === 'QUOTE_CHANGED');
   }
 });
+
+
+// Regress the actual checkout guard: Premtimi stores a revalidated accepted
+// snapshot, not the Renteon-only provider_quote_data.calculated marker.
+test('Stripe checkout accepts a revalidated LIVE Premtimi quote, not sandbox or incomplete quotes',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const source=await readFile(new URL('../supabase/functions/create_checkout_session/index.ts',import.meta.url),'utf8');
+  const expression=source.match(/const acceptedQuote=([\s\S]*?);\s*if\(qe\|\|q\?\.booking_id!==booking\.id\|\|!acceptedQuote\)/)?.[1];
+  assert.ok(expression,'final accepted-quote guard and booking binding must remain present');
+  const accepts=new Function('booking','q','premtimi','isCaravelBooking','return Boolean('+expression+')');
+  const booking={partners:{api_provider:'custom'}};
+  const raw={premtimi:{environment:'live'},provider_quote_data:{environment:'live'},ride24_options:{snapshot:{partner_cents:6699}}};
+  assert.equal(accepts(booking,{raw_response:raw},true,()=>false),true);
+  assert.equal(accepts(booking,{raw_response:raw},false,()=>false),false);
+  for(const changed of [{premtimi:{environment:'sandbox'}},{provider_quote_data:{environment:'sandbox'}},{ride24_options:{}},{premtimi:undefined}])
+    assert.equal(accepts(booking,{raw_response:{...raw,...changed}},true,()=>false),false);
+  assert.equal(accepts(booking,{raw_response:{ride24_options:{},provider_quote_data:{calculated:{}}}},false,()=>false),true);
+  assert.equal(accepts({partners:{api_provider:'arvent_kolaycar'}},{},false,()=>false),true);
+  assert.equal(accepts({partners:{api_provider:'kayfleet'}},{raw_response:{ride24_options:{},provider_quote_data:{kayfleet:true,quote:{deposit_amount:0,insurance_excess:0}}}},false,()=>false),true);
+  assert.equal(accepts({caravel_supplier_quote_id:'c'},{raw_response:{provider_quote_data:{provider:'caravel',quote_id:'c'}}},false,()=>true),true);
+  const revalidation=source.indexOf('const prepared=await revalidatePaidProvider(credentials,cart,quote)');
+  assert.ok(revalidation>=0 && revalidation<source.indexOf('const acceptedQuote=') && source.indexOf('const acceptedQuote=')<source.indexOf('const session = await stripe.checkout.sessions.create('));
+});
