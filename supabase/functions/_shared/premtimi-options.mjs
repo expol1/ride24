@@ -56,8 +56,8 @@ export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate
     days,extraQuote:{items,total_cents:Math.round(payable*100)-rentalCents},
     loyaltyPercent:Number(Array.isArray(loyalty.data)?loyalty.data[0]:loyalty.data),nbpRate:rate});
   for(const item of snapshot.items.filter(i=>i.kind==='extra')) [item.name_pl,item.name_en]=labels[item.code];
-  snapshot=splitPremtimiPrice(snapshot,offer);
   snapshot.premtimi_border=response.data.border;
+  snapshot=splitPremtimiPrice(snapshot,offer);
   const binding={user_id:user.id,driver_id:body.driver_id||null,additional_driver_id:body.additional_driver_id||null,
     ages,selections,border:response.data.border};
   const fingerprint=await priceFingerprint(snapshot,binding);
