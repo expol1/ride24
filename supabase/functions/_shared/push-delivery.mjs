@@ -38,6 +38,21 @@ export const PARTNER_TYPES = Object.freeze([
 // partners in scope (ride24_push_settings.partner_response_reminders), so the type itself is enabled.
 export const PARTNER_REMINDER_TYPES = Object.freeze(["response_reminder_2h", "response_reminder_30m"]);
 
+// The 2 h reminder belongs to the window (30 min, 2 h] before the deadline; it is never delivered once the
+// 30 min stage has started (late cron run, recovery, FCM queue): its TTL ends 30 min before the deadline.
+export const REMINDER_2H_CUTOFF_MS = 30 * 60 * 1000;
+
+// Scope of partner reminders (ride24_push_settings.partner_response_reminders): "off" | "all" | partner ids.
+// Re-checked by partner-push at every delivery, including recovery retries: turning reminders off (or removing
+// a partner) also stops reminders that were already queued.
+/** @param {string} partnerId @param {string | null | undefined} scopeValue */
+export function reminderScopeAllows(partnerId, scopeValue) {
+  const list = csv(scopeValue);
+  if (!list.length || list.includes("off")) return false;
+  if (list.includes("all")) return true;
+  return !!partnerId && list.includes(String(partnerId).trim().toLowerCase());
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const isUuid = (v) => typeof v === "string" && UUID_RE.test(v.trim());
 
@@ -140,6 +155,11 @@ export function partnerFreshness(type, booking, { partnerId, now = Date.now(), t
     const deadline = earliestDeadline(booking.partner_response_deadline, booking.expires_at);
     const ttl = ttlSeconds({ deadlineMs: deadline, now, cap: MAX_TTL_SECONDS });
     if (ttl === 0) return { ok: false, reason: "RESPONSE_DEADLINE_PASSED" };
+    if (type === "response_reminder_2h" && deadline !== null) {
+      const stageTtl = ttlSeconds({ deadlineMs: deadline - REMINDER_2H_CUTOFF_MS, now, cap: MAX_TTL_SECONDS });
+      if (stageTtl === 0) return { ok: false, reason: "REMINDER_STAGE_PASSED" };
+      return { ok: true, ttl: stageTtl };
+    }
     return { ok: true, ttl };
   }
   return { ok: true, ttl: ttlSeconds({ now }) };

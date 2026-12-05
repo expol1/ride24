@@ -696,3 +696,39 @@ test('partner response reminders: status changes after queueing -> stale, nothin
   assert.equal(r.scope, 'off');
   assert.equal((await off.db.query(`select count(*)::int c from public.partner_app_notifications where type like 'response_reminder%'`)).rows[0].c, 0);
 });
+
+test('partner reminders: switching off stops already queued sends; late 2 h never arrives with the 30 min one; recovery re-checks scope', async () => {
+  const s = await system();
+  await s.db.query(`update public.ride24_push_settings set value = $1 where key = 'partner_response_reminders'`, [s.ids.p1]);
+  const id = await reminderBooking(s, { minutesLeft: 100 });
+  await s.drain(); const before = s.fcm.sent.length;
+  await s.db.query(`select public.ride24_partner_response_reminders()`);          // queued (pg_net)
+  await s.db.query(`update public.ride24_push_settings set value = 'off' where key = 'partner_response_reminders'`);
+  await s.drain();
+  assert.equal(s.fcm.sent.length, before, 'nothing sent after switching off');
+  assert.deepEqual((await s.ledger(`type = 'response_reminder_2h'`)).map((r) => r.skip_reason), ['REMINDER_SCOPE']);
+
+  // a 2 h reminder delivered late (e.g. by recovery) when only 20 min are left -> dropped; 30 min still sent
+  await s.db.query(`update public.ride24_push_settings set value = 'all' where key = 'partner_response_reminders'`);
+  const late = await reminderBooking(s, { minutesLeft: 20 });
+  await s.drain(); const b2 = s.fcm.sent.length;
+  await s.db.query(`insert into public.partner_app_notifications(partner_id, booking_id, type) values ($1, $2, 'response_reminder_2h')`, [s.ids.p1, late]);
+  await s.db.query(`select public.ride24_partner_response_reminders()`);
+  await s.drain();
+  const types = s.fcm.sent.slice(b2).map((x) => x.message.data.type);
+  assert.deepEqual(types, ['response_reminder_30m']);
+  assert.deepEqual((await s.ledger(`type = 'response_reminder_2h' and booking_id = $1`, [late])).map((r) => r.skip_reason), ['REMINDER_STAGE_PASSED']);
+
+  // recovery of a lost dispatch goes through the same check: scope removed -> skipped
+  const lost = await reminderBooking(s, { minutesLeft: 100 });
+  await s.drain();
+  await s.db.query(`delete from net.requests where not processed`);
+  await s.db.query(`select public.ride24_partner_response_reminders()`);
+  await s.db.query(`delete from net.requests where not processed`);              // dispatch lost
+  await s.db.query(`update public.partner_app_notifications set created_at = now() - interval '10 minutes' where booking_id = $1 and type like 'response_reminder%'`, [lost]);
+  await s.db.query(`update public.ride24_push_settings set value = 'off' where key = 'partner_response_reminders'`);
+  await s.db.query(`select public.ride24_push_recover()`);
+  await s.drain();
+  assert.deepEqual((await s.ledger(`type = 'response_reminder_2h' and booking_id = $1`, [lost])).map((r) => r.skip_reason), ['REMINDER_SCOPE']);
+  assert.ok(id);
+});

@@ -195,3 +195,15 @@ test('partner reminder types: enabled, pending only, deadline-bound TTL', () => 
   assert.equal(p.partnerFreshness('response_reminder_30m', { ...b, partner_response_deadline: iso(-1) }, { partnerId: P, now: NOW }).reason, 'RESPONSE_DEADLINE_PASSED');
   assert.equal(p.partnerFreshness('response_reminder_2h', { ...b, partner_id: C }, { partnerId: P, now: NOW }).reason, 'PARTNER_MISMATCH');
 });
+
+test('partner reminder scope and 2 h stage cut-off (checked at every delivery)', () => {
+  assert.equal(p.reminderScopeAllows(P, 'all'), true);
+  assert.equal(p.reminderScopeAllows(P, ` ${P.toUpperCase()} `), true);
+  assert.equal(p.reminderScopeAllows(P, `${C}`), false);
+  for (const v of ['off', '', null, undefined]) assert.equal(p.reminderScopeAllows(P, v), false, String(v));
+  const b = { partner_id: P, status: 'pending', reservation_code: 'R24-X' };
+  const two = p.partnerFreshness('response_reminder_2h', { ...b, partner_response_deadline: iso(100) }, { partnerId: P, now: NOW });
+  assert.equal(two.ok, true); assert.ok(two.ttl <= 70 * 60, 'TTL ends when the 30 min stage starts');
+  assert.equal(p.partnerFreshness('response_reminder_2h', { ...b, partner_response_deadline: iso(25) }, { partnerId: P, now: NOW }).reason, 'REMINDER_STAGE_PASSED');
+  assert.equal(p.partnerFreshness('response_reminder_30m', { ...b, partner_response_deadline: iso(25) }, { partnerId: P, now: NOW }).ok, true);
+});
