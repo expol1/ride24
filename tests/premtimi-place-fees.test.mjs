@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {allowedPremtimiRoute, auditPlaceFees, expectedPlaceFees, modelGroups} from '../supabase/functions/_shared/premtimi-catalog.mjs';
+import {allowedPremtimiRoute, auditPlaceFees, expectedPlaceFees, modelGroups, domesticLocations} from '../supabase/functions/_shared/premtimi-catalog.mjs';
 import {supplierTotal} from '../supabase/functions/_shared/premtimi-sandbox.mjs';
 
 const airport = {id: 1, name: 'Prishtina International Airport', country: 'XK', airport: true};
@@ -89,4 +89,18 @@ test('tariff evidence checks all available models and reconciles the complete su
   assert.equal(audit([]),false);
   for (const bad of [{days:5},{total:133.98},{extras:undefined},{currency:'USD'},
     {extras:[{code:'return_to_a_different_location'}]}]) assert.equal(audit([offer,{...offer,...bad}]),false);
+});
+
+
+test('Premtimi display mapping preserves supplier IDs, matches Ride24 groups and hides contradictory Polo', () => {
+  const models=[['seat-ibiza-manual','standard','manual','A'],['vw-polo-manual','compact','manual','A'],['vw-polo-automatic','compact','manual','A'],['audi-a3-automatic','compact','automatic','B'],['skoda-octavia-automatic','compact','automatic','C'],['vw-passat-b8-automatic','compact','automatic','C'],['vw-jetta-automatic','compact','automatic','C'],['vw-tiguan-automatic','suv','automatic','D'],['audi-a4-b8-automatic','compact','automatic','E'],['vw-touran-automatic','van','automatic','F']];
+  const groups=modelGroups(models.map(([code,category,transmission])=>({code,name:code,category,transmission,photos:[]})),null,'live');
+  assert.deepEqual(groups.map(g=>g.external_id),models.map(m=>m[0]));
+  assert.deepEqual(groups.map(g=>g.class_code),models.map(m=>m[3]));
+  assert.equal(groups.find(g=>g.external_id==='vw-polo-automatic').active,false);
+  assert.equal(modelGroups([{code:'vw-polo-automatic',name:'Polo',category:'compact',transmission:'automatic',photos:[]}])[0].active,true);
+  const locations=domesticLocations(rows);
+  assert.deepEqual(locations.map(x=>x.external_id),['1','2','3']);
+  assert.deepEqual(locations.map(x=>x.display_name),['Prishtina International Airport (PRN)','Pristina City','Pristina Bus Station']);
+  assert.ok(locations.every(x=>x.country==='Kosovo'&&x.city==='Pristina'&&x.region==='Pristina'&&!x.extra_fee&&x.extra_fee_amount===0&&x.return_fee_amount===0));
 });
