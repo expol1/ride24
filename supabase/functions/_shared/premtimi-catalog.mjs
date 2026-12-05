@@ -1,9 +1,16 @@
 import { supplierTotal } from './premtimi-sandbox.mjs';
 const classes = {economy:'A',compact:'B',standard:'C',suv:'D',luxury:'E',van:'F'};
+const ride24Models = {
+  'seat-ibiza-manual':'A','vw-polo-manual':'A','vw-polo-automatic':'A',
+  'audi-a3-automatic':'B','seat-leon-automatic':'B','vw-golf-6-manual':'B','vw-golf-6-automatic':'B','vw-golf-7-manual':'B','vw-golf-7-automatic':'B','vw-golf-plus-automatic':'B',
+  'skoda-octavia-automatic':'C','vw-jetta-automatic':'C','vw-passat-b7-automatic':'C','vw-passat-b8-automatic':'C',
+  'vw-tiguan-automatic':'D','audi-a4-b8-automatic':'E','vw-touran-automatic':'F',
+};
+const ride24CategoryNames={A:'Economy',B:'Compact',C:'Midsize',D:'SUV',E:'Premium',F:'Van / Family'};
 export function modelGroups(models, quote = null, environment = 'sandbox') {
   const offers = new Map(quote?.offers?.map(o => [o.model,o]));
   return models.flatMap(model => {
-    const classCode = classes[model.category];
+    const classCode = ride24Models[model.code] ?? classes[model.category];
     if (!classCode || !model.code || !model.name) return [];
     const offer = offers.get(model.code);
     if (quote && (!offer?.available || offer.currency !== 'EUR' || !Number.isFinite(offer.total) ||
@@ -13,8 +20,8 @@ export function modelGroups(models, quote = null, environment = 'sandbox') {
     const image = model.photos?.find(p => p.credit === null && /^https:\/\//i.test(p.url))?.url ?? null;
     return [{external_id:model.code, class_code:classCode, example_model:model.name.replace(/\s+or similar$/i, '').trim(),
       transmission:{manual:'Manual',automatic:'Automatic'}[model.transmission] ?? null,
-      fuel_type:model.fuel,seats:model.seats,image,deposit_amount:0,active:true,currency:'EUR',
-      features:{doors:model.doors, category_name:model.category,noCreditCard:true,noCardHold:true},
+      fuel_type:model.fuel,seats:model.seats,image,deposit_amount:0,active:!(model.code==='vw-polo-automatic' && model.transmission!=='automatic'),currency:'EUR',
+      features:{doors:model.doors, category_name:ride24Models[model.code] ? ride24CategoryNames[classCode] : model.category,noCreditCard:true,noCardHold:true},
       public_price:offer ? offer.total / offer.days : 0,
       ...(offer ? {price_is_total:true,public_price_total:offer.total,provider_quote_data:{
         environment,model:model.code,days:offer.days,border:quote.border,total:offer.total,
@@ -44,9 +51,15 @@ export function allowedPremtimiRoute(rows, pickupId, returnId, {airportOneWay = 
 }
 
 export function domesticLocations(rows) {
-  return rows.filter(row=>row.country === 'XK' && Number.isSafeInteger(row.id) && row.name)
-    .map(row=>({external_id:String(row.id),country:'Kosovo',city:row.city,region:row.city || 'Kosovo',
-      location_name:row.name,type:row.airport?'airport':'office',active:true,
+  const names={
+    'Prishtina International Airport':['Prishtina International Airport (PRN)','airport'],
+    'Pristina':['Pristina City','city'],
+    'Prishtina City':['Pristina City','city'],
+    'Prishtina Bus Station':['Pristina Bus Station','office'],
+  };
+  return rows.filter(row=>row.country === 'XK' && Number.isSafeInteger(row.id) && Object.hasOwn(names,row.name))
+    .map(row=>({external_id:String(row.id),country:'Kosovo',city:'Pristina',region:'Pristina',
+      location_name:names[row.name][0],display_name:names[row.name][0],type:names[row.name][1],active:true,
       // Place fees are already in the supplier quote.
       extra_fee:false,extra_fee_amount:0,return_fee_amount:0}));
 }
