@@ -129,3 +129,22 @@ test('Stripe checkout accepts a revalidated LIVE Premtimi quote, not sandbox or 
   const revalidation=source.indexOf('const prepared=await revalidatePaidProvider(credentials,cart,quote)');
   assert.ok(revalidation>=0 && revalidation<source.indexOf('const acceptedQuote=') && source.indexOf('const acceptedQuote=')<source.indexOf('const session = await stripe.checkout.sessions.create('));
 });
+
+
+test('Premtimi airport and border fees are split once without changing accepted totals',async()=>{
+  const {splitPremtimiPrice,premtimiBorderRates}=await import('../supabase/functions/_shared/premtimi-price-display.mjs');
+  const snapshot={version:2,currency:'EUR',partner_cents:6699,gross_cents:6833,total_cents:6833,online_pln_cents:596,commission_cents:134,loyalty_discount_cents:0,items:[
+    {kind:'rental',id:null,partner_cents:6699,customer_cents:6833},
+    {kind:'extra',id:'child_seat',partner_cents:0,customer_cents:0},
+    {kind:'extra',id:'additional_driver',partner_cents:0,customer_cents:0}]};
+  const offer={total:66.99,breakdown:{rental:30,kasko:6.99,place_fees:10,border_fee:20}};
+  const out=splitPremtimiPrice(snapshot,offer);
+  assert.deepEqual(out.items.map(x=>[x.id,x.partner_cents,x.customer_cents]),[[null,3699,3833],['premtimi:airport_fee',1000,1000],['premtimi:border_fee',2000,2000],['child_seat',0,0],['additional_driver',0,0]]);
+  assert.equal(out.partner_cents,6699);assert.equal(out.gross_cents,6833);assert.equal(out.online_pln_cents,596);assert.equal(snapshot.items.length,3);
+  assert.equal(splitPremtimiPrice(out,offer),out);
+  assert.equal(splitPremtimiPrice(snapshot,{...offer,breakdown:{...offer.breakdown,border_fee:99}}),snapshot);
+  const five={...snapshot,partner_cents:3699,gross_cents:3833,items:[{...snapshot.items[0],partner_cents:3699,customer_cents:3833}]};
+  assert.equal(splitPremtimiPrice(five,{total:36.99,breakdown:{rental:30,kasko:6.99,place_fees:0,border_fee:0}}),five);
+  assert.deepEqual(premtimiBorderRates({currency:'EUR',border_options:[{code:'regional',price:10,per:'rental'},{code:'none',price:0,per:'rental'},{code:'schengen',price:65,per:'rental'}]}),[{code:'regional',price_cents:1000},{code:'none',price_cents:0},{code:'schengen',price_cents:6500}]);
+  assert.deepEqual(premtimiBorderRates({currency:'EUR',border_options:[{code:'regional',price:10,per:'rental'},{code:'regional',price:20,per:'rental'}]}),[]);
+});
