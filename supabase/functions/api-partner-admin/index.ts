@@ -25,6 +25,7 @@ import { caravelProductionReadClient } from "../_shared/caravel-paid-fulfillment
 
 // Caravel is configured in this same modal like any API partner; only its UUID is routed.
 const CARAVEL_PARTNER_ID = "78721481-7619-44df-a9b7-5faa344b69bb";
+const PREMTIMI_PARTNER_ID = "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
 
 type AdminClient = Awaited<ReturnType<typeof requireAdmin>>["admin"];
 type Action = "get" | "save" | "test" | "sync" | "activate" | "deactivate";
@@ -486,6 +487,8 @@ async function saveConfiguration(
   partner: PartnerRow,
   body: RequestBody,
 ): Promise<void> {
+  // Premtimi environment and keys are managed separately in server-side configuration.
+  if (partner.id === PREMTIMI_PARTNER_ID) throw new Error("Premtimi: konfiguracja LIVE jest zarządzana bezpiecznie poza formularzem ogólnym");
   const previousCredentials = await getCredentials(admin, partner.id);
   const apiUrl = cleanRequiredApiUrl(body.api_url);
   const provider = cleanEnum(
@@ -628,7 +631,7 @@ async function updateFailureState(
   const partnerPatch: Record<string, unknown> = {
     api_status: "error",
     api_last_error: message,
-    api_settings: { configured: true, status: "error" },
+    ...(partnerId !== PREMTIMI_PARTNER_ID ? { api_settings: { configured: true, status: "error" } } : {}),
   };
   if (operation === "test") partnerPatch.api_last_test_at = now;
   if (disableApi) partnerPatch.api_enabled = false;
@@ -673,7 +676,7 @@ async function testConnection(
       api_status: "tested",
       api_last_test_at: now,
       api_last_error: null,
-      api_settings: { configured: true, status: "tested" },
+      api_settings: { ...(partner.id === PREMTIMI_PARTNER_ID && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
     }).eq("id", partnerId);
     if (partnerError) throw new Error("Nie udało się zapisać wyniku testu partnera");
   } catch (error) {
@@ -926,7 +929,7 @@ async function syncPartner(
       api_status: nextStatus,
       api_last_sync_at: now,
       api_last_error: null,
-      api_settings: { configured: true, status: nextStatus,
+      api_settings: { ...(partner.id === PREMTIMI_PARTNER_ID && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
         // Syncing available groups does not invalidate a successful
         // independently audited Arvent booking/cancellation certification.
         ...(partner.api_provider === "arvent_kolaycar" &&
@@ -960,6 +963,17 @@ function ensureCommerciallyActive(partner: PartnerRow): void {
 }
 
 async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise<void> {
+  if (partner.id === PREMTIMI_PARTNER_ID) {
+    const { premtimiEnvironment, premtimiAirportRoutesEnabled } = await import("../_shared/premtimi-environment.mjs");
+    const credentials = await loadPartnerCredentials(admin, partner.id);
+    const environment = premtimiEnvironment(credentials);
+    if (environment.name !== "live" || Deno.env.get("PREMTIMI_LIVE_PUBLIC_SALES") !== "true"
+      || Deno.env.get("PREMTIMI_LIVE_FULFILLMENT_APPROVED") !== "true"
+      || !/^sk_live_/.test(Deno.env.get("STRIPE_SECRET_KEY") || "")
+      || !premtimiAirportRoutesEnabled("live")) {
+      throw new Error("Premtimi: aktywacja wymaga zatwierdzonych bramek LIVE i Stripe");
+    }
+  }
   if (partner.api_provider === "kayfleet") {
     const certified = isRecord(partner.api_settings) && partner.api_settings.kayfleet_certified === true;
     const approved = Deno.env.get("KAYFLEET_STRIPE_FIRST_APPROVED") === "true";
@@ -1018,7 +1032,7 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
     api_enabled: true,
     api_status: "active",
     api_last_error: null,
-    api_settings: { configured: true, status: "active",
+    api_settings: { ...(partner.id === PREMTIMI_PARTNER_ID && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
       ...(partner.api_provider === "arvent_kolaycar" ? { arvent_certified: true } : {}),
       ...(partner.api_provider === "kayfleet" ? { kayfleet_certified: true } : {}) },
   }).eq("id", partner.id);
@@ -1049,7 +1063,7 @@ async function deactivatePartner(admin: AdminClient, partnerId: string): Promise
     api_enabled: false,
     api_status: "disabled",
     api_last_error: null,
-    api_settings: { configured: true, status: "disabled" },
+    ...(partnerId !== PREMTIMI_PARTNER_ID ? { api_settings: { configured: true, status: "disabled" } } : {}),
   }).eq("id", partnerId);
   if (error) throw new Error("Nie udało się wyłączyć partnera API");
   if (partnerId === "776e8e67-0d41-4349-801c-f48fecfdc1d5") {
