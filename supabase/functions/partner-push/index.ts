@@ -9,6 +9,8 @@ import {
   isUuid,
   partnerFreshness,
   partnerTypeEnabled,
+  PARTNER_REMINDER_TYPES,
+  reminderScopeAllows,
   uniqueTokens,
 } from "../_shared/push-delivery.mjs";
 import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
@@ -31,6 +33,10 @@ import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
 //  * status types other than new_booking are opt-in (PARTNER_PUSH_STATUS_TYPES)
 //    until the partner app is accepted for them.
 // Message format for new_booking is unchanged (data-only, same keys + extras).
+// v23 (2026-12-05): response_reminder_2h / response_reminder_30m — server reminders before
+// partner_response_deadline (rows created by ride24_partner_response_reminders, cron */5); same
+// freshness as new_booking (pending, deadline not passed), TTL bounded by the deadline; the 2 h reminder
+// expires when the 30 min stage starts; scope (ride24_push_settings) re-checked at every delivery.
 // v22 (prepared 2026-12-02, NOT deployed): PARTNER_PUSH_STATUS_TEST_PARTNERS
 // enables the status types for listed test partners only; PUSH_TEST_ALLOWLIST
 // lets sandbox bookings of an allowlisted test partner through. Both default
@@ -243,6 +249,19 @@ Deno.serve(async (req) => {
       testPartnerIds: Deno.env.get("PARTNER_PUSH_STATUS_TEST_PARTNERS") ?? "",
     })) return await skip("TYPE_DISABLED");
 
+    // v23: reminders only for partners still in scope — re-checked at every delivery (also recovery retries),
+    // so switching the setting off stops reminders that were already queued. Unreadable setting = off.
+    if (PARTNER_REMINDER_TYPES.includes(type)) {
+      const { data: setting, error: settingError } = await admin
+        .from("ride24_push_settings")
+        .select("value")
+        .eq("key", "partner_response_reminders")
+        .maybeSingle();
+      if (settingError || !reminderScopeAllows(partnerId, (setting as { value?: string } | null)?.value)) {
+        return await skip("REMINDER_SCOPE");
+      }
+    }
+
     const fresh = partnerFreshness(type, booking, { partnerId, testAllowlist: Deno.env.get("PUSH_TEST_ALLOWLIST") ?? "" });
     if (!fresh.ok || !booking) return await skip(fresh.reason ?? "BOOKING_NOT_FOUND");
     const ttl = fresh.ttl;
@@ -279,7 +298,8 @@ Deno.serve(async (req) => {
       reservation_code: String(booking.reservation_code || ""),
       pickup_location: String(booking.pickup_location || ""),
       notification_id: notification?.id ?? "",
-      response_deadline: type === "new_booking" ? String(booking.partner_response_deadline || "") : "",
+      response_deadline: type === "new_booking" || type.startsWith("response_reminder")
+        ? String(booking.partner_response_deadline || "") : "",
       sent_at: new Date().toISOString(),
       ...deepLinkData("partner", String(booking.id)),
     };
