@@ -1,4 +1,5 @@
 import { appendVoucherPricing, validateVoucherPricing, voucherBookedServices } from "../_shared/voucher-booking-items.mjs";
+import { splitPremtimiPrice } from "../_shared/premtimi-price-display.mjs";
 import { caravelVoucherPricing } from "../_shared/caravel-voucher-pricing.mjs";
 import { appendPartnerVoucherNotice } from "../_shared/partner-voucher-notices.mjs";
 import {isCaravelVoucherBooking,isCaravelVoucherAllowed} from "../_shared/caravel-voucher-confirmation-guard.mjs";
@@ -729,7 +730,7 @@ async function createVoucherPdf(
       page.drawText(BOOKED_SERVICES_NOTE, {x:60,y:y-17,size:8,font,color:textGray});
       bookedServicesNoted = true;
     }
-    y -= 30;
+    y -= booking.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446" ? 43 : 30;
   }
 
   page.drawText("RENTAL PARTNER / WYPOŻYCZALNIA", {
@@ -931,6 +932,19 @@ async function loadBooking(
     if(w&&w.provider_reference===booked.api_booking_reference)
       booked.pricing_items_snapshot=validateVoucherPricing(kayfleetVoucherPricing(
         booked.pricing_items_snapshot,w.provider_response,booked.api_booking_reference));
+  }
+  // A previously issued Premtimi voucher uses the historical accepted quote,
+  // never a fresh rate or a changed booking. The split is for rendering only.
+  if(booked?.partner_id==="510e5ce5-60e7-4c51-82d5-0308bcf9b446" && booked.pricing_items_snapshot && booked.api_quote_id) {
+    const {data:q,error:qe}=await admin.from("api_quotes")
+      .select("raw_response,partner_net_total").eq("id",booked.api_quote_id)
+      .eq("booking_id",booked.id).eq("partner_id",booked.partner_id).maybeSingle();
+    if(qe) throw new Error("PREMTIMI_VOUCHER_QUOTE_LOOKUP_FAILED");
+    const accepted=q?.raw_response?.premtimi;
+    if(accepted?.offer && Math.round(Number(q.partner_net_total)*100)===booked.pricing_items_snapshot.partner_cents
+      && Math.round(booked.pickup_payment_partner_currency*100)===booked.pricing_items_snapshot.partner_cents) {
+      booked.pricing_items_snapshot=validateVoucherPricing(splitPremtimiPrice(booked.pricing_items_snapshot,accepted.offer));
+    }
   }
   if(booked?.api_provider==="caravel" && !booked.pricing_items_snapshot) {
     if(!booked.api_quote_id) throw new Error("CARAVEL_VOUCHER_QUOTE_NOT_FOUND");

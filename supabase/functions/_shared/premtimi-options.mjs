@@ -3,6 +3,7 @@ import {BookingOptionsError,priceFingerprint} from './booking-options.mjs';
 import {arventOptionsSnapshot} from './arvent-extras-pricing.mjs';
 import {allowedPremtimiRoute,shopTime} from './premtimi-catalog.mjs';
 import {supplierTotal} from './premtimi-sandbox.mjs';
+import {splitPremtimiPrice,premtimiBorderRates} from './premtimi-price-display.mjs';
 
 const labels={roof_box:['Bagażnik dachowy','Roof box'],child_seat:['Fotelik dziecięcy','Child seat'],
   additional_driver:['Dodatkowy kierowca','Additional driver']};
@@ -51,10 +52,11 @@ export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate
   const totals=apiPriceTotals({public_price:offer.total/days,price_is_total:true,public_price_total:offer.total},
     days,0,Number(q.platform_margin_percent));
   const rentalCents=Math.round(offer.total*100);
-  const snapshot=arventOptionsSnapshot({rentalCents,ride24FeeCents:Math.round(totals.commissionTotal*100),
+  let snapshot=arventOptionsSnapshot({rentalCents,ride24FeeCents:Math.round(totals.commissionTotal*100),
     days,extraQuote:{items,total_cents:Math.round(payable*100)-rentalCents},
     loyaltyPercent:Number(Array.isArray(loyalty.data)?loyalty.data[0]:loyalty.data),nbpRate:rate});
   for(const item of snapshot.items.filter(i=>i.kind==='extra')) [item.name_pl,item.name_en]=labels[item.code];
+  snapshot=splitPremtimiPrice(snapshot,offer);
   snapshot.premtimi_border=response.data.border;
   const binding={user_id:user.id,driver_id:body.driver_id||null,additional_driver_id:body.additional_driver_id||null,
     ages,selections,border:response.data.border};
@@ -65,6 +67,6 @@ export async function premtimiOptions({admin,user,car,body,ages,api,exchangeRate
     public_price_per_day:offer.total/days,raw_response:{...q.raw_response,ride24_options:{binding,snapshot,fingerprint},
       premtimi:{environment,query:{...query,border:response.data.border},offer,extras}}}).select('id').single();
   if(saveError||!saved?.id) throw invalid();
-  return {enabled:true,premtimi:{border:response.data.border},api_quote_id:saved.id,fingerprint,catalog,
+  return {enabled:true,premtimi:{border:response.data.border,border_options:premtimiBorderRates(catalogue.data)},api_quote_id:saved.id,fingerprint,catalog,
     pricing:{...snapshot,pickup_payment_cents:snapshot.partner_cents}};
 }
