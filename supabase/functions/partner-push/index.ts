@@ -31,6 +31,9 @@ import { claimDelivery, finishDelivery } from "../_shared/push-tracking.mjs";
 //  * status types other than new_booking are opt-in (PARTNER_PUSH_STATUS_TYPES)
 //    until the partner app is accepted for them.
 // Message format for new_booking is unchanged (data-only, same keys + extras).
+// v23 (2026-12-05): response_reminder_2h / response_reminder_30m — server reminders before
+// partner_response_deadline (rows created by ride24_partner_response_reminders, cron */5); same
+// freshness as new_booking (pending, deadline not passed), TTL bounded by the deadline.
 // v22 (prepared 2026-12-02, NOT deployed): PARTNER_PUSH_STATUS_TEST_PARTNERS
 // enables the status types for listed test partners only; PUSH_TEST_ALLOWLIST
 // lets sandbox bookings of an allowlisted test partner through. Both default
@@ -279,7 +282,8 @@ Deno.serve(async (req) => {
       reservation_code: String(booking.reservation_code || ""),
       pickup_location: String(booking.pickup_location || ""),
       notification_id: notification?.id ?? "",
-      response_deadline: type === "new_booking" ? String(booking.partner_response_deadline || "") : "",
+      response_deadline: type === "new_booking" || type.startsWith("response_reminder")
+        ? String(booking.partner_response_deadline || "") : "",
       sent_at: new Date().toISOString(),
       ...deepLinkData("partner", String(booking.id)),
     };

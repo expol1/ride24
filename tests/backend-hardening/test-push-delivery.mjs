@@ -183,3 +183,15 @@ test('partner status types: global setting unchanged, test partners only when li
   assert.equal(p.partnerTypeEnabled('paid', '', { partnerId: C, testPartnerIds: P }), false);
   assert.equal(p.partnerTypeEnabled('bogus', '', { partnerId: P, testPartnerIds: P }), false);
 });
+
+test('partner reminder types: enabled, pending only, deadline-bound TTL', () => {
+  assert.equal(p.partnerTypeEnabled('response_reminder_2h', ''), true);
+  assert.equal(p.partnerTypeEnabled('response_reminder_30m', ''), true);
+  assert.equal(p.partnerTypeEnabled('paid', ''), false, 'status types stay opt-in');
+  const b = { partner_id: P, status: 'pending', reservation_code: 'R24-X', partner_response_deadline: iso(100) };
+  const ok = p.partnerFreshness('response_reminder_2h', b, { partnerId: P, now: NOW });
+  assert.equal(ok.ok, true); assert.ok(ok.ttl > 0 && ok.ttl <= 100 * 60);
+  assert.equal(p.partnerFreshness('response_reminder_30m', { ...b, status: 'awaiting_payment' }, { partnerId: P, now: NOW }).reason, 'STALE_STATUS');
+  assert.equal(p.partnerFreshness('response_reminder_30m', { ...b, partner_response_deadline: iso(-1) }, { partnerId: P, now: NOW }).reason, 'RESPONSE_DEADLINE_PASSED');
+  assert.equal(p.partnerFreshness('response_reminder_2h', { ...b, partner_id: C }, { partnerId: P, now: NOW }).reason, 'PARTNER_MISMATCH');
+});

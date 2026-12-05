@@ -48,7 +48,8 @@ create table public.vouchers(id uuid primary key default gen_random_uuid(), book
 create table public.bookings(id uuid primary key default gen_random_uuid(), client_id uuid, partner_id uuid, status text,
   provider_type text default 'local', api_status text, api_booking_reference text, manual_review boolean default false,
   cancelled_at timestamptz, reservation_code text, payment_deadline timestamptz, expires_at timestamptz,
-  online_payment_pln numeric, client_email text, pickup_location text, partner_response_deadline timestamptz, refund_status text);
+  online_payment_pln numeric, client_email text, pickup_location text, partner_response_deadline timestamptz, refund_status text,
+  created_at timestamptz not null default now());
 create table public.email_logs(id uuid primary key default gen_random_uuid(), booking_id uuid, email text, type text, status text);
 create unique index email_logs_booking_type_uidx on public.email_logs(booking_id, type);
 create table public.client_app_notifications(id uuid primary key default gen_random_uuid(), client_id uuid not null, booking_id uuid,
@@ -149,6 +150,7 @@ async function system({ partnerTypes = '', confirmedScope = '', testAllowlist = 
   await db.exec(await read('supabase/migrations/20261201090000_client_cancellation_notifications.sql'));
   await db.exec(await read('supabase/migrations/20261202160000_push_delivery_reliability.sql'));
   await db.exec(await read('supabase/migrations/20261202200000_booking_confirmed_all_partners.sql'));
+  await db.exec(await read('supabase/migrations/20261205090000_partner_response_reminders.sql'));
   // The cutoff is the migration time (= now here); move it back so recovery
   // of notifications created "after rollout" is exercised.
   await db.exec(`create or replace function public.ride24_push_rollout_at() returns timestamptz language sql stable as $$ select now() - interval '1 day' $$;`);
@@ -617,4 +619,80 @@ test('test partner path: sandbox pushes only for allowlisted test accounts; stat
   const blocked = await s.ledger(`skip_reason = 'SANDBOX'`);
   assert.ok(blocked.length >= 1);
   assert.ok(!s.fcm.sent.some((x) => x.message.data.booking_id === b), 'non-allowlisted sandbox booking never sent');
+});
+
+// ---- 2026-12-05: server reminders before the partner's response deadline ----
+async function reminderBooking(s, { minutesLeft, createdMinutesAgo = 600, partner, status = 'pending', code } = {}) {
+  const id = await s.booking({ partner: partner ?? s.ids.p1, responseMinutes: minutesLeft, code });
+  await s.db.query(`update public.bookings set created_at = now() - ($2 || ' minutes')::interval, status = $3 where id = $1`,
+    [id, String(createdMinutesAgo), status]);
+  return id;
+}
+const remindersSent = (s, type) => s.fcm.sent.filter((x) => x.app === 'partner' && (!type || x.message.data.type === type));
+
+test('partner response reminders: 2 h and 30 min stages, once each, open the booking, TTL bounded by the deadline', async () => {
+  const s = await system();
+  await s.db.query(`update public.ride24_push_settings set value = $1 where key = 'partner_response_reminders'`, [s.ids.p1]);
+  const two = await reminderBooking(s, { minutesLeft: 110 });
+  const thirty = await reminderBooking(s, { minutesLeft: 20 });
+  await s.drain(); const before = s.fcm.sent.length;   // new_booking pushes of the inserts
+  const r1 = (await s.db.query(`select public.ride24_partner_response_reminders() r`)).rows[0].r;
+  assert.deepEqual([r1.reminder_2h, r1.reminder_30m], [1, 1]);
+  await s.drain();
+  const sent = s.fcm.sent.slice(before);
+  assert.deepEqual(sent.map((x) => x.message.data.type + ':' + x.message.data.booking_id).sort(),
+    [`response_reminder_2h:${two}`, `response_reminder_30m:${thirty}`].sort());
+  for (const m of sent.map((x) => x.message)) {
+    assert.equal(m.data.deep_link, `ride24://partner/bookings/${m.data.booking_id}`);
+    assert.ok(m.data.response_deadline);
+    const ttl = Number(m.android.ttl.replace('s', ''));
+    assert.ok(ttl > 0 && ttl <= (m.data.type === 'response_reminder_2h' ? 110 : 20) * 60, `ttl ${ttl}`);
+    assert.equal(m.notification, undefined, 'data-only, rendered by the partner app');
+  }
+  // cron runs again: no second reminder
+  const r2 = (await s.db.query(`select public.ride24_partner_response_reminders() r`)).rows[0].r;
+  assert.deepEqual([r2.reminder_2h, r2.reminder_30m], [0, 0]);
+  await s.drain();
+  assert.equal(s.fcm.sent.length - before, 2);
+});
+
+test('partner response reminders: never for answered, expired, late-created, other-scope or sandbox bookings', async () => {
+  const s = await system();
+  await s.db.query(`update public.ride24_push_settings set value = $1 where key = 'partner_response_reminders'`, [s.ids.p1]);
+  const accepted = await reminderBooking(s, { minutesLeft: 100, status: 'awaiting_payment' });
+  const late = await reminderBooking(s, { minutesLeft: 100, createdMinutesAgo: 10 });       // created with < 2 h left
+  const otherPartner = await reminderBooking(s, { minutesLeft: 100, partner: s.ids.p2 });   // not in scope
+  const sandbox = await reminderBooking(s, { minutesLeft: 100, code: 'R24-SBX-REM-1' });
+  const far = await reminderBooking(s, { minutesLeft: 300 });                                // > 2 h left
+  await s.drain(); const before = s.fcm.sent.length;
+  await s.db.query(`select public.ride24_partner_response_reminders()`);
+  await s.drain();
+  const types = await s.db.query(`select booking_id, type from public.partner_app_notifications where type like 'response_reminder%'`);
+  const ids = types.rows.map((r) => r.booking_id);
+  for (const id of [accepted, late, otherPartner, far]) assert.ok(!ids.includes(id), `no reminder row for ${id}`);
+  assert.ok(ids.includes(sandbox), 'sandbox row is queued but blocked at delivery');
+  assert.equal(s.fcm.sent.length - before, 0);
+  const sbx = await s.ledger(`type = 'response_reminder_2h'`);
+  assert.deepEqual(sbx.map((r) => r.skip_reason), ['SANDBOX']);
+});
+
+test('partner response reminders: status changes after queueing -> stale, nothing sent; scope off -> no rows', async () => {
+  const s = await system();
+  await s.db.query(`update public.ride24_push_settings set value = 'all' where key = 'partner_response_reminders'`);
+  const id = await reminderBooking(s, { minutesLeft: 100 });
+  await s.drain(); const before = s.fcm.sent.length;
+  // partner accepts between the cron insert and the delivery
+  await s.db.query(`select public.ride24_partner_response_reminders()`);
+  await s.db.query(`update public.bookings set status = 'awaiting_payment', payment_deadline = now() + interval '2 hours' where id = $1`, [id]);
+  await s.drain();
+  assert.equal(remindersSent(s, 'response_reminder_2h').length, 0);
+  assert.ok((await s.ledger(`type = 'response_reminder_2h'`)).every((r) => r.skip_reason === 'STALE_STATUS'));
+  assert.ok(s.fcm.sent.length >= before);
+
+  const off = await system();
+  await off.db.query(`update public.ride24_push_settings set value = 'off' where key = 'partner_response_reminders'`);
+  await reminderBooking(off, { minutesLeft: 100 });
+  const r = (await off.db.query(`select public.ride24_partner_response_reminders() r`)).rows[0].r;
+  assert.equal(r.scope, 'off');
+  assert.equal((await off.db.query(`select count(*)::int c from public.partner_app_notifications where type like 'response_reminder%'`)).rows[0].c, 0);
 });

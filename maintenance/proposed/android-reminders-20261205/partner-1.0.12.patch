@@ -1,0 +1,347 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 813d856..76337e0 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -29,8 +29,8 @@ android {
+         applicationId = "pl.ride24.partner"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 12
+-        versionName = "1.0.11"
++        versionCode = 13
++        versionName = "1.0.12"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+ 
+diff --git a/app/src/main/java/pl/ride24/partner/MainViewModel.kt b/app/src/main/java/pl/ride24/partner/MainViewModel.kt
+index 96c9aff..9f6a864 100644
+--- a/app/src/main/java/pl/ride24/partner/MainViewModel.kt
++++ b/app/src/main/java/pl/ride24/partner/MainViewModel.kt
+@@ -393,7 +393,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         val notifications = notificationsDeferred.await()
+ 
+         if (bookings.isSuccess) {
+-            _state.update { it.copy(bookings = bookings.getOrDefault(emptyList())) }
++            val list = bookings.getOrDefault(emptyList())
++            _state.update { it.copy(bookings = list) }
++            // 1.0.12: reminder banners disappear once the request was answered, cancelled or expired.
++            list.filter { it.status != "pending" }.forEach {
++                pl.ride24.partner.push.PushNotifications.cancelReminders(getApplication(), it.id)
++            }
+         }
+         if (notifications.isSuccess) {
+             _state.update { it.copy(notifications = notifications.getOrDefault(emptyList())) }
+diff --git a/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt b/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt
+index 46b8793..fcc8c33 100644
+--- a/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt
++++ b/app/src/main/java/pl/ride24/partner/push/PartnerPushPolicy.kt
+@@ -10,7 +10,16 @@ import java.time.OffsetDateTime
+  * these rules decide whether a banner is shown.
+  */
+ object PartnerPushPolicy {
+-    val KNOWN_TYPES: Set<String> = setOf("new_booking", "paid", "cancelled", "expired", "payment_expired")
++    val REMINDER_TYPES: Set<String> = setOf("response_reminder_2h", "response_reminder_30m")
++    val KNOWN_TYPES: Set<String> = setOf("new_booking", "paid", "cancelled", "expired", "payment_expired") + REMINDER_TYPES
++
++    fun isReminder(type: String?): Boolean = type != null && type in REMINDER_TYPES
++    fun reminderTag(bookingId: String?): String = "r24-partner-reminder-${bookingId ?: "none"}"
++    fun reminderNotificationId(type: String?): Int = if (type == "response_reminder_30m") 4_030 else 4_002
++    fun reminderRequestCode(bookingId: String?, type: String?): Int =
++        ("partner-reminder|${bookingId ?: "none"}|$type").hashCode() and 0x7fffffff
++    /** A push about any later state makes the reminders of that booking obsolete. */
++    fun endsReminders(type: String?): Boolean = type in setOf("paid", "cancelled", "expired", "payment_expired")
+ 
+     private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+ 
+@@ -29,7 +38,7 @@ object PartnerPushPolicy {
+         if (!loggedIn) return "LOGGED_OUT"           // logout offline: never show the previous account's bookings
+         if (type == null || type !in KNOWN_TYPES) return "UNKNOWN_TYPE"
+         if (safeBookingId(bookingId) == null) return "INVALID_BOOKING"
+-        if (type == "new_booking" && deadlinePassed(responseDeadline, now)) return "RESPONSE_DEADLINE_PASSED"
++        if ((type == "new_booking" || isReminder(type)) && deadlinePassed(responseDeadline, now)) return "RESPONSE_DEADLINE_PASSED"
+         return null
+     }
+ 
+diff --git a/app/src/main/java/pl/ride24/partner/push/PushNotifications.kt b/app/src/main/java/pl/ride24/partner/push/PushNotifications.kt
+index a6c0747..fdfe639 100644
+--- a/app/src/main/java/pl/ride24/partner/push/PushNotifications.kt
++++ b/app/src/main/java/pl/ride24/partner/push/PushNotifications.kt
+@@ -47,6 +47,7 @@ object PushNotifications {
+             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+             PackageManager.PERMISSION_GRANTED
+         ) return
++        val reminder = PartnerPushPolicy.isReminder(type)
+         val intent = Intent(context, MainActivity::class.java).apply {
+             action = ACTION_OPEN_BOOKING
+             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+@@ -54,7 +55,9 @@ object PushNotifications {
+         }
+         val pending = PendingIntent.getActivity(
+             context,
+-            bookingId?.hashCode() ?: System.currentTimeMillis().toInt(),
++            // 1.0.12: a reminder gets its own request code (booking + stage), never reusing another banner's
++            if (reminder) PartnerPushPolicy.reminderRequestCode(bookingId, type)
++            else bookingId?.hashCode() ?: System.currentTimeMillis().toInt(),
+             intent,
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+         )
+@@ -66,13 +69,30 @@ object PushNotifications {
+             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+             .setPriority(NotificationCompat.PRIORITY_HIGH)
+             .setAutoCancel(true)
++            .setOnlyAlertOnce(reminder)
+             .setContentIntent(pending)
+             .build()
+         runCatching {
+-            NotificationManagerCompat.from(context).notify(
+-                bookingId?.hashCode() ?: System.currentTimeMillis().toInt(),
+-                notification
+-            )
++            if (reminder) {
++                // own tag per booking + id per stage: the reminder does not replace the request banner
++                NotificationManagerCompat.from(context).notify(
++                    PartnerPushPolicy.reminderTag(bookingId), PartnerPushPolicy.reminderNotificationId(type), notification
++                )
++            } else {
++                NotificationManagerCompat.from(context).notify(
++                    bookingId?.hashCode() ?: System.currentTimeMillis().toInt(),
++                    notification
++                )
++            }
++        }
++    }
++
++    /** 1.0.12: removes reminder banners of a booking that is no longer waiting for an answer. */
++    fun cancelReminders(context: Context, bookingId: String?) {
++        val id = PartnerPushPolicy.safeBookingId(bookingId) ?: return
++        val manager = NotificationManagerCompat.from(context)
++        PartnerPushPolicy.REMINDER_TYPES.forEach { type ->
++            runCatching { manager.cancel(PartnerPushPolicy.reminderTag(id), PartnerPushPolicy.reminderNotificationId(type)) }
+         }
+     }
+ 
+@@ -91,6 +111,8 @@ object PushNotifications {
+             "paid" -> context.getString(R.string.push_paid_title) to context.getString(R.string.push_paid_body, c)
+             "cancelled" -> context.getString(R.string.push_cancelled_title) to context.getString(R.string.push_cancelled_body, c)
+             "expired", "payment_expired" -> context.getString(R.string.push_expired_title) to context.getString(R.string.push_expired_body, c)
++            "response_reminder_2h" -> context.getString(R.string.push_reminder_2h_title) to context.getString(R.string.push_reminder_body, c, p)
++            "response_reminder_30m" -> context.getString(R.string.push_reminder_30m_title) to context.getString(R.string.push_reminder_body, c, p)
+             else -> context.getString(R.string.push_generic_title) to c
+         }
+     }
+diff --git a/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt b/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt
+index dc18621..3a9a9be 100644
+--- a/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt
++++ b/app/src/main/java/pl/ride24/partner/push/Ride24MessagingService.kt
+@@ -38,6 +38,7 @@ class Ride24MessagingService : FirebaseMessagingService() {
+         // no unknown types, no malformed ids, no booking request past its response deadline.
+         if (PartnerPushPolicy.dropReason(type, bookingId, data["response_deadline"], hasSession()) != null) return
+         PushEventBus.emit(bookingId)
++        if (PartnerPushPolicy.endsReminders(type)) PushNotifications.cancelReminders(this, bookingId)
+         PushNotifications.show(
+             context = this,
+             type = type.orEmpty(),
+diff --git a/app/src/main/java/pl/ride24/partner/ui/Ride24PartnerRoot.kt b/app/src/main/java/pl/ride24/partner/ui/Ride24PartnerRoot.kt
+index 52f425b..b9edddc 100644
+--- a/app/src/main/java/pl/ride24/partner/ui/Ride24PartnerRoot.kt
++++ b/app/src/main/java/pl/ride24/partner/ui/Ride24PartnerRoot.kt
+@@ -2379,6 +2379,7 @@ private fun notificationTitle(type: String): String = when (type) {
+     "paid" -> stringResource(R.string.notification_paid)
+     "cancelled" -> stringResource(R.string.notification_cancelled)
+     "expired", "payment_expired" -> stringResource(R.string.notification_expired)
++    "response_reminder_2h", "response_reminder_30m" -> stringResource(R.string.notification_response_reminder)
+     else -> stringResource(R.string.push_generic_title)
+ }
+ 
+diff --git a/app/src/main/res/values-b+id/strings.xml b/app/src/main/res/values-b+id/strings.xml
+index 65f4d49..40daeb7 100644
+--- a/app/src/main/res/values-b+id/strings.xml
++++ b/app/src/main/res/values-b+id/strings.xml
+@@ -149,4 +149,9 @@
+     <string name="cash_security_deposit">Uang jaminan tunai yang dapat dikembalikan</string>
+     <string name="deposit_check_terms">Periksa ketentuan mitra</string>
+     <string name="cash_security_deposit_note">Terpisah dari harga sewa. Pengembalian sesuai ketentuan sewa mitra.</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Tersisa 2 jam untuk merespons</string>
++    <string name="push_reminder_30m_title">Tersisa 30 menit untuk merespons</string>
++    <string name="push_reminder_body">%1$s · %2$s · konfirmasi atau tolak pemesanan</string>
++    <string name="notification_response_reminder">Pengingat batas waktu respons</string>
+ </resources>
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index 8f86c77..6217b33 100644
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -155,4 +155,9 @@
+     <string name="deposit_check_terms">Mietbedingungen des Partners prüfen</string>
+     <string name="cash_security_deposit_note">Nicht im Mietpreis enthalten. Rückerstattung gemäß den Mietbedingungen des Partners.</string>
+     <string name="session_restore_signin">ERNEUT ANMELDEN</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Noch 2 Stunden zum Antworten</string>
++    <string name="push_reminder_30m_title">Noch 30 Minuten zum Antworten</string>
++    <string name="push_reminder_body">%1$s · %2$s · Buchung bestätigen oder ablehnen</string>
++    <string name="notification_response_reminder">Erinnerung an die Antwortfrist</string>
+ </resources>
+diff --git a/app/src/main/res/values-el/strings.xml b/app/src/main/res/values-el/strings.xml
+index 400e6cc..2691936 100644
+--- a/app/src/main/res/values-el/strings.xml
++++ b/app/src/main/res/values-el/strings.xml
+@@ -155,4 +155,9 @@
+     <string name="deposit_check_terms">Ελέγξτε τους όρους του συνεργάτη</string>
+     <string name="cash_security_deposit_note">Ξεχωριστή από την τιμή ενοικίασης. Επιστροφή σύμφωνα με τους όρους ενοικίασης του συνεργάτη.</string>
+     <string name="session_restore_signin">ΝΕΑ ΣΥΝΔΕΣΗ</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Απομένουν 2 ώρες για απάντηση</string>
++    <string name="push_reminder_30m_title">Απομένουν 30 λεπτά για απάντηση</string>
++    <string name="push_reminder_body">%1$s · %2$s · επιβεβαιώστε ή απορρίψτε την κράτηση</string>
++    <string name="notification_response_reminder">Υπενθύμιση προθεσμίας απάντησης</string>
+ </resources>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index b29d9ae..8528080 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -155,4 +155,9 @@
+     <string name="deposit_check_terms">Consultar las condiciones del socio</string>
+     <string name="cash_security_deposit_note">Separada del precio del alquiler. Reembolso según las condiciones de alquiler del socio.</string>
+     <string name="session_restore_signin">INICIAR SESIÓN DE NUEVO</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Quedan 2 horas para responder</string>
++    <string name="push_reminder_30m_title">Quedan 30 minutos para responder</string>
++    <string name="push_reminder_body">%1$s · %2$s · confirma o rechaza la reserva</string>
++    <string name="notification_response_reminder">Recordatorio del plazo de respuesta</string>
+ </resources>
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index 2a4edcd..5add9ab 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -155,4 +155,9 @@
+     <string name="deposit_check_terms">Consulter les conditions du partenaire</string>
+     <string name="cash_security_deposit_note">Distincte du prix de location. Remboursement selon les conditions de location du partenaire.</string>
+     <string name="session_restore_signin">SE RECONNECTER</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Plus que 2 heures pour répondre</string>
++    <string name="push_reminder_30m_title">Plus que 30 minutes pour répondre</string>
++    <string name="push_reminder_body">%1$s · %2$s · confirmez ou refusez la réservation</string>
++    <string name="notification_response_reminder">Rappel du délai de réponse</string>
+ </resources>
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index eb7e562..0def8e8 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -155,4 +155,9 @@
+     <string name="deposit_check_terms">Controlla le condizioni del partner</string>
+     <string name="cash_security_deposit_note">Separato dal prezzo del noleggio. Rimborso secondo le condizioni di noleggio del partner.</string>
+     <string name="session_restore_signin">ACCEDI DI NUOVO</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Restano 2 ore per rispondere</string>
++    <string name="push_reminder_30m_title">Restano 30 minuti per rispondere</string>
++    <string name="push_reminder_body">%1$s · %2$s · conferma o rifiuta la prenotazione</string>
++    <string name="notification_response_reminder">Promemoria scadenza risposta</string>
+ </resources>
+diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
+index d7e3c3f..00de929 100644
+--- a/app/src/main/res/values-pl/strings.xml
++++ b/app/src/main/res/values-pl/strings.xml
+@@ -156,4 +156,9 @@
+     <string name="deposit_check_terms">Sprawdź warunki partnera</string>
+     <string name="cash_security_deposit_note">Osobno od ceny wynajmu. Zwrot zgodnie z warunkami najmu partnera.</string>
+     <string name="session_restore_signin">ZALOGUJ SIĘ PONOWNIE</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Zostały 2 godziny na odpowiedź</string>
++    <string name="push_reminder_30m_title">Zostało 30 minut na odpowiedź</string>
++    <string name="push_reminder_body">%1$s · %2$s · potwierdź lub odrzuć rezerwację</string>
++    <string name="notification_response_reminder">Przypomnienie o terminie odpowiedzi</string>
+ </resources>
+diff --git a/app/src/main/res/values-pt/strings.xml b/app/src/main/res/values-pt/strings.xml
+index f9b93b5..cb87b87 100644
+--- a/app/src/main/res/values-pt/strings.xml
++++ b/app/src/main/res/values-pt/strings.xml
+@@ -149,4 +149,9 @@
+     <string name="cash_security_deposit">Caução em dinheiro reembolsável</string>
+     <string name="deposit_check_terms">Consultar as condições do parceiro</string>
+     <string name="cash_security_deposit_note">Separada do preço do aluguer. Reembolso de acordo com as condições de aluguer do parceiro.</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Faltam 2 horas para responder</string>
++    <string name="push_reminder_30m_title">Faltam 30 minutos para responder</string>
++    <string name="push_reminder_body">%1$s · %2$s · confirme ou recuse a reserva</string>
++    <string name="notification_response_reminder">Lembrete do prazo de resposta</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 882ace8..0570568 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -155,4 +155,9 @@
+     <string name="deposit_check_terms">Проверьте условия партнёра</string>
+     <string name="cash_security_deposit_note">Отдельно от стоимости аренды. Возврат согласно условиям аренды партнёра.</string>
+     <string name="session_restore_signin">ВОЙТИ ЗАНОВО</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">Осталось 2 часа на ответ</string>
++    <string name="push_reminder_30m_title">Осталось 30 минут на ответ</string>
++    <string name="push_reminder_body">%1$s · %2$s · подтвердите или отклоните бронирование</string>
++    <string name="notification_response_reminder">Напоминание о сроке ответа</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 81b305e..c76a1d0 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -156,4 +156,9 @@
+     <string name="deposit_check_terms">Check partner terms</string>
+     <string name="cash_security_deposit_note">Separate from the rental price. Refund under the partner rental terms.</string>
+     <string name="session_restore_signin">SIGN IN AGAIN</string>
++    <!-- 1.0.12: server reminders before the response deadline -->
++    <string name="push_reminder_2h_title">2 hours left to respond</string>
++    <string name="push_reminder_30m_title">30 minutes left to respond</string>
++    <string name="push_reminder_body">%1$s · %2$s · confirm or reject the booking</string>
++    <string name="notification_response_reminder">Response deadline reminder</string>
+ </resources>
+diff --git a/app/src/test/java/pl/ride24/partner/push/PartnerReminderTest.kt b/app/src/test/java/pl/ride24/partner/push/PartnerReminderTest.kt
+new file mode 100644
+index 0000000..110ac1b
+--- /dev/null
++++ b/app/src/test/java/pl/ride24/partner/push/PartnerReminderTest.kt
+@@ -0,0 +1,46 @@
++package pl.ride24.partner.push
++
++import org.junit.Assert.*
++import org.junit.Test
++import java.time.Instant
++
++/** 1.0.12 — server reminders before the response deadline (response_reminder_2h / _30m). */
++class PartnerReminderTest {
++    private val a = "b2946bd3-c586-4ce5-ab11-d8f3a5a5f9f1"
++    private val b = "0f6c1c3e-9d1a-4a7e-8f00-2b1c3d4e5f60"
++    private val now = Instant.parse("2026-12-05T06:30:00Z")
++
++    @Test fun remindersAreShownForPendingRequestsBeforeTheDeadline() {
++        for (t in listOf("response_reminder_2h", "response_reminder_30m")) {
++            assertNull(t, PartnerPushPolicy.dropReason(t, a, "2026-12-05T08:23:53Z", loggedIn = true, now = now))
++            assertTrue(PartnerPushPolicy.isReminder(t))
++        }
++        assertFalse(PartnerPushPolicy.isReminder("new_booking"))
++    }
++
++    @Test fun lateOrLoggedOutRemindersAreDropped() {
++        assertEquals("RESPONSE_DEADLINE_PASSED",
++            PartnerPushPolicy.dropReason("response_reminder_30m", a, "2026-12-05T06:29:00Z", loggedIn = true, now = now))
++        assertEquals("LOGGED_OUT", PartnerPushPolicy.dropReason("response_reminder_2h", a, null, loggedIn = false, now = now))
++        assertEquals("INVALID_BOOKING", PartnerPushPolicy.dropReason("response_reminder_2h", "x", null, loggedIn = true, now = now))
++    }
++
++    @Test fun eachBookingAndStageHasItsOwnIdentity() {
++        assertNotEquals(PartnerPushPolicy.reminderTag(a), PartnerPushPolicy.reminderTag(b))
++        assertNotEquals(PartnerPushPolicy.reminderNotificationId("response_reminder_2h"), PartnerPushPolicy.reminderNotificationId("response_reminder_30m"))
++        val codes = setOf(
++            PartnerPushPolicy.reminderRequestCode(a, "response_reminder_2h"), PartnerPushPolicy.reminderRequestCode(a, "response_reminder_30m"),
++            PartnerPushPolicy.reminderRequestCode(b, "response_reminder_2h"), PartnerPushPolicy.reminderRequestCode(b, "response_reminder_30m")
++        )
++        assertEquals(4, codes.size)
++        assertTrue(codes.all { it >= 0 })
++        // the request banner (id = bookingId.hashCode(), no tag) is not replaced by a reminder
++        assertTrue(PartnerPushPolicy.reminderTag(a).startsWith("r24-partner-reminder-"))
++    }
++
++    @Test fun laterStatesEndReminders() {
++        for (t in listOf("paid", "cancelled", "expired", "payment_expired")) assertTrue(t, PartnerPushPolicy.endsReminders(t))
++        assertFalse(PartnerPushPolicy.endsReminders("new_booking"))
++        assertFalse(PartnerPushPolicy.endsReminders("response_reminder_30m"))
++    }
++}
