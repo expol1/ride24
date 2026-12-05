@@ -10,7 +10,8 @@ const ride24CategoryNames={A:'Economy',B:'Compact',C:'Midsize',D:'SUV',E:'Premiu
 export function modelGroups(models, quote = null, environment = 'sandbox') {
   const offers = new Map(quote?.offers?.map(o => [o.model,o]));
   return models.flatMap(model => {
-    const classCode = ride24Models[model.code] ?? classes[model.category];
+    const mapped = Object.hasOwn(ride24Models,model.code);
+    const classCode = mapped ? ride24Models[model.code] : (Object.hasOwn(classes,model.category) ? classes[model.category] : null);
     if (!classCode || !model.code || !model.name) return [];
     const offer = offers.get(model.code);
     if (quote && (!offer?.available || offer.currency !== 'EUR' || !Number.isFinite(offer.total) ||
@@ -21,7 +22,7 @@ export function modelGroups(models, quote = null, environment = 'sandbox') {
     return [{external_id:model.code, class_code:classCode, example_model:model.name.replace(/\s+or similar$/i, '').trim(),
       transmission:{manual:'Manual',automatic:'Automatic'}[model.transmission] ?? null,
       fuel_type:model.fuel,seats:model.seats,image,deposit_amount:0,active:!(model.code==='vw-polo-automatic' && model.transmission!=='automatic'),currency:'EUR',
-      features:{doors:model.doors, category_name:ride24Models[model.code] ? ride24CategoryNames[classCode] : model.category,noCreditCard:true,noCardHold:true},
+      features:{doors:model.doors, category_name:mapped ? ride24CategoryNames[classCode] : model.category,noCreditCard:true,noCardHold:true},
       public_price:offer ? offer.total / offer.days : 0,
       ...(offer ? {price_is_total:true,public_price_total:offer.total,provider_quote_data:{
         environment,model:model.code,days:offer.days,border:quote.border,total:offer.total,
@@ -53,11 +54,12 @@ export function allowedPremtimiRoute(rows, pickupId, returnId, {airportOneWay = 
 export function domesticLocations(rows) {
   const names={
     'Prishtina International Airport':['Prishtina International Airport (PRN)','airport'],
+    'Prishtina Airport':['Prishtina International Airport (PRN)','airport'],
     'Pristina':['Pristina City','city'],
     'Prishtina City':['Pristina City','city'],
     'Prishtina Bus Station':['Pristina Bus Station','office'],
   };
-  return rows.filter(row=>row.country === 'XK' && Number.isSafeInteger(row.id) && Object.hasOwn(names,row.name))
+  return rows.filter(row=>row.country === 'XK' && Number.isSafeInteger(row.id) && row.id>0 && Object.hasOwn(names,row.name) && (row.airport===true)===(names[row.name][1]==='airport'))
     .map(row=>({external_id:String(row.id),country:'Kosovo',city:'Pristina',region:'Pristina',
       location_name:names[row.name][0],display_name:names[row.name][0],type:names[row.name][1],active:true,
       // Place fees are already in the supplier quote.
