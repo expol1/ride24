@@ -1,0 +1,49 @@
+{
+ "currency": "EUR",
+ "payment": {
+  "atPickup": true,
+  "note": "The customer pays our total at pick-up. Your own fee is yours to take."
+ },
+ "rental": {
+  "minDays": 3,
+  "maxDays": 365
+ },
+ "driver": {
+  "minAge": 25,
+  "youngDriver": null
+ },
+ "deposit": {
+  "percentOfRental": null,
+  "note": "Held at pick-up and given back. A class's own amount (see classes) comes before the percentage."
+ },
+ "mileagePolicy": "unlimited",
+ "fuelPolicy": "same-to-same",
+ "cancellation": {
+  "freeUntilHoursBeforePickup": 0,
+  "note": "Bookings may be cancelled through the API until pick-up."
+ },
+ "oneWayFee": null,
+ "vat": null,
+ "documentsAtPickup": [
+  "Driving licence",
+  "Passport or ID card"
+ ],
+ "classes": [
+  {
+   "classCode": "economy",
+   "className": "Economy",
+   "deposit": null,
+   "mileageLimitKmPerDay": null,
+   "bags": null,
+   "insurance": null
+  },
+  {
+   "classCode": "family",
+   "className": "Family",
+   "deposit": null,
+   "mileageLimitKmPerDay": null,
+   "bags": null,
+   "insurance": null
+  }
+ ]
+}

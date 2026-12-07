@@ -548,3 +548,8 @@ entrypoint = "./functions/premtimi-live-audit/index.ts"
 [functions.premtimi-live-webhook]
 verify_jwt = false
 entrypoint = "./functions/premtimi-live-webhook/index.ts"
+
+# External Rent a Car Zone supplier uses raw-body HMAC verification, not Supabase JWT.
+[functions.rentacarzone-webhook]
+verify_jwt = false
+entrypoint = "./functions/rentacarzone-webhook/index.ts"

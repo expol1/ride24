@@ -45,6 +45,15 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
      // Never interpret an empty search or an absent reference as permission to retry.
      if(w.last_error==='ARVENT_RECONCILIATION_REQUIRED')return null;
      if(!w.provider_reference){
+       const rczRef=w.prepared_quote?.request?.partnerReference;
+       if(['rentacarzone_test','rentacarzone_live'].includes(w.prepared_quote?.provider) && w.prepared_quote.ride24_booking_id===id
+         && typeof rczRef==='string' && rczRef.endsWith('-'+id)) {
+         // Rent a Car Zone has no lookup by reference; re-sending the SAME
+         // partnerReference returns the booking made the first time (never a
+         // second one, verified with the TEST key even for an expired offerId).
+         await load();
+         return createPaidProvider(credentials,w.prepared_quote);
+       }
        const premtimiRef=w.prepared_quote?.request?.partner_reference;
        if(['premtimi_sandbox','premtimi_live'].includes(w.prepared_quote?.provider) && w.prepared_quote.ride24_booking_id===id
          && typeof premtimiRef==='string' && premtimiRef.endsWith('-'+id)) {

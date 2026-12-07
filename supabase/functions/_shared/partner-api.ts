@@ -17,6 +17,7 @@ export type PartnerApiCredentials = {
   endpoints?: Record<string, string> | null;
   timeout_ms?: number | null;
   premtimi_environment?: "sandbox" | "live";
+  rentacarzone_environment?: "test" | "live";
 };
 
 export type ApiLocation = {
@@ -352,6 +353,23 @@ export async function loadPartnerCredentials(
     )
     .eq("partner_id", normalizedPartnerId)
     .maybeSingle();
+
+  if (normalizedPartnerId === "7fe075ea-60b1-44af-8f83-a18cd269e445") {
+    // Rent a Car Zone: pinned host and keys only from Edge secrets
+    // (RENTACARZONE_API_TEST_KEY / RENTACARZONE_API_LIVE_KEY). Database URL
+    // and tokens are never used; rentacarzone-environment.mjs binds the mode.
+    const { data: partner, error: partnerError } = await admin
+      .from("partners").select("api_settings").eq("id", normalizedPartnerId).maybeSingle();
+    if (partnerError || !partner) throw new Error("API_NOT_CONFIGURED");
+    const declared = partner.api_settings?.rentacarzone_environment ?? "test";
+    if (!["test", "live"].includes(declared)) throw new Error("PARTNER_API_ERROR:RCZ_ENVIRONMENT_INVALID");
+    return {
+      partner_id: normalizedPartnerId, api_url: "https://api.rentacarzone.com/partner/v1", auth_type: "bearer",
+      api_key: null, api_secret: null, username: null, password: null, bearer_token: null,
+      runtime_access_token: null, runtime_refresh_token: null, extra_headers: {}, endpoints: {},
+      timeout_ms: 9000, rentacarzone_environment: declared,
+    } as PartnerApiCredentials;
+  }
 
   if (error || !data || !data.api_url) {
     throw new Error("API_NOT_CONFIGURED");

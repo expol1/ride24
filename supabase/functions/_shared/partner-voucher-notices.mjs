@@ -17,6 +17,17 @@ const NOTICES = Object.freeze({
       body: "Za wynajem zapłacisz przy odbiorze gotówką, kartą debetową lub kredytową. Wypożyczalnia nie wymaga kaucji, gwarancji bankowej ani karty kredytowej. Kilometry są bez limitu. Cena obejmuje Kasko z zerowym udziałem własnym w objętych ochroną szkodach zewnętrznych. Ochrona nie obejmuje opon i wnętrza pojazdu. Anulowanie przed odbiorem jest bezpłatne. W dniu odbioru kierowca musi mieć 18–67 lat i posiadać prawo jazdy od co najmniej 12 miesięcy. Odbiór i zwrot w mieście Prisztina oraz na dworcu autobusowym są bezpłatne. Przy wynajmie na 1–4 dni odbiór na lotnisku w Prisztinie kosztuje 10 EUR, a zwrot na lotnisku 10 EUR (obie czynności 20 EUR); od 5 dni lotnisko jest bezpłatne. Ewentualna opłata lotniskowa jest już wliczona w podaną cenę wynajmu.",
     }),
   }),
+  // Rent a Car Zone (SERMED TRADING LTD.), North Cyprus. Terms approved by the partner.
+  "7fe075ea-60b1-44af-8f83-a18cd269e445": Object.freeze({
+    en: Object.freeze({
+      title: "RENT A CAR ZONE RENTAL TERMS",
+      body: "The rental is paid to Rent a Car Zone at pick-up, in cash or by card. No deposit, no card hold and no credit card are required. CDW included – maximum excess of EUR 200 for covered damage; the exclusions in the partner's rental terms apply. Mileage is unlimited. Fuel policy: same to same. The main driver must be at least 25 years old. Minimum rental 3 days. An additional driver and child seats are free. 24/7 assistance. Free cancellation with the partner up to 24 hours before pick-up. Driving into the southern part of Cyprus is not allowed. VAT and local taxes are included. Show the booking number of Rent a Car Zone, a driving licence and a passport or ID card at the desk.",
+    }),
+    pl: Object.freeze({
+      title: "WARUNKI WYNAJMU RENT A CAR ZONE",
+      body: "Za wynajem płacisz w Rent a Car Zone przy odbiorze, gotówką lub kartą. Nie jest wymagana kaucja, blokada środków na karcie ani karta kredytowa. CDW w cenie – udział własny maks. 200 EUR dla szkód objętych ochroną; obowiązują wyłączenia z regulaminu partnera. Kilometry bez limitu. Polityka paliwowa: tyle samo paliwa przy zwrocie. Główny kierowca musi mieć co najmniej 25 lat. Minimalny okres wynajmu 3 dni. Dodatkowy kierowca i foteliki dziecięce są bezpłatne. Assistance 24/7. Bezpłatne anulowanie u partnera do 24 godzin przed odbiorem. Wjazd do południowej części Cypru jest zabroniony. VAT i lokalne podatki są wliczone w cenę. Przy odbiorze okaż numer rezerwacji Rent a Car Zone, prawo jazdy oraz paszport lub dowód osobisty.",
+    }),
+  }),
   [GORIDE_OMAN_PARTNER_ID]: Object.freeze({
     en: Object.freeze({
       title: "IMPORTANT – INSURANCE CONDITIONS",

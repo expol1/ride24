@@ -975,10 +975,29 @@ async function premtimiClient(credentials: PartnerApiCredentials) {
   return (await premtimiBinding(credentials)).api;
 }
 
+// Rent a Car Zone: independent adapter. Environment (TEST/LIVE) comes from
+// server-owned settings and Edge secrets only; see rentacarzone-environment.mjs.
+const RCZ_ID = "7fe075ea-60b1-44af-8f83-a18cd269e445";
+async function rczBinding(credentials: PartnerApiCredentials) {
+  const { clientFor } = await import("./rentacarzone-fulfillment.mjs");
+  return clientFor(credentials, (k: string) => Deno.env.get(k));
+}
+// Reference window used once a day to build the car-class catalogue.
+function rczCatalogueQuery() {
+  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  return { pickupLocation: "ECN", returnLocation: "ECN", pickupAt: `${day(30)}T10:00`, returnAt: `${day(37)}T10:00`, lang: "en" };
+}
+
 export async function testProviderConnection(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<void> {
+  if (credentials.partner_id === RCZ_ID) {
+    const { api, environment } = await rczBinding(credentials);
+    const { assertRczIdentity } = await import("./rentacarzone-environment.mjs");
+    assertRczIdentity((await api.ping()).data, environment);
+    return;
+  }
   if (credentials.partner_id === PREMTIMI_ID) {
     const { environment, api } = await premtimiBinding(credentials);
     const { assertPremtimiIdentity } = await import("./premtimi-environment.mjs");
@@ -1013,6 +1032,10 @@ export async function fetchProviderLocations(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<ApiLocation[]> {
+  if (credentials.partner_id === RCZ_ID) {
+    const { rczLocations } = await import("./rentacarzone-catalog.mjs");
+    return rczLocations((await (await rczBinding(credentials)).api.locations()).data);
+  }
   if (credentials.partner_id === PREMTIMI_ID) {
     const { domesticLocations } = await import("./premtimi-catalog.mjs");
     return domesticLocations((await (await premtimiClient(credentials)).locations()).data);
@@ -1052,6 +1075,16 @@ export async function fetchProviderGroups(
   providerValue: unknown,
   credentials: PartnerApiCredentials,
 ): Promise<ApiVehicleGroup[]> {
+  if (credentials.partner_id === RCZ_ID) {
+    // The supplier has no catalogue call: one reference search a day.
+    const { api, environment } = await rczBinding(credentials);
+    const { rczCatalogue } = await import("./rentacarzone-catalog.mjs");
+    const report: unknown[] = [];
+    const groups = rczCatalogue((await api.offers(rczCatalogueQuery())).data,
+      { environment: environment.name, env: (k: string) => Deno.env.get(k), report });
+    if (report.length) console.warn("RCZ_CATALOGUE_WITHHELD", JSON.stringify(report).slice(0, 2000));
+    return groups as ApiVehicleGroup[];
+  }
   if (credentials.partner_id === PREMTIMI_ID) {
     const { modelGroups } = await import("./premtimi-catalog.mjs");
     return modelGroups((await (await premtimiClient(credentials)).vehicles()).data);
@@ -1091,6 +1124,29 @@ export async function searchProvider(
   credentials: PartnerApiCredentials,
   input: ProviderSearchInput,
 ): Promise<ApiVehicleGroup[]> {
+  if (credentials.partner_id === RCZ_ID) {
+    const env = (k: string) => Deno.env.get(k);
+    const { rczEnabled } = await import("./rentacarzone-environment.mjs");
+    // Per-partner kill switch: no supplier call at all while it is off.
+    if (!rczEnabled(env)) return [];
+    const { api, environment } = await rczBinding(credentials);
+    const { rczGroups, rczSearchQuery } = await import("./rentacarzone-catalog.mjs");
+    const query = rczSearchQuery(input);
+    let payload: unknown;
+    try { payload = (await api.offers(query)).data; }
+    catch (error) {
+      // Supplier refusals for these dates/places are "no offer", not an outage.
+      const code = (error as { code?: string })?.code;
+      if (["rental_too_short", "rental_too_long", "pickup_in_past", "driver_too_young", "unknown_location",
+        "location_not_offered"].includes(String(code))) return [];
+      throw error;
+    }
+    const report: unknown[] = [];
+    const groups = rczGroups(payload, { environment: environment.name, env, query, report });
+    // Non-compliant offers are withheld and reported, never rewritten.
+    if (report.length) console.warn("RCZ_OFFERS_WITHHELD", JSON.stringify(report).slice(0, 2000));
+    return groups as ApiVehicleGroup[];
+  }
   if (credentials.partner_id === PREMTIMI_ID) {
     const {api: client, environment} = await premtimiBinding(credentials);
     const {premtimiAirportRoutesEnabled} = await import("./premtimi-environment.mjs");
@@ -1206,6 +1262,8 @@ export async function createProviderBooking(
   if (credentials.partner_id === PREMTIMI_ID) {
     throw Error("PREMTIMI_CHECKOUT_NOT_CERTIFIED");
   }
+  // Rent a Car Zone books only through the paid workflow (api-provider-fulfillment).
+  if (credentials.partner_id === RCZ_ID) throw Error("RCZ_USE_PAID_WORKFLOW");
   const provider = safeProvider(providerValue);
   if (provider === "kayfleet") {
     const { kayfleetCreateBooking } = await import("./kayfleet-adapter.ts");
@@ -1419,6 +1477,15 @@ export async function getProviderBookingStatus(
   credentials: PartnerApiCredentials,
   externalReference: string,
 ): Promise<Record<string, unknown>> {
+  if (credentials.partner_id === RCZ_ID) {
+    // Reads continue for existing bookings even when new sales are off.
+    const { api, environment } = await rczBinding(credentials);
+    const row = (await api.booking(externalReference)).data as Record<string, unknown>;
+    if (row.bookingNumber !== externalReference || !String(row.partnerReference ?? "").startsWith(environment.referencePrefix))
+      throw Error("RCZ_REFERENCE_MISMATCH");
+    return { booking_reference: row.bookingNumber, reference: row.bookingNumber, status: row.status,
+      can_cancel: row.canCancel === true, cancel_until: row.cancelUntil ?? null, test: row.test === true };
+  }
   if (credentials.partner_id === PREMTIMI_ID) {
     const row=(await (await premtimiClient(credentials)).booking(externalReference)).data;
     return {reference:row.reference,status:row.status,status_updated_at:row.changed_at};
@@ -1470,6 +1537,12 @@ export async function cancelProviderBooking(
   // (search/booking use the Caravel adapters). Checked before safeProvider on purpose.
   if (String(providerValue || "").trim().toLowerCase() === "caravel")
     return await cancelCaravelBooking(credentials, externalReference, body);
+  if (credentials.partner_id === RCZ_ID) {
+    const { api, environment } = await rczBinding(credentials);
+    const { cancelRcz } = await import("./rentacarzone-fulfillment.mjs");
+    const row = await cancelRcz(api, environment, externalReference);
+    return { booking_reference: row.reference, reference: row.reference, status: row.status };
+  }
   if (credentials.partner_id === PREMTIMI_ID) {
     const { environment, api } = await premtimiBinding(credentials);
     const previous=(await api.booking(externalReference)).data;

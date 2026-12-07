@@ -98,6 +98,30 @@ serve(async (req) => {
       if(we||w?.paid_at||(w&&!['awaiting_payment'].includes(w.state)))
         return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
       const premtimi=booking.partner_id==='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
+      const rentACarZone=booking.partner_id==='7fe075ea-60b1-44af-8f83-a18cd269e445';
+      if(rentACarZone) {
+        // Own per-partner switch + public sales flag, then a fresh supplier
+        // quote must still equal the accepted total before any Stripe session.
+        const {rczSalesOpen}=await import('../_shared/rentacarzone-environment.mjs');
+        const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled,active').eq('id',booking.partner_id).maybeSingle();
+        if(salesError||!rczSalesOpen(sales,(k:string)=>Deno.env.get(k)))
+          return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
+        const {data:cart,error:cartError}=await admin.from('bookings')
+          .select('*,partners!bookings_partner_id_fkey(api_provider,rental_terms_url,rental_rules_url)')
+          .eq('id',booking.id).eq('client_id',user.id).maybeSingle();
+        const {data:quote,error:quoteError}=await admin.from('api_quotes').select('*')
+          .eq('id',booking.api_quote_id).eq('booking_id',booking.id).maybeSingle();
+        if(cartError||quoteError||!cart||cart.partner_id!==booking.partner_id||!quote||!(Date.parse(quote.expires_at)>Date.now()))
+          return new Response(JSON.stringify({error:'ACCEPTED_QUOTE_REQUIRED'}),{status:409,headers:cors(req)});
+        try {
+          await revalidatePaidProvider(await loadPartnerCredentials(admin,cart.partner_id),cart,quote);
+        } catch (e) {
+          const raw=e instanceof Error?e.message:'';
+          const reason=/^(?:PARTNER_API_ERROR:)?([A-Z0-9_:]{3,80})$/.exec(raw)?.[1]||'UNKNOWN';
+          console.error('create_checkout_session rentacarzone verify failed',booking.id,reason);
+          return new Response(JSON.stringify({error:'RCZ_QUOTE_UNVERIFIED',reason}),{status:409,headers:cors(req)});
+        }
+      }
       if(premtimi) {
         // Public sales closed: only the server-named owner admin may pay (LIVE).
         const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled').eq('id',booking.partner_id).maybeSingle();
@@ -168,6 +192,12 @@ serve(async (req) => {
       const acceptedQuote=isCaravelBooking(booking)
         ?q?.raw_response?.provider_quote_data?.provider==='caravel'
           &&q.raw_response.provider_quote_data.quote_id===booking.caravel_supplier_quote_id
+        :booking.partner_id==='7fe075ea-60b1-44af-8f83-a18cd269e445'
+          // Rent a Car Zone. Production checkout charges real money: only a LIVE-environment quote.
+          ?q?.raw_response?.rentacarzone?.environment==='live'
+            &&q.raw_response.provider_quote_data?.environment==='live'
+            &&q.raw_response.provider_quote_data?.provider==='rentacarzone'
+            &&!!q.raw_response.ride24_options?.snapshot
         :premtimi
           ?q?.raw_response?.premtimi?.environment==='live'
             &&q.raw_response.provider_quote_data?.environment==='live'

@@ -1,0 +1,31 @@
+{
+ "extras": [
+  {
+   "code": "BABY_SEAT",
+   "id": 2,
+   "name": "Baby Seat",
+   "description": null,
+   "price": 0,
+   "currency": "EUR",
+   "chargeUnit": "free"
+  },
+  {
+   "code": "CHILD_SEAT",
+   "id": 3,
+   "name": "Child Seat",
+   "description": null,
+   "price": 0,
+   "currency": "EUR",
+   "chargeUnit": "free"
+  },
+  {
+   "code": "FULL_INSURANCE",
+   "id": 6,
+   "name": "Full Insurance",
+   "description": null,
+   "price": 3.6,
+   "currency": "EUR",
+   "chargeUnit": "day"
+  }
+ ]
+}

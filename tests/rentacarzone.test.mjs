@@ -1,0 +1,417 @@
+// Rent a Car Zone adapter: contract tests with a fake transport. No network,
+// no Stripe, no database, no secrets. Fixtures are real TEST API answers
+// (7 Dec 2026) with offer ids replaced.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {webcrypto} from 'node:crypto';
+import {
+  RCZ_PARTNER_ID, rczEnvironment, assertRczIdentity, rczEnabled, rczSalesOpen, rczFulfillmentAllowed,
+  assertRczPreparedEnvironment, rczPartnerReference, rczReferenceEnvironment,
+} from '../supabase/functions/_shared/rentacarzone-environment.mjs';
+import {rczClient, rczRateLimiter, RczError} from '../supabase/functions/_shared/rentacarzone-client.mjs';
+import {
+  rczComplianceIssues, rczOfferPublishable, rczGroups, rczCatalogue, rczLocations, rczSearchQuery, rczQuoteItems,
+  rczStaticExtras, rczBookingRequest, rczReceipt, rczAgeAt, RCZ_INSURANCE_TEXT,
+} from '../supabase/functions/_shared/rentacarzone-catalog.mjs';
+import {prepareRcz, createRcz, readRcz, cancelRcz} from '../supabase/functions/_shared/rentacarzone-fulfillment.mjs';
+import {verifyRczWebhook, rczSignature} from '../supabase/functions/_shared/rentacarzone-webhook.mjs';
+
+if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
+const fixture = name => JSON.parse(readFileSync(new URL('./fixtures/rentacarzone/' + name, import.meta.url), 'utf8'));
+const OFFERS = fixture('offers-ecn-2027-03.json');
+const TEST_KEY = 'rcz_test_' + 'A'.repeat(32);
+const LIVE_KEY = 'rcz_live_' + 'B'.repeat(32);
+const envOf = vars => k => vars[k];
+const creds = (environment) => ({partner_id: RCZ_PARTNER_ID, rentacarzone_environment: environment});
+const compliant = offer => ({...offer, deposit: 0, insurance: 'CDW included, excess max EUR 200 for covered damage'});
+const BOOKING_ID = '0b9c8d7e-1234-4abc-8def-0123456789ab';
+
+// ---------- environment and switches ----------
+test('environment: TEST by default, key only from its own secret, never across modes', () => {
+  const e = rczEnvironment(creds(undefined), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY}));
+  assert.equal(e.name, 'test'); assert.equal(e.token, TEST_KEY); assert.equal(e.base, 'https://api.rentacarzone.com/partner/v1');
+  assert.throws(() => rczEnvironment(creds('test'), envOf({})), /RCZ_TEST_API_KEY_REQUIRED/);
+  assert.throws(() => rczEnvironment(creds('live'), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY})), /RCZ_LIVE_API_KEY_REQUIRED/);
+  // A test key placed in the LIVE secret (or the other way) is refused.
+  assert.throws(() => rczEnvironment(creds('live'), envOf({RENTACARZONE_API_LIVE_KEY: TEST_KEY})), /RCZ_API_KEY_ENVIRONMENT_MISMATCH/);
+  assert.throws(() => rczEnvironment(creds('test'), envOf({RENTACARZONE_API_TEST_KEY: LIVE_KEY})), /RCZ_API_KEY_ENVIRONMENT_MISMATCH/);
+  assert.throws(() => rczEnvironment(creds('test'), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY, RENTACARZONE_API_LIVE_KEY: TEST_KEY})), /REUSED/);
+  assert.throws(() => rczEnvironment({partner_id: '510e5ce5-60e7-4c51-82d5-0308bcf9b446'}, envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY})), /RCZ_PARTNER_MISMATCH/);
+  assert.throws(() => rczEnvironment(creds('sandbox'), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY})), /RCZ_ENVIRONMENT_INVALID/);
+  assert.equal(rczEnvironment(creds('live'), envOf({RENTACARZONE_API_LIVE_KEY: LIVE_KEY})).name, 'live');
+});
+
+test('ping identity: Ride24 in the same mode only', () => {
+  const e = {name: 'test'};
+  assert.deepEqual(assertRczIdentity({partner: 'Ride24', mode: 'test', apiVersion: '1.0'}, e), {partner: 'Ride24', mode: 'test', apiVersion: '1.0'});
+  assert.throws(() => assertRczIdentity({partner: 'Other site', mode: 'test'}, e), /IDENTITY/);
+  assert.throws(() => assertRczIdentity({partner: 'Ride24', mode: 'live'}, e), /RCZ_ENVIRONMENT_MISMATCH/);
+});
+
+test('kill switch: only this partner, off by default, closes sales at once', () => {
+  assert.equal(rczEnabled(envOf({})), false);
+  assert.equal(rczEnabled(envOf({RENTACARZONE_ENABLED: 'yes'})), false);
+  const on = envOf({RENTACARZONE_ENABLED: 'true'});
+  assert.equal(rczSalesOpen({api_enabled: true, active: true}, on), true);
+  assert.equal(rczSalesOpen({api_enabled: false, active: true}, on), false, 'database sales flag still required');
+  assert.equal(rczSalesOpen({api_enabled: true, active: true}, envOf({})), false, 'switch off closes sales');
+  assert.equal(rczSalesOpen({api_enabled: true, active: false}, on), false);
+});
+
+test('paid fulfilment gates: TEST needs Stripe TEST, LIVE needs approval + Stripe LIVE', () => {
+  const t = {name: 'test'}, l = {name: 'live'};
+  assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), false);
+  assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), true);
+  assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), false, 'master switch');
+  assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), false);
+  assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), false);
+  assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), true);
+});
+
+test('references: unique per booking, environment-bound, switch protection', () => {
+  const t = rczEnvironment(creds('test'), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY}));
+  const l = rczEnvironment(creds('live'), envOf({RENTACARZONE_API_LIVE_KEY: LIVE_KEY}));
+  assert.equal(rczPartnerReference(t, BOOKING_ID), 'R24-RCZT-' + BOOKING_ID);
+  assert.equal(rczPartnerReference(l, BOOKING_ID), 'R24-RCZ-' + BOOKING_ID);
+  assert.throws(() => rczPartnerReference(t, 'not-a-uuid'), /RCZ_BOOKING_ID_INVALID/);
+  assert.equal(rczReferenceEnvironment('R24-RCZT-' + BOOKING_ID).name, 'test');
+  assert.equal(rczReferenceEnvironment('R24-RCZ-' + BOOKING_ID).name, 'live');
+  assert.equal(rczReferenceEnvironment('R24-PRM-' + BOOKING_ID), null);
+  const prepared = {provider: 'rentacarzone_test', request: {partnerReference: 'R24-RCZT-' + BOOKING_ID}};
+  assert.doesNotThrow(() => assertRczPreparedEnvironment(prepared, t));
+  assert.throws(() => assertRczPreparedEnvironment(prepared, l), /RCZ_ENVIRONMENT_SWITCHED/);
+});
+
+// ---------- HTTP client ----------
+function fakeTransport(handler) {
+  const calls = [];
+  const transport = async (url, init) => {
+    calls.push({url: String(url), init});
+    const r = await handler(String(url), init, calls.length);
+    if (r instanceof Error) throw r;
+    const {status = 200, body = {}, headers = {}} = r;
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), {status, headers});
+  };
+  return {transport, calls};
+}
+const noWait = {limiter: async () => {}, sleep: async () => {}};
+const ENV = {base: 'https://api.rentacarzone.com/partner/v1', token: TEST_KEY, name: 'test', referencePrefix: 'R24-RCZT-', provider: 'rentacarzone_test'};
+
+test('client: bearer key in header only, Content-Length on empty POST (supplier answers 411 otherwise)', async () => {
+  const {transport, calls} = fakeTransport(() => ({body: {bookingNumber: 'T-ABC123', status: 'cancelled'}}));
+  const api = rczClient(ENV, {transport, ...noWait});
+  await api.cancel('T-ABC123');
+  assert.equal(calls[0].url, 'https://api.rentacarzone.com/partner/v1/bookings/T-ABC123/cancel');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, '', 'empty body => Content-Length: 0');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer ' + TEST_KEY);
+  assert.equal(calls[0].init.redirect, 'error');
+  assert.ok(!calls[0].url.includes(TEST_KEY));
+  assert.throws(() => api.booking('../ping'), /RCZ_BOOKING_NUMBER_INVALID/);
+});
+
+test('client: 429 honours a short Retry-After once, a long one is returned to the caller', async () => {
+  let slept = 0;
+  const short = fakeTransport((u, i, n) => n === 1 ? {status: 429, body: {error: {code: 'rate_limited'}}, headers: {'Retry-After': '2'}} : {body: {offers: []}});
+  await rczClient(ENV, {transport: short.transport, limiter: async () => {}, sleep: async ms => { slept += ms; }}).offers({pickupLocation: 'ECN'});
+  assert.equal(short.calls.length, 2); assert.equal(slept, 2000);
+  const long = fakeTransport(() => ({status: 429, body: {error: {code: 'rate_limited'}}, headers: {'Retry-After': '40'}}));
+  await assert.rejects(rczClient(ENV, {transport: long.transport, ...noWait}).offers({}), e => e instanceof RczError && e.code === 'rate_limited' && e.retryAfter === 40);
+  assert.equal(long.calls.length, 1);
+});
+
+test('client: timeout/5xx retries the SAME booking body; a shaped 4xx refusal is never retried', async () => {
+  const flaky = fakeTransport((u, i, n) => n === 1 ? new TypeError('timeout') : n === 2 ? {status: 502, body: '<html>'} : {status: 200, body: {bookingNumber: 'T-1', partnerReference: 'R'}});
+  const body = {partnerReference: 'R24-RCZT-x', offerId: 'o'};
+  const res = await rczClient(ENV, {transport: flaky.transport, ...noWait}).createBooking(body);
+  assert.equal(res.data.bookingNumber, 'T-1');
+  assert.equal(flaky.calls.length, 3);
+  assert.ok(flaky.calls.every(c => c.init.body === JSON.stringify(body)), 'identical partnerReference on every retry');
+  const refused = fakeTransport(() => ({status: 409, body: {error: {code: 'sold_out', field: 'offerId'}, traceId: 'T1'}}));
+  await assert.rejects(rczClient(ENV, {transport: refused.transport, ...noWait}).createBooking(body), e => e.code === 'sold_out' && e.status === 409 && e.traceId === 'T1');
+  assert.equal(refused.calls.length, 1);
+  assert.throws(() => rczClient(ENV, {transport: refused.transport, ...noWait}).createBooking({}), /PARTNER_REFERENCE_REQUIRED/);
+});
+
+test('client: error objects never contain the key', async () => {
+  const {transport} = fakeTransport(() => ({status: 401, body: {error: {code: 'invalid_key', message: 'bad'}}}));
+  const error = await rczClient(ENV, {transport, ...noWait}).ping().catch(e => e);
+  assert.equal(error.code, 'invalid_key');
+  assert.ok(!JSON.stringify({...error, message: error.message, stack: error.stack}).includes(TEST_KEY));
+});
+
+test('rate limiter: stays under the supplier limits and waits instead of hitting 429', async () => {
+  let now = 0; const waits = [];
+  const acquire = rczRateLimiter({search: 2, booking: 1, other: 2}, () => now, async ms => { waits.push(ms); now += ms; });
+  await acquire('search'); await acquire('search');
+  await acquire('search', 70000);
+  assert.equal(waits.length, 1); assert.ok(waits[0] > 59000);
+  await acquire('booking');
+  await assert.rejects(acquire('booking', 1000), e => e.code === 'rate_limited');
+});
+
+// ---------- terms compliance and mapping ----------
+test('compliance: real TEST offers do not confirm the agreed deposit 0 and CDW (null) => withheld', () => {
+  for (const offer of OFFERS.offers) assert.deepEqual(rczComplianceIssues(offer), ['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED']);
+  const report = [];
+  assert.deepEqual(rczGroups(OFFERS, {environment: 'live', env: envOf({}), report}), []);
+  assert.equal(report.length, 5);
+});
+
+test('compliance: wording that claims zero excess / full insurance or other terms is refused', () => {
+  const base = compliant(OFFERS.offers[0]);
+  assert.deepEqual(rczComplianceIssues(base), []);
+  assert.ok(rczComplianceIssues({...base, insurance: 'Full insurance, no excess'}).includes('INSURANCE_CLAIMS_ZERO_EXCESS'));
+  assert.ok(rczComplianceIssues({...base, insurance: 'CDW, excess EUR 500'}).includes('EXCESS_ABOVE_AGREED'));
+  assert.ok(rczComplianceIssues({...base, deposit: 200}).includes('DEPOSIT_NOT_ZERO'));
+  assert.ok(rczComplianceIssues({...base, mileageLimitKmPerDay: 250}).includes('MILEAGE_LIMITED'));
+  assert.ok(rczComplianceIssues({...base, minDriverAge: 30}).includes('MIN_AGE_ABOVE_AGREED'));
+  assert.ok(rczComplianceIssues({...base, payAtPickup: false}).includes('NOT_PAY_AT_PICKUP'));
+  assert.ok(rczComplianceIssues({...base, price: {...base.price, currency: 'TRY'}}).includes('CURRENCY_NOT_EUR'));
+});
+
+test('TEST-only tolerance of null deposit/CDW never applies to LIVE nor masks the data', () => {
+  const env = envOf({RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS: 'true'});
+  assert.equal(rczOfferPublishable(OFFERS.offers[0], 'live', env).publishable, false);
+  assert.equal(rczOfferPublishable(OFFERS.offers[0], 'test', envOf({})).publishable, false);
+  assert.equal(rczOfferPublishable(OFFERS.offers[0], 'test', env).publishable, true);
+  assert.equal(rczOfferPublishable({...OFFERS.offers[0], deposit: 200}, 'test', env).publishable, false);
+  const groups = rczGroups(OFFERS, {environment: 'test', env});
+  assert.equal(groups.length, 5);
+  for (const g of groups) {
+    assert.equal(g.deposit_amount, null, 'null stays null, never 0');
+    assert.equal(g.features.cdw_included, undefined);
+    assert.deepEqual(g.features.terms_unconfirmed, ['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED']);
+  }
+});
+
+test('mapping: compliant offers -> Ride24 groups with total price, photo, gearbox, seats, unlimited km', () => {
+  const query = rczSearchQuery({pickup_location_id: 'ECN', dropoff_location_id: 'ECN', pickup_date: '2027-03-10', return_date: '2027-03-17', pickup_time: '10:00:00', return_time: '10:00'});
+  assert.deepEqual(query, {pickupLocation: 'ECN', returnLocation: 'ECN', pickupAt: '2027-03-10T10:00', returnAt: '2027-03-17T10:00', lang: 'en'});
+  const groups = rczGroups({...OFFERS, offers: OFFERS.offers.map(compliant)}, {environment: 'live', env: envOf({}), query});
+  assert.equal(groups.length, 5);
+  const g = groups[0];
+  assert.equal(g.external_id, 'economy-nissan-march-automatic');
+  assert.equal(g.class_code, 'A'); assert.equal(g.example_model, 'Nissan March'); assert.equal(g.transmission, 'Automatic');
+  assert.equal(g.seats, 5); assert.equal(g.bags, null, 'supplier gave no bags');
+  assert.match(g.image, /^https:\/\//);
+  assert.equal(g.price_is_total, true); assert.equal(g.public_price_total, 218.19); assert.equal(g.currency, 'EUR');
+  assert.equal(Math.round(g.public_price * 7 * 100), 21819);
+  assert.equal(g.mileage_limit, null); assert.equal(g.features.unlimited_mileage, true);
+  assert.equal(g.deposit_amount, 0); assert.equal(g.features.cdw_included, true);
+  assert.equal(g.features.insurance_text_pl, RCZ_INSURANCE_TEXT.pl);
+  assert.equal(g.features.minimum_driver_age, 25);
+  assert.equal(g.provider_quote_data.offer_id, 'CfDJ8-fixture-offer-1');
+  assert.equal(groups.find(x => x.external_id === 'family-nissan-note-automatic').class_code, 'B');
+  assert.ok(rczCatalogue({...OFFERS, offers: OFFERS.offers.map(compliant)}, {environment: 'live'}).every(c => !c.provider_quote_data && c.public_price === 0));
+  assert.throws(() => rczSearchQuery({pickup_location_id: 'ECN; DROP', pickup_date: '2027-03-10', return_date: '2027-03-17'}), /RCZ_LOCATION_INVALID/);
+});
+
+test('locations: real codes kept (ECN, not ERC), North Cyprus, no invented fees', () => {
+  const rows = rczLocations(fixture('locations.json'));
+  assert.deepEqual(rows.map(r => r.external_id), ['ALSANCAK', 'ECN', 'KYRENIA', 'NICOSIA', 'FAMAGUSTA']);
+  const ecn = rows.find(r => r.external_id === 'ECN');
+  assert.equal(ecn.type, 'airport'); assert.equal(ecn.iata_code, 'ECN'); assert.equal(ecn.country, 'North Cyprus');
+  assert.ok(rows.every(r => r.extra_fee === false && r.extra_fee_amount === 0 && r.return_fee_amount === 0));
+});
+
+test('quote: items must add up to the supplier total; charged seats and unknown charges fail closed', () => {
+  const extras = rczStaticExtras();
+  const q = {currency: 'EUR', days: 7, rental: 218.19, total: 218.19, locationFees: null, youngDriverSurcharge: null,
+    extras: [{code: 'BABY_SEAT', quantity: 1, unitPrice: 0, total: 0}, {code: 'CHILD_SEAT', quantity: 2, unitPrice: 0, total: 0}]};
+  assert.deepEqual(rczQuoteItems(q, extras).totalCents, 21819);
+  assert.throws(() => rczQuoteItems({...q, extras: [{code: 'BABY_SEAT', quantity: 1, total: 5}], total: 223.19}, extras), /RCZ_EXTRA_NOT_FREE/);
+  assert.throws(() => rczQuoteItems({...q, extras: [{code: 'FULL_INSURANCE', quantity: 1, total: 25.2}], total: 243.39}, extras), /RCZ_QUOTE_EXTRA_INVALID/);
+  assert.throws(() => rczQuoteItems({...q, total: 230}, extras), /RCZ_QUOTE_TOTAL_MISMATCH/);
+  const withFee = rczQuoteItems({...q, locationFees: 10, total: 228.19}, extras);
+  assert.equal(withFee.items.find(i => i.code === 'rcz:location_fees').total_cents, 1000);
+});
+
+test('booking request: driver details, minimum age 25, expectedTotal, free extras only', () => {
+  const driver = {name: 'Anna Maria Kowalska', email: 'anna@example.invalid', phone: '+48 600 700 800', date_of_birth: '1990-05-14'};
+  const r = rczBookingRequest({offerId: 'o1', partnerReference: 'R24-RCZT-' + BOOKING_ID, expectedTotal: 218.19, driver,
+    extras: [{code: 'BABY_SEAT', quantity: 1}], reservationCode: 'R24-ABC123', pickupAt: '2027-03-10T10:00', language: 'pl'});
+  assert.deepEqual(r.driver, {firstName: 'Anna Maria', lastName: 'Kowalska', email: 'anna@example.invalid', phone: '+48600700800', dateOfBirth: '1990-05-14'});
+  assert.equal(r.expectedTotal, 218.19); assert.equal(r.notes, 'Ride24 booking R24-ABC123'); assert.equal(r.lang, 'pl');
+  assert.equal(rczAgeAt('2002-03-11', '2027-03-10T10:00'), 24);
+  assert.throws(() => rczBookingRequest({offerId: 'o', partnerReference: 'p', expectedTotal: 1, pickupAt: '2027-03-10T10:00', driver: {...driver, date_of_birth: '2002-03-11'}}), /RCZ_DRIVER_TOO_YOUNG/);
+  assert.throws(() => rczBookingRequest({offerId: 'o', partnerReference: 'p', expectedTotal: 1, pickupAt: '2027-03-10T10:00', driver: {...driver, phone: '600700800'}}), /DRIVER_DETAILS/);
+  assert.throws(() => rczBookingRequest({offerId: 'o', partnerReference: 'p', expectedTotal: 1, pickupAt: '2027-03-10T10:00', driver: {...driver, name: 'Anna'}}), /DRIVER_DETAILS/);
+  assert.throws(() => rczBookingRequest({offerId: 'o', partnerReference: 'p', expectedTotal: 1, pickupAt: '2027-03-10T10:00', driver, extras: [{code: 'FULL_INSURANCE', quantity: 1}]}), /RCZ_EXTRA_INVALID/);
+});
+
+const QUERY = {pickupLocation: 'ECN', returnLocation: 'ECN', pickupAt: '2027-03-10T10:00', returnAt: '2027-03-17T10:00', lang: 'en'};
+const supplierBooking = (over = {}) => ({bookingNumber: 'T-HXT6K3', partnerReference: 'R24-RCZT-' + BOOKING_ID, status: 'pending', test: true,
+  pickupLocation: 'ECN', returnLocation: 'ECN', pickupAt: '2027-03-10T10:00', returnAt: '2027-03-17T10:00', currency: 'EUR', total: 218.19,
+  deposit: null, payAtPickup: true, canCancel: true, cancelUntil: '2027-03-10T10:00', ...over});
+
+test('statuses: pending/confirmed accepted, cancelled = definitive rejection, others or mismatches => manual review', () => {
+  const expected = {partnerReference: 'R24-RCZT-' + BOOKING_ID, expectedTotal: 218.19, environment: 'test', query: QUERY};
+  assert.deepEqual(rczReceipt(supplierBooking(), expected), {reference: 'T-HXT6K3', status: 'pending', supplier_status: 'pending', needs_manual_review: false});
+  assert.equal(rczReceipt(supplierBooking({status: 'confirmed'}), expected).needs_manual_review, false);
+  assert.deepEqual(rczReceipt(supplierBooking({status: 'cancelled'}), expected), {reference: 'T-HXT6K3', status: 'rejected', supplier_status: 'cancelled', definitive_rejection: true});
+  for (const s of ['active', 'completed', 'no_show']) assert.equal(rczReceipt(supplierBooking({status: s}), expected).needs_manual_review, true, s);
+  assert.equal(rczReceipt(supplierBooking({total: 300}), expected).needs_manual_review, true);
+  assert.equal(rczReceipt(supplierBooking({status: 'weird'}), expected).needs_manual_review, true);
+  assert.throws(() => rczReceipt(supplierBooking({partnerReference: 'R24-RCZT-other'}), expected), /REFERENCE_MISMATCH/);
+  assert.throws(() => rczReceipt(supplierBooking({test: false}), expected), /ENVIRONMENT_MISMATCH/);
+  assert.throws(() => rczReceipt(supplierBooking({bookingNumber: 'XSMF5Y'}), expected), /TEST_NUMBER_INVALID/);
+});
+
+// ---------- paid fulfilment with a fake supplier ----------
+function fakeSupplier({offers = {...OFFERS, offers: OFFERS.offers.map(compliant)}, quoteTotal = 218.19, book} = {}) {
+  const calls = [];
+  const api = {
+    offers: async q => { calls.push(['offers', q]); return {data: offers}; },
+    quote: async b => { calls.push(['quote', b]); return {data: {currency: 'EUR', days: 7, rental: quoteTotal, total: quoteTotal, extras: (b.extras ?? []).map(e => ({...e, unitPrice: 0, total: 0})), locationFees: null, youngDriverSurcharge: null, deposit: 0, payAtPickup: true}}; },
+    createBooking: async b => { calls.push(['book', b]); return {data: await book(b, calls)}; },
+    booking: async n => { calls.push(['get', n]); return {data: supplierBooking({bookingNumber: n})}; },
+    cancel: async n => { calls.push(['cancel', n]); return {data: supplierBooking({bookingNumber: n, status: 'cancelled'})}; },
+  };
+  return {api, calls};
+}
+const TEST_ENV = rczEnvironment(creds('test'), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY}));
+function acceptedFixture(over = {}) {
+  const booking = {id: BOOKING_ID, partner_id: RCZ_PARTNER_ID, api_quote_id: 'q2', car_class_id: 'c1', partner_currency: 'EUR',
+    partner_terms_snapshot: 't', partner_rules_snapshot: 'r', partners: {rental_terms_url: 't', rental_rules_url: 'r'},
+    partner_net_price_snapshot: 218.19, online_payment_pln: 40.5, main_driver_name: 'Test Ride24', client_email: 'driver@example.invalid',
+    client_phone: '+48600000000', reservation_code: 'R24-T0001', status: 'pending', client_id: 'u1', ...over.booking};
+  const q = {id: 'q2', partner_id: RCZ_PARTNER_ID, booking_id: BOOKING_ID, car_class_id: 'c1', currency: 'EUR', external_group_id: 'economy-nissan-march-automatic',
+    raw_response: {ride24_options: {snapshot: {partner_cents: 21819, online_pln_cents: 4050}},
+      rentacarzone: {environment: 'test', group: 'economy-nissan-march-automatic', query: QUERY, extras: [{code: 'BABY_SEAT', quantity: 1}], driverAge: 36, birth: '1990-05-14', lang: 'pl'}}, ...over.q};
+  return {booking, q};
+}
+
+test('prepare: re-quotes the accepted group; a changed price stops before any booking', async () => {
+  const {booking, q} = acceptedFixture();
+  const ok = fakeSupplier({book: () => { throw Error('must not book'); }});
+  const prepared = await prepareRcz(ok.api, booking, q, TEST_ENV, envOf({}));
+  assert.equal(prepared.provider, 'rentacarzone_test');
+  assert.equal(prepared.request.partnerReference, 'R24-RCZT-' + BOOKING_ID);
+  assert.equal(prepared.request.expectedTotal, 218.19);
+  assert.equal(prepared.request.offerId, 'CfDJ8-fixture-offer-1');
+  assert.deepEqual(ok.calls.find(c => c[0] === 'quote')[1], {offerId: 'CfDJ8-fixture-offer-1', extras: [{code: 'BABY_SEAT', quantity: 1}], driverAge: 36});
+  const moved = fakeSupplier({quoteTotal: 230});
+  await assert.rejects(prepareRcz(moved.api, booking, q, TEST_ENV, envOf({})), /RCZ_PRICE_CHANGED/);
+  const gone = fakeSupplier({offers: {offers: []}});
+  await assert.rejects(prepareRcz(gone.api, booking, q, TEST_ENV, envOf({})), /RCZ_PROVIDER_UNAVAILABLE/);
+  const real = acceptedFixture({booking: {client_email: 'customer@example.com'}});
+  await assert.rejects(prepareRcz(ok.api, real.booking, real.q, TEST_ENV, envOf({})), /RCZ_TEST_DRIVER_REQUIRED/);
+  const live = acceptedFixture({q: {raw_response: {...q.raw_response, rentacarzone: {...q.raw_response.rentacarzone, environment: 'live'}}}});
+  await assert.rejects(prepareRcz(ok.api, live.booking, live.q, TEST_ENV, envOf({})), /ACCEPTED_QUOTE_MISMATCH/);
+  const cancelled = acceptedFixture({booking: {cancelled_at: '2026-12-07T10:00:00Z'}});
+  await assert.rejects(prepareRcz(ok.api, cancelled.booking, cancelled.q, TEST_ENV, envOf({})), /ACCEPTED_QUOTE_MISMATCH/);
+});
+
+test('create: booked once; replay returns the same booking; expired offer is re-quoted at the same total only', async () => {
+  const {booking, q} = acceptedFixture();
+  const s = fakeSupplier({book: () => supplierBooking()});
+  const prepared = await prepareRcz(s.api, booking, q, TEST_ENV, envOf({}));
+  assert.deepEqual(await createRcz(s.api, prepared, envOf({})), {reference: 'T-HXT6K3', status: 'pending', supplier_status: 'pending', needs_manual_review: false});
+
+  const expired = fakeSupplier({book: (b, calls) => calls.filter(c => c[0] === 'book').length === 1
+    ? Promise.reject(new RczError(409, {error: {code: 'offer_expired'}})) : supplierBooking()});
+  const r = await createRcz(expired.api, prepared, envOf({}));
+  assert.equal(r.reference, 'T-HXT6K3');
+  const books = expired.calls.filter(c => c[0] === 'book').map(c => c[1]);
+  assert.equal(books.length, 2);
+  assert.equal(books[0].partnerReference, books[1].partnerReference, 'same reference on rebook');
+  assert.equal(books[1].expectedTotal, 218.19);
+
+  const dearer = fakeSupplier({quoteTotal: 240, book: () => Promise.reject(new RczError(409, {error: {code: 'offer_expired'}}))});
+  assert.deepEqual(await createRcz(dearer.api, prepared, envOf({})), {status: 'rejected', definitive_rejection: true, supplier_reason: 'price_changed'});
+  const sold = fakeSupplier({book: () => Promise.reject(new RczError(409, {error: {code: 'sold_out'}}))});
+  assert.equal((await createRcz(sold.api, prepared, envOf({}))).supplier_reason, 'sold_out');
+  const changed = fakeSupplier({book: () => Promise.reject(new RczError(409, {error: {code: 'price_changed'}}))});
+  assert.equal((await createRcz(changed.api, prepared, envOf({}))).definitive_rejection, true);
+  // An outage is NOT a rejection: the workflow retries later with the same reference.
+  const down = fakeSupplier({book: () => Promise.reject(new RczError(503, null))});
+  await assert.rejects(createRcz(down.api, prepared, envOf({})), e => e.status === 503);
+  assert.equal((await readRcz(s.api, 'T-HXT6K3', prepared)).status, 'pending');
+});
+
+test('cancel: only a booking with this environment reference; already cancelled is idempotent', async () => {
+  const s = fakeSupplier({});
+  assert.deepEqual(await cancelRcz(s.api, TEST_ENV, 'T-HXT6K3'), {reference: 'T-HXT6K3', status: 'cancelled'});
+  const live = rczEnvironment(creds('live'), envOf({RENTACARZONE_API_LIVE_KEY: LIVE_KEY}));
+  await assert.rejects(cancelRcz(s.api, live, 'T-HXT6K3'), /RCZ_REFERENCE_MISMATCH/);
+  const done = {...s.api, booking: async n => ({data: supplierBooking({bookingNumber: n, status: 'cancelled', canCancel: false})})};
+  assert.equal((await cancelRcz(done, TEST_ENV, 'T-HXT6K3')).already, true);
+  const late = {...s.api, booking: async n => ({data: supplierBooking({bookingNumber: n, status: 'confirmed', canCancel: false})})};
+  await assert.rejects(cancelRcz(late, TEST_ENV, 'T-HXT6K3'), /RCZ_CANCELLATION_NOT_ALLOWED/);
+});
+
+// ---------- webhook ----------
+const SECRET = 'whsec_' + 'k'.repeat(32);
+async function signed(body, {ts = Math.floor(Date.now() / 1000), secret = SECRET, event = body.event, delivery = body.id} = {}) {
+  const raw = new TextEncoder().encode(JSON.stringify(body));
+  const sig = await rczSignature(secret, String(ts), raw);
+  const headers = new Headers({'X-Rcz-Timestamp': String(ts), 'X-Rcz-Signature': 'sha256=' + sig, 'X-Rcz-Event': event, 'X-Rcz-Delivery': delivery});
+  return {raw, headers};
+}
+const event = (over = {}) => ({id: '5f0c1d0e8a3b4c7f9d2e6a1b0c4d8e7f', event: 'booking.cancelled', createdAtUtc: '2027-06-20T14:03:11Z', attempt: 1,
+  changedBy: 'supplier', booking: {bookingNumber: 'XSMF5Y', partnerReference: 'R24-RCZ-' + BOOKING_ID, status: 'cancelled', test: false}, ...over});
+
+test('webhook: valid signature accepted; wrong secret, tampered body, old timestamp refused', async () => {
+  const ok = await signed(event());
+  const parsed = await verifyRczWebhook(SECRET, ok.headers, ok.raw);
+  assert.equal(parsed.booking.ride24BookingId, BOOKING_ID); assert.equal(parsed.booking.environment, 'live');
+  const wrong = await signed(event(), {secret: 'whsec_' + 'x'.repeat(32)});
+  await assert.rejects(verifyRczWebhook(SECRET, wrong.headers, wrong.raw), e => e.status === 401);
+  const tampered = new Uint8Array(ok.raw); tampered[tampered.length - 3] ^= 1;
+  await assert.rejects(verifyRczWebhook(SECRET, ok.headers, tampered), e => e.status === 401);
+  const old = await signed(event(), {ts: Math.floor(Date.now() / 1000) - 301});
+  await assert.rejects(verifyRczWebhook(SECRET, old.headers, old.raw), e => e.status === 401, 'replay outside 5 minutes');
+  const future = await signed(event(), {ts: Math.floor(Date.now() / 1000) + 301});
+  await assert.rejects(verifyRczWebhook(SECRET, future.headers, future.raw), e => e.status === 401);
+  await assert.rejects(verifyRczWebhook('', ok.headers, ok.raw), e => e.status === 503, 'no secret => fail closed');
+  const badHeader = new Headers(ok.headers); badHeader.set('X-Rcz-Signature', 'sha256=zz');
+  await assert.rejects(verifyRczWebhook(SECRET, badHeader, ok.raw), e => e.status === 401);
+});
+
+test('webhook: delivery id, event header, foreign reference and test/live mismatch are refused', async () => {
+  const mismatch = await signed(event(), {delivery: 'another-delivery-id'});
+  await assert.rejects(verifyRczWebhook(SECRET, mismatch.headers, mismatch.raw), /INVALID_DELIVERY_ID/);
+  const eventHeader = await signed(event(), {event: 'booking.confirmed'});
+  await assert.rejects(verifyRczWebhook(SECRET, eventHeader.headers, eventHeader.raw), /UNKNOWN_EVENT/);
+  const foreign = await signed(event({booking: {...event().booking, partnerReference: 'R24-PRM-' + BOOKING_ID}}));
+  await assert.rejects(verifyRczWebhook(SECRET, foreign.headers, foreign.raw), e => e.status === 422);
+  const mode = await signed(event({booking: {...event().booking, test: true}}));
+  await assert.rejects(verifyRczWebhook(SECRET, mode.headers, mode.raw), e => e.code === 'ENVIRONMENT_MISMATCH');
+  const ping = await signed({id: 'ping-0000000001', event: 'ping', createdAtUtc: '2027-06-20T14:03:11Z', booking: null});
+  assert.equal((await verifyRczWebhook(SECRET, ping.headers, ping.raw)).booking, null);
+  for (const name of ['booking.created', 'booking.confirmed', 'booking.updated', 'booking.started', 'booking.completed', 'booking.no_show']) {
+    const m = await signed(event({event: name}));
+    assert.equal((await verifyRczWebhook(SECRET, m.headers, m.raw)).event, name);
+  }
+});
+
+// ---------- wiring and isolation (source checks) ----------
+test('wiring: Rent a Car Zone branches are guarded by its own partner id; other partners untouched', () => {
+  const read = p => readFileSync(new URL('../supabase/functions/' + p, import.meta.url), 'utf8');
+  const adapters = read('_shared/provider-adapters.ts');
+  for (const fn of ['testProviderConnection', 'fetchProviderLocations', 'fetchProviderGroups', 'searchProvider', 'getProviderBookingStatus', 'cancelProviderBooking'])
+    assert.match(adapters.slice(adapters.indexOf('export async function ' + fn)), /^[\s\S]{0,700}credentials\.partner_id === RCZ_ID/, fn);
+  assert.match(adapters, /if \(!rczEnabled\(env\)\) return \[\];/);
+  assert.match(read('_shared/partner-api.ts'), /normalizedPartnerId === "7fe075ea-60b1-44af-8f83-a18cd269e445"/);
+  const fulfil = read('_shared/api-provider-fulfillment.ts');
+  assert.match(fulfil, /if\(partnerId===RCZ_ID\) return rczPaymentPossible\(\);/);
+  assert.match(read('create_checkout_session/index.ts'), /q\?\.raw_response\?\.rentacarzone\?\.environment==='live'/);
+  assert.match(read('booking-options/index.ts'), /rczSalesOpen\(sales,env\)/);
+  assert.match(read('create-booking-request/index.ts'), /rentACarZoneClosed/);
+  // Production Stripe checkout accepts only a LIVE Rent a Car Zone quote with a snapshot (never TEST).
+  const checkout = read('create_checkout_session/index.ts');
+  const expression = checkout.match(/const acceptedQuote=([\s\S]*?);\s*if\(qe\|\|q\?\.booking_id!==booking\.id\|\|!acceptedQuote\)/)?.[1];
+  const accepts = new Function('booking', 'q', 'premtimi', 'isCaravelBooking', 'return Boolean(' + expression + ')');
+  const rcz = {partner_id: '7fe075ea-60b1-44af-8f83-a18cd269e445', partners: {api_provider: 'custom'}};
+  const live = {rentacarzone: {environment: 'live'}, provider_quote_data: {provider: 'rentacarzone', environment: 'live'}, ride24_options: {snapshot: {partner_cents: 21819}}};
+  assert.equal(accepts(rcz, {raw_response: live}, false, () => false), true);
+  for (const changed of [{rentacarzone: {environment: 'test'}}, {provider_quote_data: {provider: 'rentacarzone', environment: 'test'}},
+    {provider_quote_data: {provider: 'premtimi', environment: 'live'}}, {ride24_options: {}}, {rentacarzone: undefined}])
+    assert.equal(accepts(rcz, {raw_response: {...live, ...changed}}, false, () => false), false);
+  assert.ok(checkout.indexOf("revalidatePaidProvider(await loadPartnerCredentials(admin,cart.partner_id),cart,quote)") < checkout.indexOf('const session = await stripe.checkout.sessions.create('));
+  // The key is never part of the repository.
+  for (const p of ['_shared/rentacarzone-environment.mjs', '_shared/rentacarzone-client.mjs', 'rentacarzone-webhook/index.ts'])
+    assert.doesNotMatch(read(p), /rcz_(test|live)_[A-Za-z0-9]{16,}/);
+});

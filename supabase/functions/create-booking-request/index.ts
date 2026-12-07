@@ -31,6 +31,7 @@ type BookingBody = {
   additional_driver_id?: unknown;
   main_driver_license_since?: unknown;
   premtimi_birth_date?: unknown;
+  rentacarzone_birth_date?: unknown;
   pickup_location?: unknown;
   return_location?: unknown;
   terms_accepted?: unknown;
@@ -1102,6 +1103,7 @@ serve(async (req) => {
     }
 
     const isPremtimiBooking = car.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
+    const isRentACarZoneBooking = car.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445";
     // Arvent (production rule, kept for older APKs): the date saved for the
     // SELECTED main driver always wins, so a form can never apply another
     // person's date. A typed date is used only when that person has none saved,
@@ -1236,8 +1238,15 @@ serve(async (req) => {
         const { premtimiControlledAccess } = await import("../_shared/premtimi-controlled-access.mjs");
         premtimiControlled = (await premtimiControlledAccess(admin, user.id)).canBook === true;
       }
+      // Rent a Car Zone: its own per-partner switch on top of the sales flag.
+      let rentACarZoneClosed = false;
+      if (isRentACarZoneBooking) {
+        const { rczSalesOpen } = await import("../_shared/rentacarzone-environment.mjs");
+        rentACarZoneClosed = !rczSalesOpen(car.partner, (k: string) => Deno.env.get(k));
+      }
       if (
         (car.partner.api_enabled !== true && !premtimiControlled)
+        || rentACarZoneClosed
         || !isUuid(body.api_quote_id)
       ) {
         return jsonResponse(
@@ -1349,7 +1358,7 @@ serve(async (req) => {
     const currency = safeCurrency(
       apiQuoteCurrency || car.partner.currency || "EUR",
     );
-    const rate = await exchangeRate(currency, isPremtimiBooking || car.partner.api_provider === "arvent_kolaycar");
+    const rate = await exchangeRate(currency, isPremtimiBooking || isRentACarZoneBooking || car.partner.api_provider === "arvent_kolaycar");
     let onlinePaymentPln = apiOnlinePaymentPln(commission, rate, discountPercent);
 
     if (
@@ -1486,6 +1495,28 @@ serve(async (req) => {
         // Store DOB only in the claimed, server-only quote. The form never sees other customers' details.
         const saved=await admin.from("api_quotes").update({raw_response:{...raw,
           premtimi:{...raw.premtimi,birth:body.premtimi_birth_date}}}).eq("id",quoteClaim.row.id)
+          .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
+        if(saved.error || !saved.data) throw quoteChanged();
+      }
+      if (isRentACarZoneBooking) {
+        // The partner requires the main driver's date of birth (minimum age 25).
+        const {rczBookingRequest}=await import("../_shared/rentacarzone-catalog.mjs");
+        if (!pricingItemsSnapshot || !quoteClaim || !isRecord(raw) || !isRecord(raw.rentacarzone)) throw quoteChanged();
+        const accepted=raw.rentacarzone as Record<string, unknown>;
+        try {
+          rczBookingRequest({offerId:"validate",partnerReference:"R24-RCZT-validate",
+            expectedTotal:Number((pricingItemsSnapshot as Record<string, unknown>).partner_cents)/100,
+            driver:{name:mainDriverName,email:user.email,phone:profilePhone,date_of_birth:body.rentacarzone_birth_date},
+            extras:(Array.isArray(accepted.extras)?accepted.extras:[]) as never[],
+            pickupAt:String((accepted.query as Record<string, unknown>)?.pickupAt??"")});
+        } catch {
+          throw new BookingOptionsError("RCZ_DRIVER_OR_QUOTE_INVALID",
+            "Sprawdź datę urodzenia (min. 25 lat), dane kierowcy i aktualną cenę.",
+            "Check the date of birth (minimum age 25), driver details and current price.",400);
+        }
+        // Date of birth is stored only in the claimed, server-only quote.
+        const saved=await admin.from("api_quotes").update({raw_response:{...raw,
+          rentacarzone:{...accepted,birth:body.rentacarzone_birth_date}}}).eq("id",quoteClaim.row.id)
           .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
         if(saved.error || !saved.data) throw quoteChanged();
       }

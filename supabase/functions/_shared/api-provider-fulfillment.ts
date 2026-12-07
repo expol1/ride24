@@ -36,7 +36,27 @@ async function premtimiOperations(credentials:any,booking?:any,prepared?:any) {
  if(!gates.premtimiFulfillmentAllowed(environment,booking,env)) fail('ADAPTER_NOT_READY');
  return {api,ops,environment};
 }
+// Rent a Car Zone: independent paid adapter, off unless its own switches are set.
+const RCZ_ID='7fe075ea-60b1-44af-8f83-a18cd269e445';
+const RCZ_PROVIDERS=['rentacarzone_test','rentacarzone_live'];
+function rczPaymentPossible() {
+ const stripe=env('STRIPE_SECRET_KEY')||'';
+ return env('RENTACARZONE_ENABLED')==='true'&&(
+   (env('RENTACARZONE_TEST_CHECKOUT_ENABLED')==='true'&&/^sk_test_/.test(stripe))
+   ||(env('RENTACARZONE_LIVE_FULFILLMENT_APPROVED')==='true'&&/^sk_live_/.test(stripe)));
+}
+async function rczOperations(credentials:any,prepared?:any,{forWrite=true}:{forWrite?:boolean}={}) {
+ const ops=await import('./rentacarzone-fulfillment.mjs');
+ const gates=await import('./rentacarzone-environment.mjs');
+ const {api,environment}=ops.clientFor(credentials,env);
+ if(prepared) gates.assertRczPreparedEnvironment(prepared,environment);
+ // Writes need the per-partner switch and the environment's payment gate.
+ // Reads of in-flight bookings continue after a switch-off.
+ if(forWrite && !gates.rczFulfillmentAllowed(environment,env)) fail('ADAPTER_NOT_READY');
+ return {api,ops,environment};
+}
 export function hasPaidFulfillmentAdapter(provider:unknown,partnerId?:unknown) {
+ if(partnerId===RCZ_ID) return rczPaymentPossible();
  if(partnerId===PREMTIMI_ID) return premtimiPaymentPossible();
  return (provider==='kayfleet'&&kayfleetPaymentApproved())
   ||provider==='renteon_aggregator'
@@ -58,6 +78,15 @@ function servicesContract(model:any) {
    price:s.ServicePrice})).sort((a:any,b:any)=>a.id-b.id);
 }
 export async function revalidatePaidProvider(credentials:any,booking:any,quote:any) {
+ if(booking.partner_id===RCZ_ID) {
+   const {api,ops,environment}=await rczOperations(credentials);
+   try {return await ops.prepareRcz(api,booking,quote,environment,env);}
+   catch(e) {
+     if(e instanceof Error && ['ACCEPTED_QUOTE_MISMATCH','CANCELLED_BEFORE_DISPATCH','RCZ_PRICE_CHANGED','RCZ_PROVIDER_UNAVAILABLE',
+       'RCZ_TEST_DRIVER_REQUIRED','RCZ_DRIVER_TOO_YOUNG','RCZ_DRIVER_DETAILS_REQUIRED','RCZ_DRIVER_BIRTH_DATE_INVALID'].includes(e.message)) fail(e.message);
+     throw e;
+   }
+ }
  if(booking.partner_id===PREMTIMI_ID) {
    const {api,ops,environment}=await premtimiOperations(credentials,booking);
    try {return await ops.preparePremtimi(api,booking,quote,environment);}
@@ -238,6 +267,10 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
  };
 }
 export async function createPaidProvider(credentials:any,input:any) {
+ if(RCZ_PROVIDERS.includes(input?.provider)) {
+   const {api,ops}=await rczOperations(credentials,input);
+   return await ops.createRcz(api,input,env);
+ }
  if(PREMTIMI_PROVIDERS.includes(input?.provider)) {
    const {api,ops}=await premtimiOperations(credentials,{client_id:input.ride24_client_id},input);
    try {return ops.receipt((await api.create(input.request)).data,input.request);}
@@ -269,6 +302,10 @@ export async function cancelPaidProviderAfterTimeout(credentials:any,reference:s
  return arventCancelBooking(credentials,reference,{reason:'Ride24: not approved within the agreed time limit'},prepared.ride24_booking_id);
 }
 export async function readPaidProviderStatus(credentials:any,reference:string,prepared:any) {
+ if(RCZ_PROVIDERS.includes(prepared?.provider)) {
+   const {api,ops}=await rczOperations(credentials,prepared,{forWrite:false});
+   return ops.readRcz(api,reference,prepared);
+ }
  if(PREMTIMI_PROVIDERS.includes(prepared?.provider)) {
    // Reads continue for in-flight bookings even after new sales are closed.
    const ops=await import('./premtimi-fulfillment.mjs');

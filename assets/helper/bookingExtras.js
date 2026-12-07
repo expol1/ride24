@@ -248,9 +248,24 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         if (p.loyalty_discount_cents) row(box, label('Rabat lojalnościowy', 'Loyalty discount'), '−' + money(p.loyalty_discount_cents, p.currency));
         row(box, label('Łącznie', 'Total'), money(p.total_cents, p.currency), true);
         if (quote.premtimi) box.append(node('small', label('Ubezpieczenie Kasko w cenie wynajmu.', 'Kasko insurance is included in the rental price.')));
-        row(box, (isKayfleet || quote.premtimi) ? label('Płatność online przy rezerwacji','Online payment when booking') : label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
+        if (quote.rentacarzone) {
+            // Rent a Car Zone: the supplier's own statements only; nothing is shown when the API did not confirm it.
+            const rcz = quote.rentacarzone;
+            if (rcz.price_changed) box.append(node('strong', label('Cena wynajmu zmieniła się od wyszukiwania. Sprawdź nową kwotę przed potwierdzeniem.', 'The rental price has changed since your search. Check the new amount before you confirm.')));
+            if (rcz.insurance?.pl && rcz.insurance?.en) box.append(node('small', label(rcz.insurance.pl, rcz.insurance.en)));
+            if (rcz.deposit === 0) box.append(node('small', label('Bez kaucji i bez blokady na karcie.', 'No deposit and no card hold.')));
+        }
+        row(box, (isKayfleet || quote.premtimi || quote.rentacarzone) ? label('Płatność online przy rezerwacji','Online payment when booking') : label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
         row(box, label('Do zapłaty partnerowi', 'Payable to the partner'), money(p.pickup_payment_cents, p.currency));
         box.append(node('small', label('Płatność online w PLN według kursu podanego w wycenie. Dodatki potwierdza partner wraz z rezerwacją.', 'Online payment in PLN at the quoted exchange rate. The partner confirms extras with the booking.')));
+        if (quote.rentacarzone?.birth_date_required) {
+            const driver = context().driver_id || null;
+            if (birthDriver !== driver) { birthDate = ''; birthDriver = driver; }
+            const birth = node('label',label('Data urodzenia głównego kierowcy (min. 25 lat)','Main driver’s date of birth (minimum age 25)'));
+            const field = node('input'); field.type = 'date'; field.required = true; field.value = birthDate;
+            field.oninput = () => { birthDate = field.value; };
+            birth.append(field); picker.append(birth);
+        }
         if (quote.premtimi) {
             const driver = context().driver_id || null;
             if (birthDriver !== driver) { birthDate = ''; birthDriver = driver; }
@@ -403,8 +418,8 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         payload() {
             if (selections.length && !quote?.enabled) throw new Error(label('Płatne dodatki nie są obecnie dostępne. Nie można ich pominąć po cichu.', 'Paid extras are currently unavailable and cannot be silently removed.'));
             if (!ready || busy || quoteContext !== JSON.stringify(context())) throw new Error(label('Sprawdź aktualne podsumowanie ceny.', 'Review the current price summary.'));
-            if (quote?.premtimi && !birthDate) throw new Error(label('Podaj datę urodzenia głównego kierowcy.', 'Enter the main driver’s date of birth.'));
-            return quote?.enabled ? { ...(quote?.premtimi ? {premtimi_birth_date:birthDate} : {}), pricing_version: 2, pricing_fingerprint: quote.fingerprint, extras: selections.map(x => ({ ...x })), ...(quote.api_quote_id ? {api_quote_id:quote.api_quote_id} : {}) } : {};
+            if ((quote?.premtimi || quote?.rentacarzone?.birth_date_required) && !birthDate) throw new Error(label('Podaj datę urodzenia głównego kierowcy.', 'Enter the main driver’s date of birth.'));
+            return quote?.enabled ? { ...(quote?.premtimi ? {premtimi_birth_date:birthDate} : {}), ...(quote?.rentacarzone?.birth_date_required ? {rentacarzone_birth_date:birthDate} : {}), pricing_version: 2, pricing_fingerprint: quote.fingerprint, extras: selections.map(x => ({ ...x })), ...(quote.api_quote_id ? {api_quote_id:quote.api_quote_id} : {}) } : {};
         },
         canSubmit: () => ready && !busy && (!quote?.arvent || !selections.length || quote.enabled === true),
     };
