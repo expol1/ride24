@@ -21,7 +21,7 @@ const NOTICES = Object.freeze({
   "7fe075ea-60b1-44af-8f83-a18cd269e445": Object.freeze({
     en: Object.freeze({
       title: "RENT A CAR ZONE RENTAL TERMS",
-      body: "The rental is paid to Rent a Car Zone at pick-up, in cash or by card. No deposit, no card hold and no credit card are required. CDW included – maximum excess of EUR 200 for covered damage; the exclusions in the partner's rental terms apply. Mileage is unlimited. Fuel policy: same to same. The main driver must be at least 25 years old. Minimum rental 3 days. An additional driver and child seats are free. 24/7 assistance. Free cancellation with the partner up to 24 hours before pick-up. Driving into the southern part of Cyprus is not allowed. VAT and local taxes are included. Show the booking number of Rent a Car Zone, a driving licence and a passport or ID card at the desk.",
+      body: "The rental is paid to Rent a Car Zone at pick-up, in cash or by card. No deposit, no card hold and no credit card are required. CDW included – maximum excess EUR 200 for covered damage; the exclusions in the partner's rental terms apply. Mileage is unlimited. Fuel policy: same to same. The main driver must be at least 25 years old. Minimum rental 3 days. An additional driver and child seats are free. 24/7 assistance. Free cancellation with the partner up to 24 hours before pick-up. Driving into the southern part of Cyprus is not allowed. VAT and local taxes are included. Show the booking number of Rent a Car Zone, a driving licence and a passport or ID card at the desk.",
     }),
     pl: Object.freeze({
       title: "WARUNKI WYNAJMU RENT A CAR ZONE",

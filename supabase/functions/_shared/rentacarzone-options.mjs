@@ -5,7 +5,7 @@ import {apiPriceTotals, assertApiQuoteContext, assertApiPricingCompatible} from 
 import {BookingOptionsError, priceFingerprint} from './booking-options.mjs';
 import {arventOptionsSnapshot} from './arvent-extras-pricing.mjs';
 import {rczFreshQuote} from './rentacarzone-fulfillment.mjs';
-import {RCZ_INSURANCE_TEXT, RCZ_SELLABLE_EXTRAS, rczLocalTime, rczComplianceIssues} from './rentacarzone-catalog.mjs';
+import {RCZ_AGREED_TERMS, RCZ_INSURANCE_TEXT, RCZ_SELLABLE_EXTRAS, RCZ_UNCONFIRMED_ONLY, rczLocalTime, rczComplianceIssues} from './rentacarzone-catalog.mjs';
 import {RczError} from './rentacarzone-client.mjs';
 
 const invalid = () => new BookingOptionsError('QUOTE_CHANGED', 'Oferta uległa zmianie. Sprawdź aktualną cenę.',
@@ -28,8 +28,8 @@ export async function rentacarzoneOptions({admin, user, car, body, ages, api, ex
   if (query.pickupLocation !== q.pickup_location_external_id || query.returnLocation !== q.dropoff_location_external_id) throw invalid();
   const selections = body.extras ?? [];
   if (!Array.isArray(selections) || selections.length > Object.keys(RCZ_SELLABLE_EXTRAS).length) throw invalid();
-  // The supplier has no additional-driver extra; an additional driver is free
-  // under the agreement and is recorded on the Ride24 booking only.
+  // The second driver is free (agreed): it is not an extra and never changes
+  // the price. Name and date of birth are entered at booking (create-booking-request).
   const extras = selections.map(x => ({code: x?.id, quantity: x?.quantity}));
   if (new Set(extras.map(x => x.code)).size !== extras.length ||
       extras.some(x => !Object.hasOwn(RCZ_SELLABLE_EXTRAS, x.code) || !Number.isInteger(x.quantity) || x.quantity < 1 || x.quantity > 3))
@@ -50,7 +50,8 @@ export async function rentacarzoneOptions({admin, user, car, body, ages, api, ex
   // unless the TEST-only tolerance already let the search result through.
   if (rczComplianceIssues({...quote, insurance: fresh.group.provider_quote_data.insurance,
       mileageLimitKmPerDay: fresh.group.provider_quote_data.mileage_limit_km_per_day,
-      minDriverAge: fresh.group.provider_quote_data.min_driver_age}).some(i => !['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED'].includes(i)))
+      minDriverAge: fresh.group.provider_quote_data.min_driver_age,
+      includedExtras: quote.includedExtras ?? fresh.group.provider_quote_data.included_extras}).some(i => !RCZ_UNCONFIRMED_ONLY.has(i)))
     throw unavailable();
   const catalog = fresh.catalogue;
   const [loyalty, rate] = await Promise.all([admin.rpc('calculate_loyalty_discount', {p_user_id: user.id}), exchangeRate('EUR', true)]);
@@ -80,6 +81,8 @@ export async function rentacarzoneOptions({admin, user, car, body, ages, api, ex
   if (saveError || !saved?.id) throw invalid();
   return {enabled: true, api_quote_id: saved.id, fingerprint, catalog,
     rentacarzone: {birth_date_required: true, price_changed: priceChanged,
+      additional_driver: {allowed: true, price_cents: 0, min_age: RCZ_AGREED_TERMS.minDriverAge, birth_date_required: true,
+        free: RCZ_AGREED_TERMS.additionalDriverFree},
       previous_partner_cents: priceChanged ? previousCents : null,
       insurance: original.terms_confirmed === true ? RCZ_INSURANCE_TEXT : null,
       pay_at_pickup: true, deposit: quote.deposit ?? null},

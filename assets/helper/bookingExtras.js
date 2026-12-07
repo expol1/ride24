@@ -2,6 +2,8 @@
 export function createBookingExtras({ db, url, key, context, isEn, isApiBooking = () => false }) {
     let quote = null, selections = [], revision = 0, ready = false, busy = false, quoteContext = '';
     let border = 'none', birthDate = '', birthDriver = null;
+    // Rent a Car Zone only: free second driver typed by the customer (sent to the server, never stored in the browser).
+    let rczSecond = {first_name: '', last_name: '', date_of_birth: '', licence_number: ''}, rczHidRow = false;
     const el = id => document.getElementById(id);
     const label = (pl, en) => isEn() ? en : pl;
     const money = (cents, currency) => new Intl.NumberFormat(isEn() ? 'en-GB' : 'pl-PL', { style: 'currency', currency }).format(cents / 100);
@@ -266,6 +268,22 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             field.oninput = () => { birthDate = field.value; };
             birth.append(field); picker.append(birth);
         }
+        if (quote.rentacarzone?.additional_driver?.allowed && quote.rentacarzone.additional_driver.price_cents === 0) {
+            // The saved-person selector is not used for this partner (the partner checks age from the date of birth).
+            const row = el('additionalDriverRow'), select = el('additionalDriverSelect');
+            if (row && !row.hidden && (!select || !select.value || select.value === 'none')) { row.hidden = true; rczHidRow = true; }
+            const box2 = node('fieldset'); box2.className = 'rcz-additional-driver';
+            box2.append(node('legend', label('Dodatkowy kierowca – bezpłatnie (opcjonalnie, min. 25 lat)', 'Additional driver – free (optional, minimum age 25)')));
+            for (const [key, pl, en, type] of [['first_name','Imię','First name','text'],['last_name','Nazwisko','Last name','text'],
+                ['date_of_birth','Data urodzenia','Date of birth','date'],['licence_number','Nr prawa jazdy (opcjonalnie)','Driving licence no. (optional)','text']]) {
+                const wrap = node('label', label(pl, en)); const input = node('input'); input.type = type; input.value = rczSecond[key];
+                input.autocomplete = 'off'; if (type === 'text') input.maxLength = key === 'licence_number' ? 40 : 100;
+                input.oninput = () => { rczSecond[key] = input.value; };
+                wrap.append(input); box2.append(wrap);
+            }
+            box2.append(node('small', label('Oba prawa jazdy okazuje się przy odbiorze. Brak dopłaty za dodatkowego kierowcę.', 'Both driving licences are shown at pick-up. No charge for the additional driver.')));
+            picker.append(box2);
+        }
         if (quote.premtimi) {
             const driver = context().driver_id || null;
             if (birthDriver !== driver) { birthDate = ''; birthDriver = driver; }
@@ -411,15 +429,31 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             ready = false; el('confirmBookingBtn').disabled = true;
         }
     }
+    function rczSecondPayload() {
+        const v = Object.fromEntries(Object.entries(rczSecond).map(([k, x]) => [k, String(x ?? '').trim()]));
+        if (!v.first_name && !v.last_name && !v.date_of_birth && !v.licence_number) return null;
+        if (!v.first_name || !v.last_name || !/^\d{4}-\d\d-\d\d$/.test(v.date_of_birth))
+            throw new Error(label('Podaj imię, nazwisko i datę urodzenia dodatkowego kierowcy albo wyczyść te pola.', 'Enter the additional driver’s first name, last name and date of birth, or clear those fields.'));
+        const pickup = context().start_date;
+        if (typeof pickup === 'string' && /^\d{4}-\d\d-\d\d$/.test(pickup)) {
+            const age = Number(pickup.slice(0, 4)) - Number(v.date_of_birth.slice(0, 4)) - Number(pickup.slice(5) < v.date_of_birth.slice(5));
+            if (age < 25) throw new Error(label('Dodatkowy kierowca musi mieć co najmniej 25 lat w dniu odbioru.', 'The additional driver must be at least 25 on the pick-up date.'));
+        }
+        return {first_name: v.first_name, last_name: v.last_name, date_of_birth: v.date_of_birth, ...(v.licence_number ? {licence_number: v.licence_number} : {})};
+    }
     return {
-        async start() { quote = null; selections = []; border = "none"; birthDate = ""; birthDriver = null; await refresh(); },
+        async start() { quote = null; selections = []; border = "none"; birthDate = ""; birthDriver = null;
+            rczSecond = {first_name: '', last_name: '', date_of_birth: '', licence_number: ''}; await refresh(); },
         refresh,
-        close() { ++revision; ready = false; busy = false; el('kayfleetDriverPriceHint')?.remove(); },
+        close() { ++revision; ready = false; busy = false; el('kayfleetDriverPriceHint')?.remove();
+            if (rczHidRow && el('additionalDriverRow')) el('additionalDriverRow').hidden = false; rczHidRow = false;
+            rczSecond = {first_name: '', last_name: '', date_of_birth: '', licence_number: ''}; },
         payload() {
             if (selections.length && !quote?.enabled) throw new Error(label('Płatne dodatki nie są obecnie dostępne. Nie można ich pominąć po cichu.', 'Paid extras are currently unavailable and cannot be silently removed.'));
             if (!ready || busy || quoteContext !== JSON.stringify(context())) throw new Error(label('Sprawdź aktualne podsumowanie ceny.', 'Review the current price summary.'));
             if ((quote?.premtimi || quote?.rentacarzone?.birth_date_required) && !birthDate) throw new Error(label('Podaj datę urodzenia głównego kierowcy.', 'Enter the main driver’s date of birth.'));
-            return quote?.enabled ? { ...(quote?.premtimi ? {premtimi_birth_date:birthDate} : {}), ...(quote?.rentacarzone?.birth_date_required ? {rentacarzone_birth_date:birthDate} : {}), pricing_version: 2, pricing_fingerprint: quote.fingerprint, extras: selections.map(x => ({ ...x })), ...(quote.api_quote_id ? {api_quote_id:quote.api_quote_id} : {}) } : {};
+            const second = quote?.rentacarzone?.additional_driver?.allowed ? rczSecondPayload() : null;
+            return quote?.enabled ? { ...(quote?.premtimi ? {premtimi_birth_date:birthDate} : {}), ...(second ? {rentacarzone_additional_driver: second} : {}), ...(quote?.rentacarzone?.birth_date_required ? {rentacarzone_birth_date:birthDate} : {}), pricing_version: 2, pricing_fingerprint: quote.fingerprint, extras: selections.map(x => ({ ...x })), ...(quote.api_quote_id ? {api_quote_id:quote.api_quote_id} : {}) } : {};
         },
         canSubmit: () => ready && !busy && (!quote?.arvent || !selections.length || quote.enabled === true),
     };

@@ -12,17 +12,18 @@ export const RCZ_AGREED_TERMS = Object.freeze({
   unlimitedMileage: true,
   payAtPickup: true,
   freeCancellationHours: 24,
+  additionalDriverFree: true,
 });
 
 // Customer-facing insurance wording approved by the owner. Never "full
 // insurance" or "no excess".
 export const RCZ_INSURANCE_TEXT = Object.freeze({
   pl: 'CDW w cenie – udział własny maks. 200 EUR dla szkód objętych ochroną.',
-  en: 'CDW included – maximum excess of EUR 200 for covered damage.',
+  en: 'CDW included – maximum excess EUR 200 for covered damage.',
 });
 
-// Only free extras are sold until the partner explains what the paid
-// FULL_INSURANCE extra covers (it must not suggest the CDW is missing).
+// Only free extras are sold. FULL_INSURANCE (agreed to be withdrawn) and any
+// extra the partner lists as included in the price are never sent or charged.
 export const RCZ_SELLABLE_EXTRAS = Object.freeze({
   BABY_SEAT: ['Fotelik niemowlęcy', 'Baby seat'],
   CHILD_SEAT: ['Fotelik dziecięcy', 'Child seat'],
@@ -41,6 +42,9 @@ const PLACES = Object.freeze({
   FAMAGUSTA: {name: 'Famagusta (Gazimağusa)', city: 'Famagusta', region: 'Famagusta (Gazimağusa)', type: 'city'},
 });
 export const RCZ_COUNTRY = 'North Cyprus';
+
+// Extras the partner may never be asked for, even if still listed.
+export const RCZ_NEVER_SOLD = Object.freeze(['FULL_INSURANCE', 'CDW', 'SCDW', 'TP', 'THEFT_PROTECTION']);
 
 const cents = n => Math.round(Number(n) * 100);
 const money = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
@@ -61,17 +65,45 @@ export function rczLocations(payload) {
     const known = PLACES[code];
     const airport = row.kind === 'airport';
     const name = known?.name ?? (text(row.name, 120) || code);
-    const pickupFee = money(row.pickupFee) ? row.pickupFee : 0;
-    const returnFee = money(row.returnFee) ? row.returnFee : 0;
     return [{
       external_id: code, country: RCZ_COUNTRY, region: known?.region ?? '', city: known?.city ?? (text(row.city, 80) || null),
       location_name: name, display_name: name, type: known?.type ?? (airport ? 'airport' : 'office'),
       iata_code: airport && known?.iata ? known.iata : null,
-      // Supplier place fees are kept as reported; the shared pricing check
-      // blocks API offers with location fees it cannot reprice.
-      extra_fee: pickupFee > 0, extra_fee_amount: pickupFee, return_fee_amount: returnFee,
+      // Agreed and documented (v1.117.0): place fees are already inside the
+      // offer/quote total (price.locationFees). Never a second Ride24 location fee.
+      extra_fee: false, extra_fee_amount: 0, return_fee_amount: 0,
       active: true, return_only: false,
     }];
+  });
+}
+
+// Address, hours and contact of each place as the partner reports them (null
+// stays null; nothing is invented). Fees are informational: inside the total.
+export function rczLocationDetails(payload) {
+  const rows = Array.isArray(payload?.locations) ? payload.locations : [];
+  const hour = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(text(v, 5)) ? text(v, 5) : null;
+  const coord = (v, lim) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= lim ? v : null;
+  return Object.fromEntries(rows.flatMap(row => {
+    const code = text(row?.code, 40);
+    if (!/^[A-Z0-9_-]{2,40}$/.test(code)) return [];
+    return [[code, {
+      address: text(row.address, 200) || null, city: text(row.city, 80) || null, postal_code: text(row.postalCode, 20) || null,
+      latitude: coord(row.latitude, 90), longitude: coord(row.longitude, 180), phone: text(row.phone, 40) || null,
+      open_24_hours: row.open24Hours === true, opens: hour(row.opens), closes: hour(row.closes),
+      pickup_note: text(row.pickupNote, 500) || null, return_note: text(row.returnNote, 500) || null,
+      pickup_fee_included: money(row.pickupFee) ? row.pickupFee : null, return_fee_included: money(row.returnFee) ? row.returnFee : null,
+      return_allowed: row.returnAllowed !== false,
+    }]];
+  }));
+}
+
+// Fields the partner has still left empty (for the integration report).
+export function rczLocationGaps(payload) {
+  const details = rczLocationDetails(payload);
+  return Object.entries(details).flatMap(([code, d]) => {
+    const missing = ['address', 'city', 'phone', 'latitude', 'longitude'].filter(k => d[k] === null);
+    if (!d.open_24_hours && (!d.opens || !d.closes)) missing.push('hours');
+    return missing.length ? [{code, missing}] : [];
   });
 }
 
@@ -82,6 +114,8 @@ export function rczGroupId(offer) {
 }
 
 function excessAmounts(insurance) {
+  // "maximum excess EUR 200", "excess up to 200 EUR", "deductible: €200"
+  insurance = insurance.replace(/(?:\bEUR|€)\s*(\d)/gi, '$1');
   const found = [];
   for (const m of insurance.matchAll(/(?:excess|deductible|udział)[^0-9]{0,30}(\d{1,5}(?:[.,]\d{1,2})?)/gi)) found.push(Number(m[1].replace(',', '.')));
   for (const m of insurance.matchAll(/(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|eur)[^.]{0,30}(?:excess|deductible)/gi)) found.push(Number(m[1].replace(',', '.')));
@@ -96,14 +130,22 @@ export function rczComplianceIssues(offer) {
   if (!money(price?.total) || price.total <= 0) issues.push('PRICE_INVALID');
   if (offer?.deposit === null || offer?.deposit === undefined) issues.push('DEPOSIT_NOT_CONFIRMED');
   else if (offer.deposit !== RCZ_AGREED_TERMS.deposit) issues.push('DEPOSIT_NOT_ZERO');
+  // CDW with a maximum excess of EUR 200 must be stated by the partner, in the
+  // insurance text or in includedExtras; never assumed, never "zero excess".
   const insurance = text(offer?.insurance, 500);
-  if (!insurance) issues.push('CDW_NOT_CONFIRMED');
-  else {
-    if (/\b(no|zero|nil|without)\s+excess\b|\bfull\s+insurance\b|\bexcess\s*:?\s*(€\s*)?0(\.00)?\b/i.test(insurance))
-      issues.push('INSURANCE_CLAIMS_ZERO_EXCESS');
-    else if (!/\bCDW\b|collision\s+damage/i.test(insurance)) issues.push('CDW_NOT_CONFIRMED');
-    if (excessAmounts(insurance).some(n => n > RCZ_AGREED_TERMS.maxExcessEur)) issues.push('EXCESS_ABOVE_AGREED');
-  }
+  const included = rczIncludedExtras(offer);
+  const statements = [insurance, ...included.map(x => x.name)].filter(Boolean).join(' | ');
+  const cdw = /\bCDW\b|collision\s+damage/i.test(statements) || included.some(x => /^CDW$/i.test(x.code));
+  if (/\b(no|zero|nil|without)\s+excess\b|\bfull\s+insurance\b|\bexcess\s*:?\s*(€\s*)?0(\.00)?\b/i.test(statements))
+    issues.push('INSURANCE_CLAIMS_ZERO_EXCESS');
+  else if (!cdw) issues.push('CDW_NOT_CONFIRMED');
+  const excess = excessAmounts(statements);
+  if (excess.some(n => n > RCZ_AGREED_TERMS.maxExcessEur)) issues.push('EXCESS_ABOVE_AGREED');
+  else if (cdw && !excess.length) issues.push('EXCESS_NOT_CONFIRMED');
+  if (included.some(x => !/^CDW$/i.test(x.code) && !/\bCDW\b|collision\s+damage/i.test(x.name))) issues.push('INCLUDED_EXTRA_UNKNOWN');
+  // VAT is agreed as included: taxesIncluded must say so (vat may then be null).
+  if (price?.taxesIncluded === false) issues.push('TAXES_NOT_INCLUDED');
+  else if (price?.taxesIncluded !== true) issues.push('TAXES_NOT_CONFIRMED');
   if ('mileageLimitKmPerDay' in (offer ?? {}) && offer.mileageLimitKmPerDay !== null) issues.push('MILEAGE_LIMITED');
   if (Number.isInteger(offer?.minDriverAge) && offer.minDriverAge > RCZ_AGREED_TERMS.minDriverAge) issues.push('MIN_AGE_ABOVE_AGREED');
   if (offer?.payAtPickup !== RCZ_AGREED_TERMS.payAtPickup) issues.push('NOT_PAY_AT_PICKUP');
@@ -114,12 +156,18 @@ export function rczComplianceIssues(offer) {
 // In the TEST environment, and only with an explicit server flag, they may be
 // tolerated so the booking journey can be exercised. The offer then carries
 // the supplier's null values unchanged and claims neither CDW nor a zero deposit.
-const UNCONFIRMED_ONLY = new Set(['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED']);
+export const RCZ_UNCONFIRMED_ONLY = new Set(['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED', 'EXCESS_NOT_CONFIRMED', 'TAXES_NOT_CONFIRMED']);
+
+// includedExtras as reported: inside the price, never sent, never charged again.
+export function rczIncludedExtras(offer) {
+  const rows = Array.isArray(offer?.includedExtras) ? offer.includedExtras : [];
+  return rows.flatMap(x => text(x?.code, 40) ? [{code: text(x.code, 40), name: text(x.name, 200)}] : []);
+}
 export function rczOfferPublishable(offer, environmentName, env) {
   const issues = rczComplianceIssues(offer);
   if (!issues.length) return {publishable: true, issues, confirmedTerms: true};
   const tolerate = environmentName === 'test' && env?.('RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS') === 'true'
-    && issues.every(issue => UNCONFIRMED_ONLY.has(issue));
+    && issues.every(issue => RCZ_UNCONFIRMED_ONLY.has(issue));
   return {publishable: tolerate, issues, confirmedTerms: false};
 }
 
@@ -137,8 +185,10 @@ export function rczSearchQuery(input) {
 
 // Offers -> Ride24 vehicle groups (one per class+model+gearbox, cheapest).
 // report collects withheld offers so non-compliance is visible, not silent.
-/** @param {any} payload @param {{environment?: string, env?: (k: string) => string | undefined, query?: any, report?: any[] | null}} [options] */
-export function rczGroups(payload, {environment = 'test', env, query = null, report = null} = {}) {
+/** @param {any} payload @param {{environment?: string, env?: (k: string) => string | undefined, query?: any, report?: any[] | null, terms?: any}} [options] */
+export function rczGroups(payload, {environment = 'test', env, query = null, report = null, terms = null} = {}) {
+  const classBags = new Map((Array.isArray(terms?.classes) ? terms.classes : [])
+    .filter(c => Number.isInteger(c?.bags) && c.bags >= 0).map(c => [slug(c.classCode), c.bags]));
   const offers = Array.isArray(payload?.offers) ? payload.offers : [];
   const seen = new Set();
   const groups = [];
@@ -162,7 +212,7 @@ export function rczGroups(payload, {environment = 'test', env, query = null, rep
       transmission: ({automatic: 'Automatic', manual: 'Manual'})[slug(car.transmission)] ?? null,
       fuel_type: text(car.fuel, 40) || null,
       seats: Number.isInteger(car.seats) && car.seats > 0 ? car.seats : null,
-      bags: Number.isInteger(car.bags) && car.bags >= 0 ? car.bags : null,
+      bags: Number.isInteger(car.bags) && car.bags >= 0 ? car.bags : (classBags.get(slug(car.class?.code)) ?? null),
       image: /^https:\/\//i.test(photo) ? photo : null,
       // Supplier values, unchanged: null stays null.
       deposit_amount: offer.deposit ?? null,
@@ -186,6 +236,7 @@ export function rczGroups(payload, {environment = 'test', env, query = null, rep
         days: price.days, daily_rate: price.dailyRate ?? null, rental: price.rental ?? null, total: price.total,
         young_driver_surcharge: price.youngDriverSurcharge ?? null, location_fees: price.locationFees ?? null,
         deposit: offer.deposit ?? null, insurance: offer.insurance ?? null,
+        included_extras: rczIncludedExtras(offer), taxes_included: price.taxesIncluded === true, vat: price.vat ?? null,
         min_driver_age: offer.minDriverAge ?? null, mileage_limit_km_per_day: offer.mileageLimitKmPerDay ?? null,
         terms_confirmed: verdict.confirmedTerms,
       },
@@ -221,8 +272,15 @@ export function rczStaticExtras() {
 export function rczQuoteItems(quote, extrasCatalogue) {
   if (quote?.currency !== 'EUR' || !money(quote.total) || !money(quote.rental) || !Number.isInteger(quote.days) || quote.days < 1)
     throw Error('RCZ_QUOTE_INVALID');
+  // Agreed: VAT inside the price (vat may be null then), no deposit. A null
+  // deposit is "not stated", never 0.
+  if (quote.taxesIncluded !== true) throw Error('RCZ_QUOTE_TAXES_NOT_INCLUDED');
+  if (quote.deposit !== RCZ_AGREED_TERMS.deposit) throw Error('RCZ_QUOTE_DEPOSIT_NOT_ZERO');
+  const included = new Set(rczIncludedExtras(quote).map(x => x.code));
   const items = [];
   for (const line of Array.isArray(quote.extras) ? quote.extras : []) {
+    // CDW and anything else listed as included is inside the rental: a charged line for it is a double charge.
+    if (included.has(line?.code) || RCZ_NEVER_SOLD.includes(line?.code)) throw Error('RCZ_EXTRA_DOUBLE_CHARGE');
     const entry = extrasCatalogue.find(e => e.code === line?.code);
     if (!entry || !Number.isInteger(line.quantity) || line.quantity < 1 || !money(line.total)) throw Error('RCZ_QUOTE_EXTRA_INVALID');
     // Agreed: child seats are free. A charged seat is not silently accepted.
@@ -258,9 +316,37 @@ export function rczAgeAt(dateOfBirth, pickupAt) {
   return Number(day.slice(0, 4)) - Number(dateOfBirth.slice(0, 4)) - Number(day.slice(5) < dateOfBirth.slice(5));
 }
 
+// Free second driver (agreed; GET terms: driver.additionalDriver {allowed, price 0}).
+// Same age rule as the main driver. Returns null when none was entered.
+const PERSON_NAME = /^[\p{L}][\p{L}\p{M} .'’-]{0,99}$/u;
+export function rczAdditionalDriver(input, pickupAt) {
+  if (input === null || input === undefined) return null;
+  if (typeof input !== 'object' || Array.isArray(input)) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
+  const firstName = text(input.first_name ?? input.firstName, 100).replace(/\s+/g, ' ');
+  const lastName = text(input.last_name ?? input.lastName, 100).replace(/\s+/g, ' ');
+  const dateOfBirth = input.date_of_birth ?? input.dateOfBirth;
+  const licence = text(input.licence_number ?? input.licenceNumber, 40).replace(/\s+/g, '');
+  if (!firstName && !lastName && !dateOfBirth && !licence) return null;
+  if (!PERSON_NAME.test(firstName) || !PERSON_NAME.test(lastName)) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
+  if (licence && !/^[A-Za-z0-9/-]{3,40}$/.test(licence)) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
+  let age;
+  try { age = rczAgeAt(dateOfBirth, pickupAt); } catch { throw Error('RCZ_ADDITIONAL_DRIVER_INVALID'); }
+  if (age > 99) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
+  if (age < RCZ_AGREED_TERMS.minDriverAge) throw Error('RCZ_ADDITIONAL_DRIVER_TOO_YOUNG');
+  return {firstName, lastName, dateOfBirth, ...(licence ? {licenceNumber: licence} : {})};
+}
+
+// Only the partner's own free, allowed second driver is used.
+export function rczAdditionalDriverOffered(terms) {
+  const rule = terms?.driver?.additionalDriver;
+  return rule?.allowed === true && rule.price === 0;
+}
+
 // POST /bookings body. expectedTotal is the total the customer accepted.
+/** @param {{offerId: string, partnerReference: string, expectedTotal: number, driver: any, extras?: any[], reservationCode?: string | null,
+ *   pickupAt: string, language?: string, flightNumber?: string | null, additionalDriver?: any}} args */
 export function rczBookingRequest({offerId, partnerReference, expectedTotal, driver, extras = [], reservationCode = null,
-  pickupAt, language = 'en', flightNumber = null}) {
+  pickupAt, language = 'en', flightNumber = null, additionalDriver = null}) {
   const {firstName, lastName} = names(driver?.name);
   const phone = String(driver?.phone ?? '').replace(/[\s()-]/g, '');
   if (typeof driver?.email !== 'string' || !/^[^\s@]{1,64}@[^\s@]{1,255}$/.test(driver.email) || !/^\+[1-9]\d{6,14}$/.test(phone))
@@ -273,10 +359,12 @@ export function rczBookingRequest({offerId, partnerReference, expectedTotal, dri
     return {code, quantity};
   });
   const flight = text(flightNumber, 20).replace(/[^A-Za-z0-9 ]/g, '');
+  const second = rczAdditionalDriver(additionalDriver, pickupAt);
   return {
     offerId, partnerReference, expectedTotal: cents(expectedTotal) / 100,
     driver: {firstName, lastName, email: driver.email.trim(), phone, dateOfBirth: driver.date_of_birth},
     extras: cleanExtras,
+    ...(second ? {additionalDriver: second} : {}),
     ...(flight ? {flightNumber: flight} : {}),
     notes: ('Ride24 booking ' + (text(reservationCode, 40) || partnerReference)).slice(0, 1000),
     lang: ['pl', 'en'].includes(language) ? language : 'en',
@@ -296,7 +384,13 @@ export function rczReceipt(row, expected) {
   if (!RCZ_STATUSES.includes(row.status)) return {reference: ref, status: 'pending', supplier_status: String(row.status ?? ''), needs_manual_review: true};
   if (row.status === 'cancelled')
     return {reference: ref, status: 'rejected', supplier_status: row.status, definitive_rejection: true};
-  const compatible = row.currency === 'EUR' && cents(row.total) === cents(expected.expectedTotal) &&
+  // The second driver must be the one sent (name only: no other personal data is read back).
+  const second = expected.additionalDriver;
+  const fold = v => String(v ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const driverOk = second ? fold(row.additionalDriverName) === fold(second.firstName + ' ' + second.lastName) : !text(row.additionalDriverName, 200);
+  // A booking deposit other than the agreed 0 (null included: "not stated") is never accepted automatically.
+  const compatible = driverOk && row.deposit === RCZ_AGREED_TERMS.deposit &&
+    row.currency === 'EUR' && cents(row.total) === cents(expected.expectedTotal) &&
     row.pickupLocation === expected.query.pickupLocation && row.returnLocation === expected.query.returnLocation &&
     row.pickupAt === expected.query.pickupAt && row.returnAt === expected.query.returnAt;
   // active/completed/no_show first seen by the dispatcher, or any mismatch,

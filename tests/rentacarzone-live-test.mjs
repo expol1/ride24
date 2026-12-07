@@ -6,7 +6,8 @@
 import {randomUUID} from 'node:crypto';
 import {rczClient, RczError} from '../supabase/functions/_shared/rentacarzone-client.mjs';
 import {RCZ_PARTNER_ID, rczEnvironment, assertRczIdentity, rczPartnerReference} from '../supabase/functions/_shared/rentacarzone-environment.mjs';
-import {rczLocations, rczGroups, rczSearchQuery, rczComplianceIssues, rczBookingRequest, RCZ_AGREED_TERMS} from '../supabase/functions/_shared/rentacarzone-catalog.mjs';
+import {rczLocations, rczGroups, rczSearchQuery, rczComplianceIssues, rczBookingRequest, RCZ_AGREED_TERMS, rczIncludedExtras,
+  rczLocationGaps, rczAdditionalDriverOffered} from '../supabase/functions/_shared/rentacarzone-catalog.mjs';
 import {rczFreshQuote, createRcz, readRcz, cancelRcz} from '../supabase/functions/_shared/rentacarzone-fulfillment.mjs';
 
 const key = process.env.RENTACARZONE_API_TEST_KEY;
@@ -89,12 +90,12 @@ await check(11, 'FULL_INSURANCE is charged by the supplier (not sold by Ride24)'
   const q = (await api.quote({offerId: journey.offerId, extras: [{code: 'FULL_INSURANCE', quantity: 1}]})).data;
   return `quote total ${q.total} vs ${journey.priced.totalCents / 100} without it`;
 });
-const prepared = () => {
+const prepared = (additionalDriver = null) => {
   const id = randomUUID();
   return {provider: environment.provider, environment: 'test', ride24_booking_id: id, group: journey.accepted.group, query, driver_age: 35,
     request: rczBookingRequest({offerId: journey.offerId, partnerReference: rczPartnerReference(environment, id), expectedTotal: journey.priced.totalCents / 100,
       driver: {name: 'Test Ride24', email: 'rcz-test@example.invalid', phone: '+48500000000', date_of_birth: '1990-01-01'},
-      extras: journey.accepted.extras, reservationCode: 'TEST-' + id.slice(0, 8), pickupAt: query.pickupAt, language: 'en'})};
+      extras: journey.accepted.extras, reservationCode: 'TEST-' + id.slice(0, 8), pickupAt: query.pickupAt, language: 'en', additionalDriver})};
 };
 let booked, bookedPrep;
 await check(12, 'booking: test=true, number T-, expectedTotal, partnerReference', async () => {
@@ -130,6 +131,115 @@ await check(20, 'unknown booking: 404', () => refusal(api.booking('T-NOPE00'), 4
 await check(21, 'invalid key: 401, key not leaked', async () => {
   const bad = rczClient({...environment, token: 'rcz_test_' + 'x'.repeat(32)});
   return refusal(bad.ping(), 401);
+});
+
+// ---------- v1.117.0: the nine points the partner reported as fixed (verified, not assumed) ----------
+const terms = (await api.terms()).data;
+const offersNow = (await api.offers(query)).data;
+const offers = offersNow.offers ?? [];
+const statedInsurance = o => [o.insurance, ...rczIncludedExtras(o).map(x => x.code + ' ' + x.name)].filter(Boolean).join(' | ');
+await check(22, 'CDW included in the price (insurance text or includedExtras)', async () => {
+  const missing = offers.filter(o => !/\bCDW\b|collision\s+damage/i.test(statedInsurance(o)));
+  const march = offers.find(o => o.car?.model === 'March');
+  ok(!missing.length, `${missing.length}/${offers.length} offers state no CDW (insurance=${JSON.stringify(offers[0]?.insurance)}, includedExtras=${JSON.stringify(offers[0]?.includedExtras)}); Nissan March dailyRate=${march?.price?.dailyRate} (before: 31.17, +3.60 expected 34.77)`);
+  return `all ${offers.length} offers; Nissan March dailyRate=${march?.price?.dailyRate}`;
+});
+await check(23, 'maximum excess EUR 200 stated, never zero excess', async () => {
+  const bad = offers.filter(o => rczComplianceIssues(o).some(i => ['CDW_NOT_CONFIRMED', 'EXCESS_NOT_CONFIRMED', 'EXCESS_ABOVE_AGREED', 'INSURANCE_CLAIMS_ZERO_EXCESS'].includes(i)));
+  ok(!bad.length, `${bad.length}/${offers.length} offers: ${[...new Set(bad.flatMap(o => rczComplianceIssues(o)))].join('|')}`);
+  return 'stated on every offer';
+});
+let quoteNoExtras;
+await check(24, 'deposit 0 in offers, quote and terms (null never read as 0)', async () => {
+  quoteNoExtras = (await api.quote({offerId: offers[0].offerId, extras: []})).data;
+  ok(offers.every(o => o.deposit === 0), 'offer deposit ' + JSON.stringify([...new Set(offers.map(o => o.deposit))]));
+  ok(quoteNoExtras.deposit === 0, 'quote deposit ' + quoteNoExtras.deposit);
+  ok(terms.deposit?.required === false, 'terms.deposit.required=' + terms.deposit?.required);
+  ok((terms.classes ?? []).every(c => c.deposit === 0), 'class deposit');
+  return 'offers 0, quote 0, terms.deposit.required=false, classes 0';
+});
+await check(25, 'taxesIncluded=true (vat null accepted)', async () => {
+  ok(offers.every(o => o.price?.taxesIncluded === true), 'offer taxesIncluded');
+  ok(quoteNoExtras.taxesIncluded === true && terms.taxesIncluded === true, `quote ${quoteNoExtras.taxesIncluded}, terms ${terms.taxesIncluded}`);
+  return `vat offer=${JSON.stringify(offers[0].price.vat)} quote=${JSON.stringify(quoteNoExtras.vat)} terms=${JSON.stringify(terms.vat)}`;
+});
+await check(26, 'free cancellation 24 h before pick-up (terms and booking cancelUntil)', async () => {
+  const hours = terms.cancellation?.freeUntilHoursBeforePickup;
+  ok(hours === RCZ_AGREED_TERMS.freeCancellationHours, `terms freeUntilHoursBeforePickup=${hours} ("${terms.cancellation?.note}")`);
+  return 'terms 24 h (cancelUntil checked in 27)';
+});
+let second, secondPrep;
+await check(27, 'POST /bookings answers "confirmed" at once; cancelUntil = pick-up − 24 h', async () => {
+  secondPrep = prepared({first_name: 'Jan', last_name: 'Testowy', date_of_birth: '1988-02-02'});
+  second = await createRcz(api, secondPrep, tolerant); made.add(second.reference);
+  const raw = (await api.booking(second.reference)).data;
+  const expectedUntil = new Date(Date.parse(query.pickupAt + ':00Z') - 24 * 3600000).toISOString().slice(0, 16);
+  ok(second.status === 'confirmed', `status=${second.status} (cancelUntil=${raw.cancelUntil}, expected ${expectedUntil})`);
+  ok(String(raw.cancelUntil).slice(0, 16) === expectedUntil, `cancelUntil=${raw.cancelUntil}, expected ${expectedUntil}`);
+  return `${second.reference} confirmed`;
+});
+await check(28, 'free additional driver: allowed in terms at 0, name on the booking, total unchanged', async () => {
+  ok(rczAdditionalDriverOffered(terms), 'terms.driver.additionalDriver=' + JSON.stringify(terms.driver?.additionalDriver));
+  ok(second?.reference?.startsWith('T-'), 'no booking from 27');
+  const raw = (await api.booking(second.reference)).data;
+  ok(raw.additionalDriverName === 'Jan Testowy', 'additionalDriverName=' + raw.additionalDriverName);
+  ok(Math.round(raw.total * 100) === journey.priced.totalCents, `total ${raw.total} vs ${journey.priced.totalCents / 100}`);
+  ok(raw.deposit === 0, 'booking deposit ' + raw.deposit);
+  const verified = await readRcz(api, second.reference, secondPrep);
+  ok(verified.needs_manual_review === false, 'receipt check: manual review');
+  return `${second.reference}: additionalDriverName verified, total ${raw.total} EUR, deposit 0`;
+});
+await check(29, 'additional driver under 25 refused (driver_too_young), no booking made', async () => {
+  const p = prepared(null);
+  const young = new Date(Date.parse(query.pickupAt) - 24 * 365.25 * 86400000).toISOString().slice(0, 10);
+  try { await api.createBooking({...p.request, additionalDriver: {firstName: 'Jan', lastName: 'Mlody', dateOfBirth: young}}); }
+  catch (e) { ok(e instanceof RczError && e.code === 'driver_too_young', `${e.status} ${e.code}`); return `${e.status} ${e.code}`; }
+  throw Error('booking accepted for a 24-year-old additional driver');
+});
+await check(30, 'no double CDW: quote without extras = offer total; no CDW/included line charged', async () => {
+  ok(Math.round(quoteNoExtras.total * 100) === Math.round(offers[0].price.total * 100), `quote ${quoteNoExtras.total} vs offer ${offers[0].price.total}`);
+  const inc = new Set(rczIncludedExtras(quoteNoExtras).map(x => x.code));
+  ok(!(quoteNoExtras.extras ?? []).some(l => inc.has(l.code) || /CDW|INSURANCE/i.test(l.code)), 'charged insurance line');
+  return `quote ${quoteNoExtras.total} = offer ${offers[0].price.total}; includedExtras=${JSON.stringify(quoteNoExtras.includedExtras)}`;
+});
+await check(31, 'FULL_INSURANCE removed: not listed, quote refused with unknown_extra', async () => {
+  const list = (await api.extras()).data; const rows = list.extras ?? list;
+  const listed = rows.some(e => e.code === 'FULL_INSURANCE');
+  let refused = '';
+  try { const q = (await api.quote({offerId: offers[0].offerId, extras: [{code: 'FULL_INSURANCE', quantity: 1}]})).data; refused = 'accepted, total ' + q.total; }
+  catch (e) { refused = `${e.status} ${e.code}`; }
+  ok(!listed && /unknown_extra/.test(refused), `listed=${listed}, quote: ${refused}`);
+  return refused;
+});
+await check(32, 'child and baby seats free (catalogue and quote)', async () => {
+  const list = (await api.extras()).data; const rows = list.extras ?? list;
+  ok(['CHILD_SEAT', 'BABY_SEAT'].every(c => rows.some(e => e.code === c && e.price === 0 && e.chargeUnit === 'free')), 'catalogue');
+  ok(journey.priced.items.filter(i => i.kind === 'extra').every(i => i.total_cents === 0), 'quote lines');
+  return 'CHILD_SEAT, BABY_SEAT: 0 EUR';
+});
+await check(33, 'locations: address, hours and fees filled (ECN, KYRENIA, ALSANCAK, NICOSIA, FAMAGUSTA)', async () => {
+  const gaps = rczLocationGaps((await api.locations()).data);
+  ok(!gaps.length, gaps.map(g => g.code + ':' + g.missing.join('/')).join('; '));
+  return 'all filled';
+});
+await check(34, 'bag capacity: car.bags or terms.classes[].bags', async () => {
+  const groups = rczGroups(offersNow, {environment: 'test', env: tolerant, query, terms});
+  const without = groups.filter(g => g.bags === null).map(g => g.external_id);
+  ok(!without.length, `no bags for ${without.length}/${groups.length}: ${without.join(', ')}`);
+  return groups.map(g => g.external_id + '=' + g.bags).join(', ');
+});
+await check(35, 'totals: dailyRate × days = rental; total = rental + extras + location fees (+ young driver)', async () => {
+  for (const o of offers) {
+    const p = o.price; const sum = Math.round((p.rental + (p.locationFees ?? 0) + (p.youngDriverSurcharge ?? 0)) * 100);
+    ok(Math.round(p.dailyRate * p.days * 100) === Math.round(p.rental * 100), `${o.car.model}: ${p.dailyRate}×${p.days} != ${p.rental}`);
+    ok(sum === Math.round(p.total * 100), `${o.car.model}: ${sum / 100} != ${p.total}`);
+  }
+  ok(journey.priced.totalCents === Math.round(journey.quote.total * 100), 'quote items');
+  return `${offers.length} offers consistent; quote ${journey.quote.total} EUR`;
+});
+await check(36, 'cancel the confirmed booking with the additional driver', async () => {
+  const a = await cancelRcz(api, environment, second.reference);
+  ok(a.status === 'cancelled', JSON.stringify(a)); made.delete(second.reference); return `${second.reference} ${a.status}`;
 });
 
 // Safety net: cancel anything this run created and did not cancel.

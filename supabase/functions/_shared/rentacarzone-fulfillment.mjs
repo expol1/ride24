@@ -50,7 +50,8 @@ export async function prepareRcz(api, booking, q, environment, env) {
     driver: {name: booking.main_driver_name, email: booking.client_email, phone: booking.client_phone,
       date_of_birth: accepted.birth},
     extras: accepted.extras, reservationCode: booking.reservation_code, pickupAt: accepted.query.pickupAt,
-    language: accepted.lang ?? 'en', flightNumber: booking.flight_number ?? null});
+    language: accepted.lang ?? 'en', flightNumber: booking.flight_number ?? null,
+    additionalDriver: accepted.additionalDriver ?? null});
   // TEST bookings never carry a real customer's contact details.
   if (environment.name === 'test' && !/@example\.invalid$/i.test(request.driver.email)) throw Error('RCZ_TEST_DRIVER_REQUIRED');
   return {provider: environment.provider, environment: environment.name, ride24_booking_id: booking.id,

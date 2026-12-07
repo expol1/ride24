@@ -12,10 +12,13 @@ import {
 import {rczClient, rczRateLimiter, RczError} from '../supabase/functions/_shared/rentacarzone-client.mjs';
 import {
   rczComplianceIssues, rczOfferPublishable, rczGroups, rczCatalogue, rczLocations, rczSearchQuery, rczQuoteItems,
-  rczStaticExtras, rczBookingRequest, rczReceipt, rczAgeAt, RCZ_INSURANCE_TEXT,
+  rczStaticExtras, rczBookingRequest, rczReceipt, rczAgeAt, RCZ_INSURANCE_TEXT, RCZ_NEVER_SOLD,
+  rczLocationDetails, rczLocationGaps, rczAdditionalDriver, rczAdditionalDriverOffered,
 } from '../supabase/functions/_shared/rentacarzone-catalog.mjs';
 import {prepareRcz, createRcz, readRcz, cancelRcz} from '../supabase/functions/_shared/rentacarzone-fulfillment.mjs';
 import {verifyRczWebhook, rczSignature} from '../supabase/functions/_shared/rentacarzone-webhook.mjs';
+import {rczPendingConfig, rczPendingDeadline, rczPickupMs, advanceRczPendingTimeout} from '../supabase/functions/_shared/rentacarzone-deadline.mjs';
+import {advanceApiPayment} from '../supabase/functions/_shared/api-payment-flow.mjs';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 const fixture = name => JSON.parse(readFileSync(new URL('./fixtures/rentacarzone/' + name, import.meta.url), 'utf8'));
@@ -24,7 +27,11 @@ const TEST_KEY = 'rcz_test_' + 'A'.repeat(32);
 const LIVE_KEY = 'rcz_live_' + 'B'.repeat(32);
 const envOf = vars => k => vars[k];
 const creds = (environment) => ({partner_id: RCZ_PARTNER_ID, rentacarzone_environment: environment});
-const compliant = offer => ({...offer, deposit: 0, insurance: 'CDW included, excess max EUR 200 for covered damage'});
+// SIMULATION of an offer with every agreed term stated by the partner.
+const compliant = offer => ({...offer, deposit: 0, insurance: 'CDW included, excess max EUR 200 for covered damage',
+  price: {...offer.price, taxesIncluded: true}});
+// Real TEST API responses captured on 2026-12-07 after the partner's v1.117.0 release (offerIds replaced).
+const OFFERS_V1117 = fixture('offers-ecn-v1117.json');
 const BOOKING_ID = '0b9c8d7e-1234-4abc-8def-0123456789ab';
 
 // ---------- environment and switches ----------
@@ -187,8 +194,8 @@ test('rate limiter: stays under the supplier limits and waits instead of hitting
 });
 
 // ---------- terms compliance and mapping ----------
-test('compliance: real TEST offers do not confirm the agreed deposit 0 and CDW (null) => withheld', () => {
-  for (const offer of OFFERS.offers) assert.deepEqual(rczComplianceIssues(offer), ['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED']);
+test('compliance: first real TEST offers (before v1.117.0) confirm neither deposit 0, CDW nor taxes => withheld', () => {
+  for (const offer of OFFERS.offers) assert.deepEqual(rczComplianceIssues(offer), ['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED', 'TAXES_NOT_CONFIRMED']);
   const report = [];
   assert.deepEqual(rczGroups(OFFERS, {environment: 'live', env: envOf({}), report}), []);
   assert.equal(report.length, 5);
@@ -217,7 +224,7 @@ test('TEST-only tolerance of null deposit/CDW never applies to LIVE nor masks th
   for (const g of groups) {
     assert.equal(g.deposit_amount, null, 'null stays null, never 0');
     assert.equal(g.features.cdw_included, undefined);
-    assert.deepEqual(g.features.terms_unconfirmed, ['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED']);
+    assert.deepEqual(g.features.terms_unconfirmed, ['DEPOSIT_NOT_CONFIRMED', 'CDW_NOT_CONFIRMED', 'TAXES_NOT_CONFIRMED']);
   }
 });
 
@@ -254,10 +261,13 @@ test('locations: real codes kept (ECN, not ERC), North Cyprus, no invented fees'
 test('quote: items must add up to the supplier total; charged seats and unknown charges fail closed', () => {
   const extras = rczStaticExtras();
   const q = {currency: 'EUR', days: 7, rental: 218.19, total: 218.19, locationFees: null, youngDriverSurcharge: null,
+    taxesIncluded: true, vat: null, deposit: 0, includedExtras: [],
     extras: [{code: 'BABY_SEAT', quantity: 1, unitPrice: 0, total: 0}, {code: 'CHILD_SEAT', quantity: 2, unitPrice: 0, total: 0}]};
   assert.deepEqual(rczQuoteItems(q, extras).totalCents, 21819);
   assert.throws(() => rczQuoteItems({...q, extras: [{code: 'BABY_SEAT', quantity: 1, total: 5}], total: 223.19}, extras), /RCZ_EXTRA_NOT_FREE/);
-  assert.throws(() => rczQuoteItems({...q, extras: [{code: 'FULL_INSURANCE', quantity: 1, total: 25.2}], total: 243.39}, extras), /RCZ_QUOTE_EXTRA_INVALID/);
+  // FULL_INSURANCE (to be withdrawn by the partner) is refused before any pricing, as a forbidden insurance line.
+  assert.throws(() => rczQuoteItems({...q, extras: [{code: 'FULL_INSURANCE', quantity: 1, total: 25.2}], total: 243.39}, extras), /RCZ_EXTRA_DOUBLE_CHARGE/);
+  assert.throws(() => rczQuoteItems({...q, extras: [{code: 'GPS', quantity: 1, total: 0}]}, extras), /RCZ_QUOTE_EXTRA_INVALID/);
   assert.throws(() => rczQuoteItems({...q, total: 230}, extras), /RCZ_QUOTE_TOTAL_MISMATCH/);
   const withFee = rczQuoteItems({...q, locationFees: 10, total: 228.19}, extras);
   assert.equal(withFee.items.find(i => i.code === 'rcz:location_fees').total_cents, 1000);
@@ -279,7 +289,7 @@ test('booking request: driver details, minimum age 25, expectedTotal, free extra
 const QUERY = {pickupLocation: 'ECN', returnLocation: 'ECN', pickupAt: '2027-03-10T10:00', returnAt: '2027-03-17T10:00', lang: 'en'};
 const supplierBooking = (over = {}) => ({bookingNumber: 'T-HXT6K3', partnerReference: 'R24-RCZT-' + BOOKING_ID, status: 'pending', test: true,
   pickupLocation: 'ECN', returnLocation: 'ECN', pickupAt: '2027-03-10T10:00', returnAt: '2027-03-17T10:00', currency: 'EUR', total: 218.19,
-  deposit: null, payAtPickup: true, canCancel: true, cancelUntil: '2027-03-10T10:00', ...over});
+  deposit: 0, payAtPickup: true, canCancel: true, cancelUntil: '2027-03-10T10:00', additionalDriverName: null, ...over});
 
 test('statuses: pending/confirmed accepted, cancelled = definitive rejection, others or mismatches => manual review', () => {
   const expected = {partnerReference: 'R24-RCZT-' + BOOKING_ID, expectedTotal: 218.19, environment: 'test', query: QUERY};
@@ -288,6 +298,9 @@ test('statuses: pending/confirmed accepted, cancelled = definitive rejection, ot
   assert.deepEqual(rczReceipt(supplierBooking({status: 'cancelled'}), expected), {reference: 'T-HXT6K3', status: 'rejected', supplier_status: 'cancelled', definitive_rejection: true});
   for (const s of ['active', 'completed', 'no_show']) assert.equal(rczReceipt(supplierBooking({status: s}), expected).needs_manual_review, true, s);
   assert.equal(rczReceipt(supplierBooking({total: 300}), expected).needs_manual_review, true);
+  assert.equal(rczReceipt(supplierBooking({deposit: null}), expected).needs_manual_review, true, 'deposit null is never read as 0');
+  assert.equal(rczReceipt(supplierBooking({deposit: 150}), expected).needs_manual_review, true);
+  assert.equal(rczReceipt(supplierBooking({additionalDriverName: 'Somebody Else'}), expected).needs_manual_review, true, 'no second driver was sent');
   assert.equal(rczReceipt(supplierBooking({status: 'weird'}), expected).needs_manual_review, true);
   assert.throws(() => rczReceipt(supplierBooking({partnerReference: 'R24-RCZT-other'}), expected), /REFERENCE_MISMATCH/);
   assert.throws(() => rczReceipt(supplierBooking({test: false}), expected), /ENVIRONMENT_MISMATCH/);
@@ -299,7 +312,7 @@ function fakeSupplier({offers = {...OFFERS, offers: OFFERS.offers.map(compliant)
   const calls = [];
   const api = {
     offers: async q => { calls.push(['offers', q]); return {data: offers}; },
-    quote: async b => { calls.push(['quote', b]); return {data: {currency: 'EUR', days: 7, rental: quoteTotal, total: quoteTotal, extras: (b.extras ?? []).map(e => ({...e, unitPrice: 0, total: 0})), locationFees: null, youngDriverSurcharge: null, deposit: 0, payAtPickup: true}}; },
+    quote: async b => { calls.push(['quote', b]); return {data: {currency: 'EUR', days: 7, rental: quoteTotal, total: quoteTotal, extras: (b.extras ?? []).map(e => ({...e, unitPrice: 0, total: 0})), locationFees: null, youngDriverSurcharge: null, deposit: 0, payAtPickup: true, taxesIncluded: true, vat: null, includedExtras: []}}; },
     createBooking: async b => { calls.push(['book', b]); return {data: await book(b, calls)}; },
     booking: async n => { calls.push(['get', n]); return {data: supplierBooking({bookingNumber: n})}; },
     cancel: async n => { calls.push(['cancel', n]); return {data: supplierBooking({bookingNumber: n, status: 'cancelled'})}; },
@@ -465,4 +478,264 @@ test('wiring: Rent a Car Zone branches are guarded by its own partner id; other 
   // The key is never part of the repository.
   for (const p of ['_shared/rentacarzone-environment.mjs', '_shared/rentacarzone-client.mjs', 'rentacarzone-webhook/index.ts'])
     assert.doesNotMatch(read(p), /rcz_(test|live)_[A-Za-z0-9]{16,}/);
+});
+
+// ---------- pending deadline (Rent a Car Zone only, off unless configured) ----------
+const LOCAL = {SUPABASE_URL: 'http://127.0.0.1:54321'};
+const PROD = {SUPABASE_URL: 'https://zwyerdeuvyzgkgwglowr.supabase.co'};
+test('pending deadline config: off by default; production needs explicit approval; limits enforced', () => {
+  assert.equal(rczPendingConfig(envOf({})), null);
+  assert.equal(rczPendingConfig(envOf(LOCAL)), null, 'no hours = off');
+  for (const bad of ['0', '73', '-1', 'abc', '24h', '1e2', ' '])
+    assert.equal(rczPendingConfig(envOf({...LOCAL, RENTACARZONE_PENDING_DEADLINE_HOURS: bad})), null, bad);
+  assert.deepEqual(rczPendingConfig(envOf({...LOCAL, RENTACARZONE_PENDING_DEADLINE_HOURS: '24'})), {hours: 24, marginHours: 2});
+  assert.deepEqual(rczPendingConfig(envOf({...LOCAL, RENTACARZONE_PENDING_DEADLINE_HOURS: '12', RENTACARZONE_PENDING_PICKUP_MARGIN_HOURS: '6'})), {hours: 12, marginHours: 6});
+  assert.equal(rczPendingConfig(envOf({...LOCAL, RENTACARZONE_PENDING_DEADLINE_HOURS: '24', RENTACARZONE_PENDING_PICKUP_MARGIN_HOURS: '99'})), null);
+  assert.equal(rczPendingConfig(envOf({...PROD, RENTACARZONE_PENDING_DEADLINE_HOURS: '24'})), null, 'production without approval');
+  assert.equal(rczPendingConfig(envOf({...PROD, RENTACARZONE_PENDING_DEADLINE_HOURS: '24', RENTACARZONE_PENDING_DEADLINE_APPROVED: 'yes'})), null);
+  assert.deepEqual(rczPendingConfig(envOf({...PROD, RENTACARZONE_PENDING_DEADLINE_HOURS: '24', RENTACARZONE_PENDING_DEADLINE_APPROVED: 'true'})), {hours: 24, marginHours: 2});
+});
+
+test('pending deadline: 24h after payment, never later than the margin before pick-up (read as UTC+3)', () => {
+  const cfg = {hours: 24, marginHours: 2};
+  const paid = Date.parse('2027-03-01T10:00:00Z');
+  const wf = pickupAt => ({paid_at: new Date(paid).toISOString(), prepared_quote: {provider: 'rentacarzone_test', query: {pickupAt}}});
+  assert.equal(rczPickupMs({query: {pickupAt: '2027-03-10T10:00'}}), Date.parse('2027-03-10T07:00:00Z'));
+  assert.equal(rczPendingDeadline(wf('2027-03-10T10:00'), cfg), paid + 24 * 3600000);
+  assert.equal(rczPendingDeadline(wf('2027-03-01T20:00'), cfg), Date.parse('2027-03-01T15:00:00Z'), 'pick-up 17:00Z minus 2h');
+  assert.equal(rczPendingDeadline(wf('2027-03-10T10:00'), null), null, 'off');
+  assert.equal(rczPendingDeadline({...wf('2027-03-10T10:00'), prepared_quote: {provider: 'kayfleet'}}, cfg), null, 'other providers');
+});
+
+// In-memory workflow with compare-and-set moves, driven by the REAL advanceApiPayment.
+function rczWorkflow({paidHoursAgo = 30, pickupInHours = 72, config = {hours: 24, marginHours: 2}, supplier = ['pending'], cancelResult = 'ok', provider = 'rentacarzone_test'} = {}) {
+  const pickup = new Date(Date.now() + pickupInHours * 3600000 + 3 * 3600000).toISOString().slice(0, 16);
+  const row = {booking_id: BOOKING_ID, state: 'provider_pending', paid_at: new Date(Date.now() - paidHoursAgo * 3600000).toISOString(),
+    payment_intent: 'pi_test', provider_reference: 'T-DEAD01', amount_cents: 1936, last_error: null, updated_at: new Date().toISOString(),
+    prepared_quote: {provider, query: {pickupAt: pickup}, request: {partnerReference: 'R24-RCZT-' + BOOKING_ID}}};
+  const log = {status: 0, cancel: 0, refund: 0, finalize: 0, moves: []};
+  let reads = [...supplier];
+  const read = () => {
+    log.status++;
+    const s = reads.length > 1 ? reads.shift() : reads[0];
+    if (s === 'fail') throw Error('network');
+    if (s === 'cancelled') return {reference: row.provider_reference, status: 'rejected', definitive_rejection: true};
+    if (s === 'other') return {reference: 'T-OTHER', status: 'pending'};
+    return {reference: row.provider_reference, status: s, needs_manual_review: false};
+  };
+  const deps = {
+    get: async () => ({...row}),
+    move: async (_id, from, patch) => { if (row.state !== from) return null; Object.assign(row, patch); log.moves.push(from + '>' + patch.state + (patch.last_error ? ':' + patch.last_error : '')); return {...row}; },
+    status: async () => read(),
+    cancel: async () => { log.cancel++; if (cancelResult === 'fail') throw Error('network'); if (cancelResult === 'not_allowed') throw Error('RCZ_CANCELLATION_NOT_ALLOWED');
+      reads = cancelResult === 'confirmed-meanwhile' ? ['confirmed'] : ['cancelled']; return {status: 'cancelled'}; },
+    recover: async () => read(),
+    finalize: async () => { log.finalize++; },
+    refund: async () => { log.refund++; return {id: 're_1', status: 'succeeded'}; },
+    refundNotice: async () => {},
+    rczPendingTimeout: (w, helpers) => advanceRczPendingTimeout({w, config, ops: {status: x => deps.status(BOOKING_ID, x), cancel: x => deps.cancel(BOOKING_ID, x)}, helpers}),
+  };
+  return {row, log, deps, run: () => advanceApiPayment(deps, BOOKING_ID), setReads: r => { reads = r; }};
+}
+
+test('pending deadline: before the deadline nothing is cancelled; the normal status read continues', async () => {
+  const t = rczWorkflow({paidHoursAgo: 1});
+  assert.deepEqual(await t.run(), {state: 'provider_pending'});
+  assert.equal(t.log.cancel, 0); assert.equal(t.row.state, 'provider_pending');
+});
+
+test('pending deadline: still pending after 24h -> one claim, one cancellation, refund only after the supplier shows cancelled', async () => {
+  const t = rczWorkflow();
+  assert.deepEqual(await t.run(), {state: 'refund_pending'});
+  assert.equal(t.log.cancel, 1);
+  assert.deepEqual(t.log.moves, ['provider_pending>unknown:RCZ_TIMEOUT_CANCELLING', 'unknown>refund_pending:RCZ_CONFIRMATION_TIMEOUT']);
+  assert.deepEqual(await t.run(), {state: 'refunded'});
+  for (let i = 0; i < 3; i++) await t.run();
+  assert.equal(t.log.refund, 1, 'refund never repeated'); assert.equal(t.log.cancel, 1, 'cancellation never repeated');
+});
+
+test('pending deadline: confirmation at the deadline wins (no cancellation, no refund)', async () => {
+  const t = rczWorkflow({supplier: ['confirmed']});
+  assert.deepEqual(await t.run(), {state: 'confirmed'});
+  assert.equal(t.log.cancel, 0); assert.equal(t.log.refund, 0); assert.equal(t.log.finalize, 1);
+});
+
+test('pending deadline: partner confirms while the cancellation is in progress -> confirmed, never cancelled or refunded', async () => {
+  // First read (deadline check) pending, read after the claim confirmed.
+  const t = rczWorkflow({supplier: ['pending', 'confirmed']});
+  assert.deepEqual(await t.run(), {state: 'confirmed'});
+  assert.equal(t.log.cancel, 0); assert.equal(t.log.refund, 0);
+  // Confirmed between our read and our cancel request: the read-back decides.
+  const u = rczWorkflow({cancelResult: 'confirmed-meanwhile'});
+  assert.deepEqual(await u.run(), {state: 'confirmed'});
+  assert.equal(u.log.refund, 0);
+});
+
+test('pending deadline: a failed status read never cancels', async () => {
+  const t = rczWorkflow({supplier: ['fail']});
+  assert.deepEqual(await t.run(), {state: 'provider_pending', retry: true});
+  assert.equal(t.log.cancel, 0); assert.equal(t.row.state, 'provider_pending');
+});
+
+test('pending deadline: lost cancel answer -> no refund yet; next run reads cancelled and refunds once without a second cancel', async () => {
+  const t = rczWorkflow({cancelResult: 'fail'});
+  assert.deepEqual(await t.run(), {state: 'unknown'});
+  assert.equal(t.row.last_error, 'RCZ_TIMEOUT_CANCEL_UNCONFIRMED'); assert.equal(t.log.refund, 0);
+  t.setReads(['cancelled']);           // the cancellation had reached the supplier
+  assert.deepEqual(await t.run(), {state: 'refund_pending'});
+  assert.equal(t.log.cancel, 1, 'not sent again once the supplier shows cancelled');
+  await t.run(); await t.run();
+  assert.equal(t.log.refund, 1);
+});
+
+test('pending deadline: supplier refuses the cancellation or answers another booking -> manual review, no refund', async () => {
+  const t = rczWorkflow({cancelResult: 'not_allowed'});
+  assert.deepEqual(await t.run(), {state: 'unknown'});
+  assert.equal(t.row.last_error, 'RCZ_RECONCILIATION_REQUIRED'); assert.equal(t.log.refund, 0);
+  await t.run(); await t.run();
+  assert.equal(t.log.cancel, 1, 'reconciliation state is never cancelled again automatically'); assert.equal(t.log.refund, 0);
+  const u = rczWorkflow({supplier: ['other']});
+  assert.deepEqual(await u.run(), {state: 'unknown'});
+  assert.equal(u.row.last_error, 'RCZ_RECONCILIATION_REQUIRED'); assert.equal(u.log.cancel, 0);
+});
+
+test('pending deadline: parallel runs claim once (compare-and-set), one cancellation', async () => {
+  const t = rczWorkflow();
+  await Promise.all([t.run(), t.run(), t.run()]);
+  assert.equal(t.log.cancel, 1);
+  assert.equal(t.log.moves.filter(m => m.endsWith('RCZ_TIMEOUT_CANCELLING')).length, 1);
+});
+
+test('pending deadline: off when not configured; other providers never reach it', async () => {
+  const t = rczWorkflow({config: null, paidHoursAgo: 500});
+  assert.deepEqual(await t.run(), {state: 'provider_pending'});
+  assert.equal(t.log.cancel, 0);
+  let called = 0;
+  const k = rczWorkflow({provider: 'premtimi_live'});
+  k.deps.rczPendingTimeout = async () => { called++; return null; };
+  await k.run();
+  assert.equal(called, 0, 'hook is Rent a Car Zone only');
+});
+
+test('pending deadline wiring: runtime supplies the hook, cancellation only through this environment', () => {
+  const read = p => readFileSync(new URL('../supabase/functions/' + p, import.meta.url), 'utf8');
+  assert.match(read('_shared/api-payment-runtime.ts'), /rczPendingTimeout:async\(w:any,helpers:any\)=>\{\s*const m=await import\('\.\/rentacarzone-deadline\.mjs'\);/);
+  const fulfil = read('_shared/api-provider-fulfillment.ts');
+  const cancel = fulfil.slice(fulfil.indexOf('export async function cancelPaidProviderAfterTimeout'), fulfil.indexOf('export async function readPaidProviderStatus'));
+  assert.match(cancel, /if\(RCZ_PROVIDERS\.includes\(prepared\?\.provider\)\) \{[\s\S]*?ops\.cancelRcz\(api,environment,reference\)/);
+});
+
+// ---------- v1.117.0 (partner release of 2026-12-07): real responses and new rules ----------
+test('v1.117.0 real TEST offers: deposit 0 and taxesIncluded confirmed, vat null accepted; CDW/excess still not stated => withheld', () => {
+  for (const offer of OFFERS_V1117.offers) {
+    assert.equal(offer.deposit, 0); assert.equal(offer.price.taxesIncluded, true); assert.equal(offer.price.vat, null);
+    assert.deepEqual(rczComplianceIssues(offer), ['CDW_NOT_CONFIRMED']);
+  }
+  const report = [];
+  assert.deepEqual(rczGroups(OFFERS_V1117, {environment: 'live', env: envOf({}), report}), []);
+  assert.ok(report.every(r => r.issues.join() === 'CDW_NOT_CONFIRMED'));
+});
+
+test('CDW + max excess EUR 200: stated in insurance or includedExtras; never assumed, never zero-excess', () => {
+  const base = {...OFFERS_V1117.offers[0]};
+  assert.deepEqual(rczComplianceIssues({...base, insurance: 'CDW included, maximum excess EUR 200'}), []);
+  assert.deepEqual(rczComplianceIssues({...base, includedExtras: [{code: 'CDW', name: 'Collision Damage Waiver – maximum excess EUR 200'}]}), []);
+  assert.deepEqual(rczComplianceIssues({...base, includedExtras: [{code: 'CDW', name: 'Collision Damage Waiver'}]}), ['EXCESS_NOT_CONFIRMED']);
+  assert.deepEqual(rczComplianceIssues({...base, insurance: 'CDW included'}), ['EXCESS_NOT_CONFIRMED']);
+  assert.ok(rczComplianceIssues({...base, insurance: 'CDW included, maximum excess EUR 350'}).includes('EXCESS_ABOVE_AGREED'));
+  assert.ok(rczComplianceIssues({...base, insurance: 'CDW, zero excess'}).includes('INSURANCE_CLAIMS_ZERO_EXCESS'));
+  assert.ok(rczComplianceIssues({...base, includedExtras: [{code: 'FULL_INSURANCE', name: 'Full insurance'}]}).includes('INSURANCE_CLAIMS_ZERO_EXCESS'));
+  assert.ok(rczComplianceIssues({...base, insurance: 'CDW, excess EUR 200', includedExtras: [{code: 'GPS', name: 'GPS'}]}).includes('INCLUDED_EXTRA_UNKNOWN'));
+  assert.ok(rczComplianceIssues({...base, insurance: 'CDW, excess EUR 200', price: {...base.price, taxesIncluded: false}}).includes('TAXES_NOT_INCLUDED'));
+  assert.ok(rczComplianceIssues({...base, insurance: 'CDW, excess EUR 200', deposit: null}).includes('DEPOSIT_NOT_CONFIRMED'), 'deposit null is not 0');
+  // Customer wording: exactly the approved sentences.
+  assert.equal(RCZ_INSURANCE_TEXT.pl, 'CDW w cenie – udział własny maks. 200 EUR dla szkód objętych ochroną.');
+  assert.equal(RCZ_INSURANCE_TEXT.en, 'CDW included – maximum excess EUR 200 for covered damage.');
+  const g = rczGroups({...OFFERS_V1117, offers: [{...base, insurance: 'CDW included, maximum excess EUR 200'}]}, {environment: 'live', env: envOf({})})[0];
+  assert.equal(g.features.cdw_included, true); assert.equal(g.features.insurance_excess_max_eur, 200);
+  assert.equal(g.public_price_total, base.price.total, 'CDW already inside the total: nothing added');
+  assert.equal(g.provider_quote_data.taxes_included, true); assert.equal(g.provider_quote_data.vat, null);
+});
+
+test('quote: CDW/taxes/location fees never added again; included or forbidden extras never charged; deposit must be 0', () => {
+  const extras = rczStaticExtras();
+  const q = {currency: 'EUR', days: 7, rental: 243.39, total: 253.39, locationFees: 10, youngDriverSurcharge: null, taxesIncluded: true, vat: null,
+    deposit: 0, includedExtras: [{code: 'CDW', name: 'CDW, maximum excess EUR 200'}], extras: [{code: 'CHILD_SEAT', quantity: 1, total: 0}]};
+  const priced = rczQuoteItems(q, extras);
+  assert.equal(priced.totalCents, 25339, 'total = rental + location fees reported by the partner, nothing else');
+  assert.deepEqual(priced.items.map(i => i.code), ['CHILD_SEAT', 'rcz:location_fees']);
+  assert.throws(() => rczQuoteItems({...q, total: 253.39 + 25.2, extras: [{code: 'CDW', quantity: 1, total: 25.2}]}, extras), /RCZ_EXTRA_DOUBLE_CHARGE/);
+  assert.throws(() => rczQuoteItems({...q, taxesIncluded: false}, extras), /RCZ_QUOTE_TAXES_NOT_INCLUDED/);
+  assert.throws(() => rczQuoteItems({...q, deposit: null}, extras), /RCZ_QUOTE_DEPOSIT_NOT_ZERO/);
+  assert.throws(() => rczQuoteItems({...q, deposit: 100}, extras), /RCZ_QUOTE_DEPOSIT_NOT_ZERO/);
+  assert.throws(() => rczQuoteItems({...q, total: 263.39}, extras), /RCZ_QUOTE_TOTAL_MISMATCH/);
+  assert.deepEqual(RCZ_NEVER_SOLD.includes('FULL_INSURANCE'), true);
+});
+
+test('locations v1.117.0: details mapped as reported (null stays null), fees inside the total, gaps reported', () => {
+  const real = fixture('locations-v1117.json');
+  assert.deepEqual(rczLocationGaps(real).map(g => g.code), ['ALSANCAK', 'ECN', 'KYRENIA', 'NICOSIA', 'FAMAGUSTA'], 'partner still sends no address/hours');
+  const filled = {locations: [{code: 'ECN', kind: 'airport', name: 'Ercan Airport', address: 'Ercan Airport Arrivals', city: 'Nicosia', latitude: 35.15, longitude: 33.5,
+    phone: '+905330000000', open24Hours: false, opens: '08:00', closes: '22:00', pickupFee: 15, returnFee: 15, currency: 'EUR'}]};
+  assert.equal(rczLocationDetails(filled).ECN.address, 'Ercan Airport Arrivals');
+  assert.equal(rczLocationDetails(filled).ECN.pickup_fee_included, 15);
+  assert.deepEqual(rczLocationGaps(filled), []);
+  const row = rczLocations(filled)[0];
+  assert.equal(row.extra_fee, false); assert.equal(row.extra_fee_amount, 0); assert.equal(row.return_fee_amount, 0, 'never a second Ride24 location fee');
+  assert.equal(rczLocationDetails({locations: [{code: 'ECN', opens: '25:99', latitude: 400}]}).ECN.opens, null);
+});
+
+test('bags: car.bags, else the class value from GET terms, else null (never invented)', () => {
+  const offer = compliant(OFFERS_V1117.offers[0]);
+  const terms = {classes: [{classCode: 'economy', bags: 2}]};
+  assert.equal(rczGroups({offers: [offer]}, {environment: 'live', env: envOf({})})[0].bags, null);
+  assert.equal(rczGroups({offers: [offer]}, {environment: 'live', env: envOf({}), terms})[0].bags, 2);
+  assert.equal(rczGroups({offers: [{...offer, car: {...offer.car, bags: 3}}]}, {environment: 'live', env: envOf({}), terms})[0].bags, 3);
+});
+
+test('free additional driver: validated, min. 25 at pick-up, sent as additionalDriver, name checked in the answer', () => {
+  const pickupAt = '2027-03-10T10:00';
+  const driver = {name: 'Anna Maria Kowalska', email: 'anna@example.invalid', phone: '+48 600 700 800', date_of_birth: '1990-05-14'};
+  assert.equal(rczAdditionalDriver(null, pickupAt), null);
+  assert.equal(rczAdditionalDriver({first_name: ' ', last_name: '', date_of_birth: ''}, pickupAt), null);
+  assert.deepEqual(rczAdditionalDriver({first_name: 'Jan', last_name: 'Nowak-Wiśniewski', date_of_birth: '1988-02-02'}, pickupAt),
+    {firstName: 'Jan', lastName: 'Nowak-Wiśniewski', dateOfBirth: '1988-02-02'});
+  assert.equal(rczAdditionalDriver({first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1988-02-02', licence_number: 'AB 12345'}, pickupAt).licenceNumber, 'AB12345');
+  assert.throws(() => rczAdditionalDriver({first_name: 'Jan', last_name: 'Nowak', date_of_birth: '2002-03-11'}, pickupAt), /RCZ_ADDITIONAL_DRIVER_TOO_YOUNG/);
+  assert.equal(rczAdditionalDriver({first_name: 'Jan', last_name: 'Nowak', date_of_birth: '2002-03-10'}, pickupAt).dateOfBirth, '2002-03-10', '25 on the pick-up day');
+  for (const bad of [{first_name: 'Jan', date_of_birth: '1988-02-02'}, {first_name: 'Jan', last_name: 'N0wak', date_of_birth: '1988-02-02'},
+    {first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1988-02-30'}, {first_name: 'Jan', last_name: 'Nowak'},
+    {first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1900-01-01'}, {first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1988-02-02', licence_number: '<x>'}, 'Jan Nowak'])
+    assert.throws(() => rczAdditionalDriver(bad, pickupAt), /RCZ_ADDITIONAL_DRIVER_INVALID/, JSON.stringify(bad));
+  const second = {first_name: 'Jan', last_name: 'Testowy', date_of_birth: '1988-02-02'};
+  const r = rczBookingRequest({offerId: 'o1', partnerReference: 'R24-RCZT-' + BOOKING_ID, expectedTotal: 218.19, driver, pickupAt, additionalDriver: second});
+  assert.deepEqual(r.additionalDriver, {firstName: 'Jan', lastName: 'Testowy', dateOfBirth: '1988-02-02'});
+  assert.equal(r.expectedTotal, 218.19, 'free: the price does not change');
+  assert.equal('additionalDriver' in rczBookingRequest({offerId: 'o1', partnerReference: 'p', expectedTotal: 218.19, driver, pickupAt}), false);
+  const expected = {partnerReference: 'R24-RCZT-' + BOOKING_ID, expectedTotal: 218.19, environment: 'test', query: QUERY, additionalDriver: r.additionalDriver};
+  assert.equal(rczReceipt(supplierBooking({additionalDriverName: 'Jan Testowy'}), expected).needs_manual_review, false);
+  assert.equal(rczReceipt(supplierBooking({additionalDriverName: null}), expected).needs_manual_review, true, 'partner dropped the second driver');
+  assert.equal(rczReceipt(supplierBooking({additionalDriverName: 'Jan Inny'}), expected).needs_manual_review, true);
+  assert.equal(rczAdditionalDriverOffered(fixture('terms-v1117.json')), true, 'real GET terms: allowed, price 0');
+  assert.equal(rczAdditionalDriverOffered({driver: {additionalDriver: {allowed: true, price: 5}}}), false);
+});
+
+test('free additional driver: prepare sends it; booking path stores it server-side only, RCZ only, no personal data in logs', async () => {
+  const {booking, q} = acceptedFixture();
+  q.raw_response.rentacarzone.additionalDriver = {firstName: 'Jan', lastName: 'Testowy', dateOfBirth: '1988-02-02'};
+  const prepared = await prepareRcz(fakeSupplier({book: () => { throw Error('no'); }}).api, booking, q, TEST_ENV, envOf({}));
+  assert.deepEqual(prepared.request.additionalDriver, {firstName: 'Jan', lastName: 'Testowy', dateOfBirth: '1988-02-02'});
+  const read = p => readFileSync(new URL('../supabase/functions/' + p, import.meta.url), 'utf8');
+  const cbr = read('create-booking-request/index.ts');
+  const block = cbr.slice(cbr.indexOf("// The partner requires the main driver's date of birth"), cbr.indexOf('if(isArventBooking && pricingItemsSnapshot)'));
+  assert.match(block, /rczAdditionalDriver\(body\.rentacarzone_additional_driver/);
+  assert.match(block, /additionalDriver:second/);
+  assert.doesNotMatch(block, /console\./, 'no logging of driver data');
+  assert.equal((cbr.match(/rentacarzone_additional_driver/g) ?? []).length, 2, 'type + RCZ block only');
+  assert.match(cbr, /isRentACarZoneBooking && additionalDriverId[\s\S]{0,80}RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED/);
+  for (const f of ['_shared/rentacarzone-catalog.mjs', '_shared/rentacarzone-fulfillment.mjs', '_shared/rentacarzone-options.mjs'])
+    assert.doesNotMatch(read(f), /console\./, f);
+  const ui = readFileSync(new URL('../assets/helper/bookingExtras.js', import.meta.url), 'utf8');
+  assert.match(ui, /quote\.rentacarzone\?\.additional_driver\?\.allowed && quote\.rentacarzone\.additional_driver\.price_cents === 0/);
+  assert.doesNotMatch(ui, /localStorage[^\n]*rczSecond|rczSecond[^\n]*localStorage/, 'never stored in the browser');
 });

@@ -73,6 +73,7 @@ type BookingRow = {
   terms_accepted: boolean;
   terms_accepted_at: string | null;
   main_driver_name: string | null;
+  add_driver_name: string | null;
   status: string;
   reservation_code: string;
   start_date: string;
@@ -308,6 +309,7 @@ function normalizeBooking(value: unknown): BookingRow | null {
     terms_accepted_at: typeof value.terms_accepted_at==="string"?
       value.terms_accepted_at:null,
     main_driver_name: cleanText(value.main_driver_name, 200) || null,
+    add_driver_name: cleanText(value.add_driver_name, 200) || null,
     status: value.status,
     reservation_code: reservationCode,
     start_date: startDate,
@@ -584,6 +586,11 @@ async function createVoucherPdf(
   y -= 25;
   drawValue(page, font, bold, "Main driver / Główny kierowca:", booking.main_driver_name || booking.client.name, y);
   y -= 18;
+  // Rent a Car Zone only: the free second driver named on the partner booking.
+  if (booking.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445" && booking.add_driver_name) {
+    drawValue(page, font, bold, "Additional driver / Dodatkowy kierowca:", booking.add_driver_name, y);
+    y -= 18;
+  }
   drawValue(page, font, bold, "Phone / Telefon:", booking.client.phone, y);
   y -= 18;
   drawValue(page, font, bold, "Email / E-mail:", booking.client.email, y);
@@ -866,6 +873,7 @@ async function loadBooking(
       partner_id,
       api_quote_id,
       main_driver_name,
+      add_driver_name,
       status,
       provider_type,
       api_status,

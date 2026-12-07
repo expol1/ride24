@@ -30,7 +30,13 @@ const http = async (path, body, headers = {}) => {
 const sim = flags => http('/__sim/rcz', flags);
 const state = async () => (await fetch(HOST + '/__sim/state')).json();
 const resetSim = () => http('/__sim/rcz', {agreedTerms: false, confirmBookings: false, soldOutNext: false, dropCreateResponses: 0, priceBumpEur: 0});
-const fn = (name, body, token) => http('/functions/v1/' + name, body, token ? {Authorization: 'Bearer ' + token} : {Authorization: 'Bearer ' + ANON});
+// The platform allows 12 booking requests a minute per client (existing rule, unchanged): the harness waits, never bypasses it.
+const fn = async (name, body, token) => {
+  const call = () => http('/functions/v1/' + name, body, token ? {Authorization: 'Bearer ' + token} : {Authorization: 'Bearer ' + ANON});
+  const r = await call();
+  if (r.status !== 429) return r;
+  console.error(`rate limit on ${name}: waiting 61 s`); await new Promise(w => setTimeout(w, 61000)); return call();
+};
 const dispatch = id => http('/functions/v1/api-booking-dispatch', {booking_id: id}, {'x-internal-secret': INTERNAL});
 const pay = (session_id, extra = {}) => http('/__sim/stripe-event', {session_id, ...extra});
 
@@ -69,7 +75,7 @@ async function search({days = 7} = {}) {
   const cars = (r.json.cars ?? []).filter(c => c.partners?.id === RCZ);
   return {start, end, cars};
 }
-async function bookUntilCheckout({extras = [{id: 'CHILD_SEAT', quantity: 1}]} = {}) {
+async function bookUntilCheckout({extras = [{id: 'CHILD_SEAT', quantity: 1}], extraBody = {}} = {}) {
   const {start, end, cars} = await search();
   ok(cars.length > 0, 'no Rent a Car Zone offers');
   const car = cars[0];
@@ -78,7 +84,7 @@ async function bookUntilCheckout({extras = [{id: 'CHILD_SEAT', quantity: 1}]} = 
   const o = await fn('booking-options', base, token);
   ok(o.status === 200, 'options ' + o.status + ' ' + o.text.slice(0, 300));
   const b = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: o.json.fingerprint,
-    terms_accepted: true, rentacarzone_birth_date: '1990-01-01'}, token);
+    terms_accepted: true, rentacarzone_birth_date: '1990-01-01', ...extraBody}, token);
   ok([200, 201].includes(b.status), 'booking ' + b.status + ' ' + b.text.slice(0, 300));
   const bookingId = b.json.booking_id ?? b.json.id ?? b.json.booking?.id;
   ok(bookingId, 'no booking id ' + b.text.slice(0, 200));
@@ -201,7 +207,7 @@ await check('L9', 'partner leaves the booking "pending": no voucher, no refund, 
   ok(wf(pendingId).startsWith('provider_pending|T-'), wf(pendingId));
   ok(one(`select count(*) from public.vouchers where booking_id='${pendingId}'`) === '0', 'voucher issued');
   ok((await refundsFor(pendingId)).length === 0, 'refund');
-  return `${wf(pendingId)}; no deadline for this partner (stays pending until the partner answers)`;
+  return `${wf(pendingId)}; deadline not reached yet (24 h after payment, see L17)`;
 });
 await check('L10', 'customer cancels while the partner has not confirmed: blocked, Ride24 handles it', 'Stripe; partner terms', async () => {
   const r = await fn('client-cancel-booking', {booking_id: pendingId}, token);
@@ -263,6 +269,88 @@ await check('L15', 'refund is never doubled: repeated runs after a refund change
   ok(refunds.length === 1, 'refunds ' + refunds.length);
   return `1 refund after 2 webhooks + 5 runs; ${wf(bookingId)}`;
 });
+// Pending deadline (host started with RENTACARZONE_PENDING_DEADLINE_HOURS=24, local only).
+// SIMULATION: elapsed time (paid_at moved 25 h back in the local database).
+const cancelPosts = async ref => (await state()).rcz_calls.filter(c => c.method === 'POST' && c.path === `/bookings/${ref}/cancel`).length;
+const age = (id, hours) => sql(`update public.api_booking_workflows set paid_at = now() - interval '${hours} hours' where booking_id='${id}'`);
+await check('L17', 'still pending 24 h after payment: one cancellation at the partner, refund only after GET shows cancelled, never repeated', 'Stripe; partner terms; elapsed time', async () => {
+  await resetSim(); await sim({agreedTerms: true});
+  const {bookingId} = await bookUntilCheckout();
+  ok((await checkout(bookingId)).status === 200, 'checkout');
+  await pay(sessionOf(bookingId)); const ref = remember(bookingId);
+  ok(wf(bookingId).startsWith('provider_pending|T-'), wf(bookingId));
+  await dispatch(bookingId);
+  ok(wf(bookingId).startsWith('provider_pending|') && await cancelPosts(ref) === 0, 'cancelled before the deadline');
+  age(bookingId, 25);
+  await dispatch(bookingId); await dispatch(bookingId); await dispatch(bookingId);
+  const back = await http('/__sim/rcz-cancel', {reference: ref});
+  ok(back.json?.status === 'cancelled' && back.json?.already === true, 'partner state ' + back.text);
+  ok(wf(bookingId).startsWith('refunded|') && /RCZ_CONFIRMATION_TIMEOUT/.test(wf(bookingId)), wf(bookingId));
+  const refunds = await refundsFor(bookingId);
+  ok(refunds.length === 1 && await cancelPosts(ref) === 1, `refunds ${refunds.length}, cancel POSTs ${await cancelPosts(ref)}`);
+  created.delete(ref);
+  return `${ref}: 1 cancel at partner (verified cancelled), 1 refund ${refunds[0].amount / 100} PLN; ${bookingRow(bookingId)}`;
+});
+await check('L18', 'partner confirms at/after the deadline: confirmed with voucher, no cancellation, no refund', 'Stripe; partner terms; elapsed time; partner status "confirmed"', async () => {
+  await resetSim(); await sim({agreedTerms: true});
+  const {bookingId} = await bookUntilCheckout();
+  ok((await checkout(bookingId)).status === 200, 'checkout');
+  await pay(sessionOf(bookingId)); const ref = remember(bookingId);
+  age(bookingId, 25); await sim({confirmBookings: true});
+  await dispatch(bookingId); await dispatch(bookingId);
+  ok(wf(bookingId).startsWith('confirmed|' + ref), wf(bookingId));
+  ok(await cancelPosts(ref) === 0 && (await refundsFor(bookingId)).length === 0, 'cancelled or refunded');
+  await sim({confirmBookings: false});
+  return `${wf(bookingId)}; vouchers=${one(`select count(*) from public.vouchers where booking_id='${bookingId}'`)}`;
+});
+
+// Free additional driver (Rent a Car Zone only): booking row, partner booking, voucher.
+await check('L19', 'free additional driver: saved on the booking, sent to the partner (name verified), voucher, price unchanged', 'Stripe; partner terms; status "confirmed"', async () => {
+  await resetSim(); await sim({agreedTerms: true});
+  const {bookingId, options} = await bookUntilCheckout({extraBody: {rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Testowy', date_of_birth: '1988-02-02'}}});
+  ok(options.rentacarzone?.additional_driver?.allowed === true && options.rentacarzone.additional_driver.price_cents === 0, 'options ' + JSON.stringify(options.rentacarzone?.additional_driver));
+  const row = one(`select coalesce(add_driver_name,'-')||'|'||coalesce(add_driver_age::text,'-')||'|'||coalesce(additional_driver_id::text,'-')||'|'||partner_net_price_snapshot from public.bookings where id='${bookingId}'`);
+  ok(row.startsWith('Jan Testowy|') && row.split('|')[2] === '-', 'booking row ' + row);
+  ok(Math.round(Number(row.split('|')[3]) * 100) === options.pricing.partner_cents, 'price changed by the second driver');
+  const stored = one(`select raw_response->'rentacarzone'->'additionalDriver'->>'lastName' from public.api_quotes where booking_id='${bookingId}'`);
+  ok(stored === 'Testowy', 'server-side quote ' + stored);
+  ok((await checkout(bookingId)).status === 200, 'checkout');
+  await pay(sessionOf(bookingId)); const ref = remember(bookingId);
+  ok(/^provider_pending\|T-/.test(wf(bookingId)), 'after payment ' + wf(bookingId));
+  ok(one(`select coalesce(manual_review,false)::text from public.bookings where id='${bookingId}'`) === 'false', 'manual review (partner name mismatch?)');
+  await sim({confirmBookings: true}); await dispatch(bookingId); await sim({confirmBookings: false});
+  ok(wf(bookingId).startsWith('confirmed|' + ref), wf(bookingId));
+  const v = one(`select count(*) from public.vouchers where booking_id='${bookingId}' and pdf_path is not null`);
+  ok(v === '1', 'voucher ' + v);
+  const logs = (await (await fetch(HOST + '/__sim/state')).text());
+  ok(!/1988-02-02/.test(logs), 'date of birth visible in host call log');
+  return `${ref}: add_driver_name=Jan Testowy, age ${row.split('|')[1]}, partner additionalDriverName verified (no manual review), voucher=1`;
+});
+await check('L20', 'additional driver under 25 or incomplete: refused before any booking; saved-profile driver refused for this partner', 'partner terms', async () => {
+  await resetSim(); await sim({agreedTerms: true});
+  const {start, end, cars} = await search();
+  const base = {car_class_id: cars[0].id, api_quote_id: cars[0].api_quote_id, start_date: start, end_date: end, pickup_time: '10:00', return_time: '10:00',
+    pickup_location: 'Ercan Airport (ECN)', return_location: 'Ercan Airport (ECN)', extras: []};
+  const before = one(`select count(*) from public.bookings where partner_id='${RCZ}'`);
+  const young = new Date(Date.parse(start) - 24 * 365.25 * 86400000).toISOString().slice(0, 10);
+  // A real saved second driver of the local test client (local DB only): this partner asks for typed details instead.
+  const savedDriver = one(`insert into public.drivers (user_id, name, age, phone) select id, 'Local Second Driver', 40, '+48500000001'
+    from auth.users where email='rcz-client@example.invalid' returning id`);
+  const codes = [];
+  for (const extra of [{rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Mlody', date_of_birth: young}},
+    {rentacarzone_additional_driver: {first_name: 'Jan', date_of_birth: '1988-02-02'}},
+    {additional_driver_id: savedDriver}]) {
+    const o = await fn('booking-options', base, token); ok(o.status === 200, 'options ' + o.status);
+    const b = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: o.json.fingerprint,
+      terms_accepted: true, rentacarzone_birth_date: '1990-01-01', ...extra}, token);
+    codes.push(b.status + ' ' + (b.json?.code ?? b.json?.error ?? ''));
+  }
+  ok(/^400 RCZ_ADDITIONAL_DRIVER_TOO_YOUNG/.test(codes[0]) && /^400 RCZ_ADDITIONAL_DRIVER_INVALID/.test(codes[1]) && /^400 RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED/.test(codes[2]), codes.join('; '));
+  sql(`delete from public.drivers where id='${savedDriver}'`);
+  ok(one(`select count(*) from public.bookings where partner_id='${RCZ}'`) === before, 'a booking was created');
+  return codes.join('; ');
+});
+
 // A3 gate end to end: a second host with the same code and settings except RENTACARZONE_TEST_CHECKOUT_ENABLED=false.
 const OFF = process.env.LOCAL_HOST_FLAG_OFF;
 if (OFF && /^http:\/\/127\.0\.0\.1:\d+$/.test(OFF) && OFF !== HOST) {
@@ -281,7 +369,9 @@ if (OFF && /^http:\/\/127\.0\.0\.1:\d+$/.test(OFF) && OFF !== HOST) {
 
 // ---- cleanup: cancel every TEST booking this run made at the partner ----
 for (const ref of created) {
-  const r = await http('/__sim/rcz-cancel', {reference: ref});
+  let r = await http('/__sim/rcz-cancel', {reference: ref});
+  // Our own client limiter protects the partner API: wait for it, never skip a cleanup.
+  for (let i = 0; i < 3 && /RCZ_API_RATE_LIMITED/.test(r.text); i++) { await new Promise(w => setTimeout(w, 61000)); r = await http('/__sim/rcz-cancel', {reference: ref}); }
   results.push({id: 'cleanup', name: 'cancel ' + ref, simulated: 'none', result: r.json?.status === 'cancelled' ? 'PASS' : 'FAIL', note: r.text.slice(0, 120)});
 }
 console.log(JSON.stringify(results, null, 1));

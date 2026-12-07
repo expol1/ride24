@@ -33,7 +33,7 @@ if (STRIPE_MODE === 'real') {
   if (!/^sk_test_[A-Za-z0-9]{24,}$/.test(env('STRIPE_SECRET_KEY')) || /simulator/i.test(env('STRIPE_SECRET_KEY')))
     throw Error('LOCAL_ONLY: real mode needs the owner\'s Stripe TEST secret key (sk_test_...)');
   if (!/^whsec_[A-Za-z0-9]{16,}$/.test(env('STRIPE_WEBHOOK_SECRET'))) throw Error('LOCAL_ONLY: real mode needs the Stripe CLI signing secret (whsec_...)');
-  if (stripeSdk.includes('stripe-simulator')) throw Error('LOCAL_ONLY: real mode must run with import-map-real-stripe.json');
+  if (!stripeSdk.includes('stripe-real')) throw Error('LOCAL_ONLY: real mode must run with import-map-real-stripe.json');
 } else if (STRIPE_MODE !== 'simulator' || !stripeSdk.includes('stripe-simulator')) {
   throw Error('LOCAL_ONLY: simulator mode must run with import-map.json');
 }
@@ -109,6 +109,7 @@ loading = '';
 const WEBHOOK_SECRET = env('STRIPE_WEBHOOK_SECRET');
 realServe({hostname: '127.0.0.1', port: Number(HOST.port), onListen: () => console.log('LOCAL_HOST_READY', HOST.port, 'stripe=' + STRIPE_MODE)}, async req => {
   const url = new URL(req.url);
+  if (url.pathname === '/__local/payment-return') return paymentReturnPage(url);
   if (url.pathname.startsWith('/__sim')) {
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
     if (url.pathname === '/__sim/rcz') { Object.assign(rczSim, body); return Response.json({...rczSim, calls: undefined}); }
@@ -149,3 +150,22 @@ realServe({hostname: '127.0.0.1', port: Number(HOST.port), onListen: () => conso
   const r = await realFetch(target, {method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : await req.arrayBuffer(), redirect: 'manual'});
   return new Response(r.body, {status: r.status, headers: r.headers});
 });
+
+// Local stand-in for https://ride24.pl/klient.html?payment=... after a Stripe TEST payment
+// (real mode rewrites the return URL here). Shows the latest local API workflows.
+async function paymentReturnPage(url: URL) {
+  const outcome = url.searchParams.get('payment') === 'success' ? 'success' : 'cancel';
+  const key = env('SUPABASE_SERVICE_ROLE_KEY');
+  const r = await realFetch(new URL('/rest/v1/api_booking_workflows?select=booking_id,state,provider_reference,last_error,updated_at&order=updated_at.desc&limit=5', UPSTREAM),
+    {headers: {apikey: key, Authorization: 'Bearer ' + key}}).catch(() => null);
+  const rows = r?.ok ? await r.json() : [];
+  const esc = (v: unknown) => String(v ?? '-').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+  const body = `<!doctype html><meta charset="utf-8"><title>Ride24 LOCAL – Stripe TEST</title>
+<body style="font:15px system-ui;margin:2em;max-width:60em"><h1>Ride24 – środowisko LOKALNE (Stripe TEST)</h1>
+<p>Wynik płatności testowej: <b>${outcome === 'success' ? 'opłacona (success)' : 'anulowana (cancel)'}</b>. To nie jest ride24.pl; żadne prawdziwe pieniądze nie zostały pobrane.</p>
+<p>Stan rezerwacji ustala webhook Stripe dostarczony przez Stripe CLI. Odśwież stronę po kilku sekundach.</p>
+<table border="1" cellpadding="6" style="border-collapse:collapse"><tr><th>booking_id</th><th>stan</th><th>numer partnera</th><th>uwagi</th><th>zmiana</th></tr>
+${rows.map((w: any) => `<tr><td>${esc(w.booking_id)}</td><td>${esc(w.state)}</td><td>${esc(w.provider_reference)}</td><td>${esc(w.last_error)}</td><td>${esc(w.updated_at)}</td></tr>`).join('')}
+</table></body>`;
+  return new Response(body, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}});
+}

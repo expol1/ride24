@@ -23,12 +23,31 @@ status, anulowanie), `api-provider-fulfillment.ts` + `api-payment-runtime.ts` (p
 (data urodzenia, min. 25 lat), `create_checkout_session` (Stripe tylko dla wyceny LIVE po ponownej weryfikacji), voucher (warunki PL/EN,
 numer rezerwacji partnera), `assets/helper/bookingExtras.js` (tekst CDW, „bez kaucji”, data urodzenia, zmiana ceny).
 
-Opłata Ride24 = dotychczasowy mechanizm opłaty rezerwacyjnej; najem płatny u partnera przy odbiorze. CDW nie jest dodawane drugi raz
-(cena partnera już je zawiera); płatne `FULL_INSURANCE` partnera nie jest sprzedawane przez Ride24.
+Opłata Ride24 = dotychczasowy mechanizm opłaty rezerwacyjnej; najem płatny u partnera przy odbiorze. CDW, podatki i opłaty lokalizacyjne
+nie są dodawane drugi raz (są w `price.total` partnera; suma pozycji wyceny musi równać się `total`); `FULL_INSURANCE` i każdy kod z
+`includedExtras` nigdy nie są wysyłane ani naliczane (`RCZ_EXTRA_DOUBLE_CHARGE`).
+
+Reguły zgodności oferty (adapter, API v1.117.0): CDW + udział własny maks. 200 EUR muszą być podane przez partnera w `insurance` lub
+`includedExtras` (inaczej oferta jest wstrzymana: `CDW_NOT_CONFIRMED` / `EXCESS_NOT_CONFIRMED`); tekst o zerowym udziale/„full insurance” →
+wstrzymanie; `taxesIncluded=true` wymagane (`vat:null` akceptowane); `deposit:null` nigdy nie jest traktowane jako 0 (oferta, wycena,
+rezerwacja). Lokalizacje: adres/godziny/telefon mapowane tak, jak je poda partner (null zostaje null), opłaty lokalizacyjne tylko
+informacyjnie (`extra_fee=false`), bagaże z `car.bags`, a gdy brak – z `terms.classes[].bags`.
+
+Dodatkowy kierowca (bezpłatny, tylko RCZ): pola imię, nazwisko, data urodzenia, opcjonalnie nr prawa jazdy w podsumowaniu rezerwacji
+(`bookingExtras.js`, gdy `quote.rentacarzone.additional_driver.allowed` i cena 0). Serwer (`create-booking-request`) sprawdza dane i wiek
+min. 25 lat w dniu odbioru, zapisuje imię i nazwisko w `bookings.add_driver_name`/`add_driver_age` (voucher RCZ pokazuje „Additional driver /
+Dodatkowy kierowca”), a datę urodzenia wyłącznie w zajętej wycenie (`api_quotes.raw_response`, tylko serwer). Wybór zapisanej osoby z profilu
+jest dla RCZ odrzucany (`RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED`). Do partnera idzie `additionalDriver{firstName,lastName,dateOfBirth[,licenceNumber]}`;
+odpowiedź musi zawierać to samo `additionalDriverName`, inaczej przegląd ręczny. Brak logowania danych osobowych.
+
+Potwierdzenie: voucher tylko po `confirmed`. Gdy partner zwraca `pending`, rezerwacja czeka; opcjonalny termin (tylko RCZ):
+`RENTACARZONE_PENDING_DEADLINE_HOURS` (1–72, brak = wyłączony), `RENTACARZONE_PENDING_PICKUP_MARGIN_HOURS` (domyślnie 2), poza lokalnym/testowym
+wdrożeniem dodatkowo `RENTACARZONE_PENDING_DEADLINE_APPROVED=true`. Po terminie: odczyt statusu → jedno anulowanie u partnera → zwrot dopiero
+po odczycie `cancelled`; potwierdzenie w trakcie wygrywa; brak odpowiedzi → przegląd ręczny (nigdy „anulowana” bez potwierdzenia partnera).
 
 Tekst ubezpieczenia (tylko gdy partner potwierdzi CDW w API):
 - PL: „CDW w cenie – udział własny maks. 200 EUR dla szkód objętych ochroną.”
-- EN: „CDW included – maximum excess of EUR 200 for covered damage.”
+- EN: „CDW included – maximum excess EUR 200 for covered damage.”
 
 ## Sekrety (Supabase Edge Functions → Secrets; wartości nigdy w repo/logach)
 
@@ -49,8 +68,11 @@ Webhook: `https://zwyerdeuvyzgkgwglowr.supabase.co/functions/v1/rentacarzone-web
 ## Testy
 
 - Jednostkowe/kontraktowe (w CI): `cd tests/backend-hardening && node --experimental-strip-types --test ../rentacarzone.test.mjs`
+  (fikstury `tests/fixtures/rentacarzone/*-v1117.json` = prawdziwe odpowiedzi API TEST z 7.12.2026, offerId zastąpione)
 - Na żywo (ręcznie, TEST API, tworzy i anuluje rezerwacje `T-…`, kierowca `@example.invalid`):
-  `RENTACARZONE_API_TEST_KEY=… node tests/rentacarzone-live-test.mjs [wygasły-offerId]`
+  `RENTACARZONE_API_TEST_KEY=… node tests/rentacarzone-live-test.mjs [wygasły-offerId]` – 36 kontroli (1–21 dotychczasowe, 22–36 punkty
+  zgłoszone przez partnera jako poprawione: CDW, udział 200, kaucja 0, podatki, 24 h, `confirmed`, dodatkowy kierowca, FULL_INSURANCE, foteliki,
+  lokalizacje, bagaże, sumy). FAIL oznacza, że API jeszcze nie zwraca uzgodnionej wartości – test nie jest łagodzony.
 
 ### Lokalne środowisko testowe (bezpłatne, bez chmury)
 
@@ -88,9 +110,15 @@ webhooki Stripe pozostają nietknięte. Klucz testowy tylko w lokalnym pliku poz
 3. Host w trybie `RIDE24_LOCAL_STRIPE=real` z `STRIPE_SECRET_KEY=sk_test_…` (konto właściciela), `STRIPE_WEBHOOK_SECRET=<whsec z kroku 2>` i
    `--import-map tests/rentacarzone-local/import-map-real-stripe.json`. Host odmawia startu z kluczem LIVE, z placeholderem symulatora,
    bez `whsec_` lub z niewłaściwą mapą importów; w trybie real ruch wychodzący dopuszcza dodatkowo tylko `api.stripe.com`.
-4. Płatność na stronie Stripe kartą testową `4242 4242 4242 4242`; po płatności Stripe przekierowuje na `ride24.pl/klient.html?payment=success`
-   (strona produkcyjna tylko się wyświetli, lokalnej rezerwacji tam nie ma – to oczekiwane). Webhook dostarcza Stripe CLI.
+4. Płatność na stronie Stripe kartą testową `4242 4242 4242 4242`. Lokalny wrapper (`tests/rentacarzone-local/stripe-real.ts`, tylko w mapie
+   `import-map-real-stripe.json`) zamienia adresy powrotu `https://ride24.pl/klient.html…` na lokalną stronę `/__local/payment-return`
+   – płatność TEST nigdy nie wraca na produkcję. Webhook dostarcza Stripe CLI.
 5. Zwrot: automatyczny przy odmowie partnera; widoczny w panelu Stripe (tryb testowy).
+
+Skrót (Windows): `powershell -File tests\rentacarzone-local\stripe-test-setup.ps1` (klucz wpisywany ukrycie, akceptuje tylko `sk_test_`,
+zapis do `%LOCALAPPDATA%\Ride24-local\stripe-test.env` z prawami tylko dla bieżącego użytkownika), potem host w trybie real, `stripe listen …`
+i `node tests/rentacarzone-local/stripe-real-journey.mjs confirm|refund|deadline` (wypisuje link do płatności; `--simulate-payment` = samosprawdzenie
+na symulatorze).
 
 ## Lista wdrożenia (dopiero po zgodzie właściciela)
 
@@ -127,11 +155,24 @@ Dotyczy wyłącznie nowych obiektów; żadna istniejąca funkcja, tabela ani par
    `supabase/migrations/20261207120000_rentacarzone_webhook_inbox.sql` w SQL Editor (lub jako pojedynczą migrację o tej nazwie).
    Sprawdzenie: `select has_table_privilege('anon','rentacarzone.delivery','select')` → `false`; schemat i funkcja istnieją.
 2. Sekret `RENTACARZONE_WEBHOOK_SECRET` (`whsec_…` od partnera, przekazany bezpiecznym kanałem). Bez sekretu funkcja odpowiada 401 (fail closed).
-3. `supabase functions deploy rentacarzone-webhook --no-verify-jwt` (funkcja importuje tylko `_shared/rentacarzone-webhook.mjs`).
+3. `supabase functions deploy rentacarzone-webhook --no-verify-jwt` (funkcja importuje tylko `_shared/rentacarzone-webhook.mjs`;
+   żadna inna funkcja produkcyjna nie jest wdrażana w tym etapie).
 4. Test bez partnera: `GET` → 405, `POST` bez podpisu → 401 (nic nie jest zapisywane).
 5. Partner rejestruje adres `https://zwyerdeuvyzgkgwglowr.supabase.co/functions/v1/rentacarzone-webhook` i wysyła `ping`;
    sprawdzenie: `select disposition from rentacarzone.delivery order by received_at desc limit 1` → `ping`.
 6. Do czasu publikacji webhook tylko zapisuje zdarzenia; budzi przepływ płatności wyłącznie dla istniejących rezerwacji Ride24 tego partnera (obecnie 0).
+
+Bezpieczeństwo etapu W:
+- Uprawnienia: schemat `rentacarzone` i obie tabele z RLS; `revoke all` dla `public/anon/authenticated`; tylko `service_role` (usage, select/insert/update,
+  execute funkcji). Funkcja `security invoker`, `search_path=''`. Brak surowego payloadu, danych kierowcy i sekretów w bazie.
+- HMAC-SHA256 z `whsec_` po `"{X-Rcz-Timestamp}.{surowe body}"`, porównanie stałoczasowe (`crypto.subtle.verify`) **przed** parsowaniem JSON i przed
+  zapisem; brak sekretu → 503/401 (fail closed).
+- Replay: znacznik czasu ±5 min; `X-Rcz-Delivery` = `id` zdarzenia, klucz główny `delivery` (`on conflict do nothing` → `duplicate`);
+  starsze zdarzenia nie nadpisują nowszego stanu; sprzeczne stany końcowe → `verify` (odczyt `GET /bookings`).
+- Limity: body ≤ 64 KB (413), brakujące nagłówki → 401 bez dostępu do bazy; niepodpisane żądania nie zapisują nic. Osobnego licznika
+  w bazie nie dodano (każde żądanie zapisywałoby wiersz – większe obciążenie planu Free niż sam odrzut przed bazą). Budzenie przepływu płatności
+  tylko dla istniejących rezerwacji RCZ (`wake`/`verify`), dispatcher jest idempotentny.
+- Izolacja: akceptowane wyłącznie referencje `R24-RCZ[T]-<uuid>` i rezerwacje partnera `7fe075ea-…`; inne → 200 bez zmian (koniec ponowień).
 
 Wycofanie etapu W: `supabase functions delete rentacarzone-webhook`, usunięcie sekretu, w razie potrzeby
 `drop function public.rentacarzone_record_webhook(text,text,text,text,text,text,text,timestamptz); drop schema rentacarzone cascade;`.

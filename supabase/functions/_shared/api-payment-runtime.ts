@@ -70,6 +70,12 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
    },
    status:async(_id:string,w:any)=>{await load();return readPaidProviderStatus(credentials,w.provider_reference,w.prepared_quote);},
    cancel:async(_id:string,w:any)=>{await load();return cancelPaidProviderAfterTimeout(credentials,w.provider_reference,w.prepared_quote);},
+   // Rent a Car Zone only: optional pending deadline (off unless configured).
+   rczPendingTimeout:async(w:any,helpers:any)=>{
+     const m=await import('./rentacarzone-deadline.mjs');
+     return m.advanceRczPendingTimeout({w,config:m.rczPendingConfig((k:string)=>Deno.env.get(k)),helpers,
+       ops:{status:(x:any)=>deps.status(id,x),cancel:(x:any)=>deps.cancel(id,x)}});
+   },
    // Arvent: emailed confirmations are polled every minute. Hold the timeout
    // cancellation while a message delivered by the deadline awaits
    // verification, and for a short mailbox-polling lag after the deadline.

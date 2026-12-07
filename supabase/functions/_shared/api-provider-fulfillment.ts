@@ -307,6 +307,12 @@ export async function createPaidProvider(credentials:any,input:any) {
 // Arvent uses it; the result is "cancelled" only after GET shows status 3.
 export async function cancelPaidProviderAfterTimeout(credentials:any,reference:string,prepared:any) {
  if(prepared?.provider==='kayfleet')return cancelPaidKayfleetAfterTimeout(credentials,reference,prepared);
+ if(RCZ_PROVIDERS.includes(prepared?.provider)) {
+   // Rent a Car Zone pending deadline: an in-flight booking can be cancelled
+   // after a sales switch-off, like reads; only this environment's reference.
+   const {api,ops,environment}=await rczOperations(credentials,prepared,{forWrite:false});
+   return ops.cancelRcz(api,environment,reference);
+ }
  if(prepared?.provider!=='arvent_kolaycar'||!arventPaymentApproved())fail('ADAPTER_NOT_READY');
  return arventCancelBooking(credentials,reference,{reason:'Ride24: not approved within the agreed time limit'},prepared.ride24_booking_id);
 }
