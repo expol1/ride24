@@ -10,6 +10,11 @@ param([string]$EnvFile = (Join-Path $env:LOCALAPPDATA 'Ride24-local\stripe-test.
 $ErrorActionPreference = 'Stop'
 
 $stripe = Get-Command stripe -ErrorAction SilentlyContinue
+if (-not $stripe) {
+  # winget does not always add a PATH link: use the installed package directly.
+  $found = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Stripe.StripeCli_*\stripe.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($found) { $stripe = Get-Command $found.FullName }
+}
 if (-not $stripe) { throw 'Brak Stripe CLI (winget install Stripe.StripeCli). Nic nie zapisano.' }
 $dir = Split-Path -Parent ([IO.Path]::GetFullPath($EnvFile))
 # Never inside a Git working tree (e.g. the Ride24 repository).
