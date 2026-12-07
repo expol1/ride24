@@ -23,12 +23,26 @@ if (HOST.hostname !== '127.0.0.1' || UPSTREAM.hostname !== '127.0.0.1' || HOST.p
 for (const [k, v] of Object.entries(Deno.env.toObject())) if (v.includes(PROD_REF)) throw Error('LOCAL_ONLY: production reference in ' + k);
 if (!/^sk_test_/.test(env('STRIPE_SECRET_KEY'))) throw Error('LOCAL_ONLY: Stripe TEST key (or simulator placeholder) required');
 if (env('RENTACARZONE_API_LIVE_KEY')) throw Error('LOCAL_ONLY: no LIVE key in the local host');
+// Stripe mode. "simulator" (default): import-map.json swaps the Stripe SDK for stripe-simulator.ts.
+// "real": the owner's Stripe TEST account (import-map-real-stripe.json, Stripe CLI forwards webhooks).
+// Never a LIVE or restricted key; the simulator placeholder is refused in real mode and the
+// real SDK is refused in simulator mode, so the two can never be confused.
+const STRIPE_MODE = env('RIDE24_LOCAL_STRIPE') || 'simulator';
+const stripeSdk = import.meta.resolve('npm:stripe@14.0.0');
+if (STRIPE_MODE === 'real') {
+  if (!/^sk_test_[A-Za-z0-9]{24,}$/.test(env('STRIPE_SECRET_KEY')) || /simulator/i.test(env('STRIPE_SECRET_KEY')))
+    throw Error('LOCAL_ONLY: real mode needs the owner\'s Stripe TEST secret key (sk_test_...)');
+  if (!/^whsec_[A-Za-z0-9]{16,}$/.test(env('STRIPE_WEBHOOK_SECRET'))) throw Error('LOCAL_ONLY: real mode needs the Stripe CLI signing secret (whsec_...)');
+  if (stripeSdk.includes('stripe-simulator')) throw Error('LOCAL_ONLY: real mode must run with import-map-real-stripe.json');
+} else if (STRIPE_MODE !== 'simulator' || !stripeSdk.includes('stripe-simulator')) {
+  throw Error('LOCAL_ONLY: simulator mode must run with import-map.json');
+}
 
 // ---- outbound network guard + Rent a Car Zone simulation layer ----
 export const rczSim = {agreedTerms: false, confirmBookings: false, soldOutNext: false, dropCreateResponses: 0, priceBumpEur: 0,
   calls: [] as {method: string, path: string, status: number, simulated: string[]}[]};
 const realFetch = globalThis.fetch.bind(globalThis);
-const ALLOWED = new Set(['api.rentacarzone.com', 'api.nbp.pl', '127.0.0.1']);
+const ALLOWED = new Set(['api.rentacarzone.com', 'api.nbp.pl', '127.0.0.1', ...(STRIPE_MODE === 'real' ? ['api.stripe.com'] : [])]);
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (!ALLOWED.has(url.hostname)) throw new TypeError('BLOCKED_BY_LOCAL_HOST: ' + url.hostname);
@@ -93,7 +107,7 @@ loading = '';
 
 // ---- server ----
 const WEBHOOK_SECRET = env('STRIPE_WEBHOOK_SECRET');
-realServe({hostname: '127.0.0.1', port: Number(HOST.port), onListen: () => console.log('LOCAL_HOST_READY', HOST.port)}, async req => {
+realServe({hostname: '127.0.0.1', port: Number(HOST.port), onListen: () => console.log('LOCAL_HOST_READY', HOST.port, 'stripe=' + STRIPE_MODE)}, async req => {
   const url = new URL(req.url);
   if (url.pathname.startsWith('/__sim')) {
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
@@ -108,6 +122,7 @@ realServe({hostname: '127.0.0.1', port: Number(HOST.port), onListen: () => conso
       catch (e) { return Response.json({error: e instanceof Error ? e.message : 'error'}, {status: 409}); }
     }
     if (url.pathname === '/__sim/reset') { rczSim.calls.length = 0; stripeSim.calls.length = 0; return Response.json({ok: true}); }
+    if (url.pathname === '/__sim/stripe-event' && STRIPE_MODE === 'real') return new Response('real Stripe TEST mode: pay on the Stripe page (test card), the Stripe CLI delivers the webhook', {status: 409});
     if (url.pathname === '/__sim/stripe-event') {
       // Customer pays (or the session expires); deliver the signed event to the real stripe-webhook handler.
       const session = body.expire ? simExpireSession(body.session_id) : simPaySession(body.session_id);

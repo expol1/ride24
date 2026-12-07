@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {webcrypto} from 'node:crypto';
 import {
-  RCZ_PARTNER_ID, rczEnvironment, assertRczIdentity, rczEnabled, rczSalesOpen, rczFulfillmentAllowed, rczTestCheckoutAllowed, rczTestDeployment,
+  RCZ_PARTNER_ID, rczEnvironment, assertRczIdentity, rczEnabled, rczSalesOpen, rczFulfillmentAllowed, rczTestCheckoutAllowed, rczTestDeployment, rczOffersVisible,
   assertRczPreparedEnvironment, rczPartnerReference, rczReferenceEnvironment,
 } from '../supabase/functions/_shared/rentacarzone-environment.mjs';
 import {rczClient, rczRateLimiter, RczError} from '../supabase/functions/_shared/rentacarzone-client.mjs';
@@ -57,6 +57,21 @@ test('kill switch: only this partner, off by default, closes sales at once', () 
   assert.equal(rczSalesOpen({api_enabled: false, active: true}, on), false, 'database sales flag still required');
   assert.equal(rczSalesOpen({api_enabled: true, active: true}, envOf({})), false, 'switch off closes sales');
   assert.equal(rczSalesOpen({api_enabled: true, active: false}, on), false);
+});
+
+test('offer visibility: TEST offers never on the production project; LIVE offers unaffected', () => {
+  const test = rczEnvironment(creds('test'), envOf({RENTACARZONE_API_TEST_KEY: TEST_KEY}));
+  const live = rczEnvironment(creds('live'), envOf({RENTACARZONE_API_LIVE_KEY: LIVE_KEY}));
+  const prod = {SUPABASE_URL: 'https://zwyerdeuvyzgkgwglowr.supabase.co'};
+  assert.equal(rczOffersVisible(test, envOf(prod)), false, 'production');
+  assert.equal(rczOffersVisible(test, envOf({...prod, RIDE24_DEPLOYMENT_ENVIRONMENT: 'test'})), false, 'production even when marked test');
+  assert.equal(rczOffersVisible(test, envOf({})), false, 'unknown deployment');
+  assert.equal(rczOffersVisible(test, envOf({SUPABASE_URL: 'http://127.0.0.1:54321'})), true, 'local stack');
+  assert.equal(rczOffersVisible(test, envOf({SUPABASE_URL: 'https://abcdefghijklmnopqrst.supabase.co'})), false, 'hosted, not declared test');
+  assert.equal(rczOffersVisible(test, envOf({SUPABASE_URL: 'https://abcdefghijklmnopqrst.supabase.co', RIDE24_DEPLOYMENT_ENVIRONMENT: 'test'})), true);
+  assert.equal(rczOffersVisible(live, envOf(prod)), true, 'LIVE offers on production');
+  assert.equal(rczOffersVisible({...test, name: 'live'}, envOf(prod)), false, 'mixed environment object');
+  assert.equal(rczOffersVisible(null, envOf(prod)), false);
 });
 
 test('paid fulfilment gates: TEST needs every TEST gate, LIVE needs approval + Stripe LIVE', () => {
@@ -414,6 +429,10 @@ test('wiring: Rent a Car Zone branches are guarded by its own partner id; other 
   for (const fn of ['testProviderConnection', 'fetchProviderLocations', 'fetchProviderGroups', 'searchProvider', 'getProviderBookingStatus', 'cancelProviderBooking'])
     assert.match(adapters.slice(adapters.indexOf('export async function ' + fn)), /^[\s\S]{0,700}credentials\.partner_id === RCZ_ID/, fn);
   assert.match(adapters, /if \(!rczEnabled\(env\)\) return \[\];/);
+  // TEST offers are hidden on production before any supplier search, and options refuse them.
+  const visible = adapters.indexOf('if (!rczOffersVisible(environment, env)) return [];');
+  assert.ok(visible > 0 && visible < adapters.indexOf('payload = (await api.offers(query)).data'), 'search visibility gate');
+  assert.match(read('booking-options/index.ts'), /if\(!rczOffersVisible\(environment,env\)\) throw/);
   assert.match(read('_shared/partner-api.ts'), /normalizedPartnerId === "7fe075ea-60b1-44af-8f83-a18cd269e445"/);
   const fulfil = read('_shared/api-provider-fulfillment.ts');
   assert.match(fulfil, /if\(partnerId===RCZ_ID\) return rczPaymentPossible\(\);/);

@@ -96,6 +96,14 @@ export function rczTestCheckoutAllowed(environment, env = defaultEnv) {
     /^sk_test_/.test(env('STRIPE_SECRET_KEY') || '') && rczTestDeployment(env);
 }
 
+// Customer-visible offers (search, options). TEST offers are shown only where a
+// TEST checkout could exist (local or explicit test deployment), so the
+// production site never lists TEST cars, even with every sales flag on.
+export function rczOffersVisible(environment, env = defaultEnv) {
+  if (environment?.name === 'live' && environment.provider === LIVE.provider) return true;
+  return environment?.name === 'test' && environment.provider === TEST.provider && rczTestDeployment(env);
+}
+
 // Paid fulfilment (supplier booking after the Ride24 fee is paid).
 // TEST: all TEST checkout conditions above, so a test key can never be
 // reached from a real payment. LIVE: explicit operator approval and a Stripe

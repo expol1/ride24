@@ -78,16 +78,63 @@ Opcjonalnie do prawdziwego Stripe TEST: `winget install Stripe.StripeCLI` + `str
 scenariuszu – pojedyncze odpowiedzi RCZ: warunki z umowy w ofertach (API TEST zwraca `deposit/insurance = null`), status
 `confirmed`, `sold_out`, utracona odpowiedź, zmiana ceny. Kod Ride24, baza, RPC, triggery i API TEST RCZ są prawdziwe.
 
-## Wdrożenie (dopiero po zgodzie właściciela)
+### Prawdziwy Stripe TEST (lokalnie, bez klucza produkcyjnego)
 
-1. Merge gałęzi po review.
-2. Migracja webhooka (`supabase db push` lub SQL Editor) – osobna zgoda.
-3. Sekrety: `RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_WEBHOOK_SECRET` (bez `RENTACARZONE_ENABLED` = partner nadal wyłączony).
-4. `supabase functions deploy rentacarzone-webhook booking-options create-booking-request create_checkout_session api-booking-dispatch search-api sync-api-locations generate-voucher` (oraz pozostałe funkcje importujące zmienione moduły `_shared`).
-5. Zmiany danych partnera (osobna zgoda): `docs/integrations/rentacarzone/production-config-proposal.sql`
-   (prowizja 15 → 0, `api_settings.rentacarzone_environment`, `partner_api_credentials`; z warunkami wstępnymi i wycofaniem),
-   potem synchronizacja lokalizacji i klas.
-6. Publikacja: `RENTACARZONE_ENABLED=true` + `partners.api_enabled=true` – dopiero gdy API potwierdza warunki i wszystkie testy przejdą.
+Konto Stripe właściciela w trybie testowym: bez prawdziwych pieniędzy, produkcyjny klucz `sk_live_` i produkcyjne
+webhooki Stripe pozostają nietknięte. Klucz testowy tylko w lokalnym pliku poza repo.
+
+1. `winget install Stripe.StripeCLI`, `stripe login` (tryb testowy).
+2. `stripe listen --forward-to http://127.0.0.1:54399/functions/v1/stripe-webhook` – wypisuje lokalny `whsec_…` (ważny tylko dla tej sesji).
+3. Host w trybie `RIDE24_LOCAL_STRIPE=real` z `STRIPE_SECRET_KEY=sk_test_…` (konto właściciela), `STRIPE_WEBHOOK_SECRET=<whsec z kroku 2>` i
+   `--import-map tests/rentacarzone-local/import-map-real-stripe.json`. Host odmawia startu z kluczem LIVE, z placeholderem symulatora,
+   bez `whsec_` lub z niewłaściwą mapą importów; w trybie real ruch wychodzący dopuszcza dodatkowo tylko `api.stripe.com`.
+4. Płatność na stronie Stripe kartą testową `4242 4242 4242 4242`; po płatności Stripe przekierowuje na `ride24.pl/klient.html?payment=success`
+   (strona produkcyjna tylko się wyświetli, lokalnej rezerwacji tam nie ma – to oczekiwane). Webhook dostarcza Stripe CLI.
+5. Zwrot: automatyczny przy odmowie partnera; widoczny w panelu Stripe (tryb testowy).
+
+## Lista wdrożenia (dopiero po zgodzie właściciela)
+
+Pliki produkcyjne w PR: 15 plików w `supabase/functions/**` (6 nowych modułów RCZ, nowa funkcja `rentacarzone-webhook`, 8 zmienionych wspólnych plików), migracja, `supabase/config.toml`, `assets/helper/bookingExtras.js`,
+`klient.html`. Frontend (`bookingExtras.js`, `klient.html`) publikuje Cloudflare Pages **automatycznie po merge do `main`**;
+zmiany UI działają tylko dla odpowiedzi z `quote.rentacarzone`.
+
+Funkcje Edge, które zawierają zmienione moduły (każda funkcja ma własną kopię `_shared`):
+
+- **wymagane dla RCZ (11):** `rentacarzone-webhook`, `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`,
+  `stripe-webhook`, `api-booking-dispatch`, `api-booking-status-sync`, `client-cancel-booking`, `generate-voucher`, `api-partner-admin`
+  (synchronizacja lokalizacji i klas; `sync-api-locations` jest wycofana i przekierowuje do `api-partner-admin`);
+- **niewymagane (9) – nie wdrażać razem z RCZ:** `admin-create-partner`, `arvent-admin-confirm`, `avia-live-quote-audit`,
+  `avia-one-time-catalog-sync`, `caravel-admin`, `caravel-booking-request`, `caravel-production-webhook`, `renteon-aggregator-demo`,
+  `renteon-demo-booking-acceptance`. Bundlują zmienione moduły, ale nie obsługują RCZ; pozostawienie obecnych wersji zmniejsza ryzyko.
+
+Kolejność:
+1. Etap W (osobna zgoda): webhook i migracja – patrz niżej. Może być wykonany przed merge.
+2. Merge PR po review (uruchamia Cloudflare Pages dla frontendu).
+3. Sekrety: `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED` = partner nadal wyłączony).
+4. `supabase functions deploy <11 funkcji z listy wymaganych>` z `main`.
+5. Zmiany danych partnera (osobna zgoda, czeka na decyzję): `production-config-proposal.sql`; potem synchronizacja lokalizacji i klas.
+6. Publikacja: `RENTACARZONE_ENABLED=true` + `partners.api_enabled=true` + środowisko `live` z kluczem LIVE – dopiero gdy API
+   potwierdza warunki i wszystkie testy przejdą. Oferty TEST nigdy nie są pokazywane na projekcie produkcyjnym (`rczOffersVisible`).
+
+## Etap W: webhook i migracja (osobna zgoda, niezależny od reszty)
+
+Dotyczy wyłącznie nowych obiektów; żadna istniejąca funkcja, tabela ani partner się nie zmienia.
+
+0. Stan produkcji sprawdzony (7.12.2026, tylko odczyt): brak schematu `rentacarzone` i funkcji `rentacarzone_record_webhook`,
+   ostatnia migracja `20261205092640`, partner `api_enabled=false`, 0 klas, 0 rezerwacji.
+1. **Migracja – nie używać `supabase db push`.** Historia migracji w repo i na produkcji jest rozbieżna (65 plików repo nie ma w historii
+   produkcji, 84 wpisów produkcji nie ma w repo), więc `db push` próbowałby ponownie wykonać stare migracje. Zastosować tylko plik
+   `supabase/migrations/20261207120000_rentacarzone_webhook_inbox.sql` w SQL Editor (lub jako pojedynczą migrację o tej nazwie).
+   Sprawdzenie: `select has_table_privilege('anon','rentacarzone.delivery','select')` → `false`; schemat i funkcja istnieją.
+2. Sekret `RENTACARZONE_WEBHOOK_SECRET` (`whsec_…` od partnera, przekazany bezpiecznym kanałem). Bez sekretu funkcja odpowiada 401 (fail closed).
+3. `supabase functions deploy rentacarzone-webhook --no-verify-jwt` (funkcja importuje tylko `_shared/rentacarzone-webhook.mjs`).
+4. Test bez partnera: `GET` → 405, `POST` bez podpisu → 401 (nic nie jest zapisywane).
+5. Partner rejestruje adres `https://zwyerdeuvyzgkgwglowr.supabase.co/functions/v1/rentacarzone-webhook` i wysyła `ping`;
+   sprawdzenie: `select disposition from rentacarzone.delivery order by received_at desc limit 1` → `ping`.
+6. Do czasu publikacji webhook tylko zapisuje zdarzenia; budzi przepływ płatności wyłącznie dla istniejących rezerwacji Ride24 tego partnera (obecnie 0).
+
+Wycofanie etapu W: `supabase functions delete rentacarzone-webhook`, usunięcie sekretu, w razie potrzeby
+`drop function public.rentacarzone_record_webhook(text,text,text,text,text,text,text,timestamptz); drop schema rentacarzone cascade;`.
 
 ## Wycofanie
 

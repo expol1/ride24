@@ -1130,6 +1130,9 @@ export async function searchProvider(
     // Per-partner kill switch: no supplier call at all while it is off.
     if (!rczEnabled(env)) return [];
     const { api, environment } = await rczBinding(credentials);
+    const { rczOffersVisible } = await import("./rentacarzone-environment.mjs");
+    // TEST offers are never listed on the production project.
+    if (!rczOffersVisible(environment, env)) return [];
     const { rczGroups, rczSearchQuery } = await import("./rentacarzone-catalog.mjs");
     const query = rczSearchQuery(input);
     let payload: unknown;
