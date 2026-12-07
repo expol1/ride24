@@ -146,6 +146,8 @@ Kolejność:
 
 ## Etap W: webhook i migracja (osobna zgoda, niezależny od reszty)
 
+Dokument do akceptacji z dokładnymi krokami, zapytaniami kontrolnymi i wycofaniem: [`stage-w.md`](stage-w.md).
+
 Dotyczy wyłącznie nowych obiektów; żadna istniejąca funkcja, tabela ani partner się nie zmienia.
 
 0. Stan produkcji sprawdzony (7.12.2026, tylko odczyt): brak schematu `rentacarzone` i funkcji `rentacarzone_record_webhook`,

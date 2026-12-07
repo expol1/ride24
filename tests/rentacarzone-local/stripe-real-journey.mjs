@@ -17,6 +17,9 @@ const [mode, flag] = process.argv.slice(2);
 const SIMULATE = flag === '--simulate-payment';
 const HOST = process.env.LOCAL_HOST, ANON = process.env.LOCAL_ANON_KEY, DB = process.env.LOCAL_DB_CONTAINER, INTERNAL = process.env.RIDE24_INTERNAL_SECRET;
 if (!['confirm', 'refund', 'deadline'].includes(mode)) throw Error('mode: confirm | refund | deadline');
+// The automatic pending deadline (cancellation + refund) runs with real Stripe only after the owner's separate consent.
+if (mode === 'deadline' && !SIMULATE && !process.argv.includes('--pending-deadline-consent'))
+  throw Error('deadline mode with real Stripe needs the owner consent: --pending-deadline-consent');
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(HOST ?? '') || !ANON || !/^supabase_db_[a-z0-9-]+$/.test(DB ?? '') || !INTERNAL) throw Error('local settings required');
 const RCZ = '7fe075ea-60b1-44af-8f83-a18cd269e445';
 const sql = q => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-v', 'ON_ERROR_STOP=1'], {input: q, encoding: 'utf8'}).trim();

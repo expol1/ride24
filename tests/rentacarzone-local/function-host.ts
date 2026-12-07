@@ -23,6 +23,18 @@ if (HOST.hostname !== '127.0.0.1' || UPSTREAM.hostname !== '127.0.0.1' || HOST.p
 for (const [k, v] of Object.entries(Deno.env.toObject())) if (v.includes(PROD_REF)) throw Error('LOCAL_ONLY: production reference in ' + k);
 if (!/^sk_test_/.test(env('STRIPE_SECRET_KEY'))) throw Error('LOCAL_ONLY: Stripe TEST key (or simulator placeholder) required');
 if (env('RENTACARZONE_API_LIVE_KEY')) throw Error('LOCAL_ONLY: no LIVE key in the local host');
+// Defence in depth: no secret value ever reaches the host's own logs, whatever a handler prints.
+const SECRET_VALUES = ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'RENTACARZONE_API_TEST_KEY', 'RENTACARZONE_WEBHOOK_SECRET',
+  'RIDE24_INTERNAL_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'].map(env).filter(v => v.length >= 8);
+const redact = (x: unknown) => {
+  let text = typeof x === 'string' ? x : x instanceof Error ? (x.stack ?? x.message) : (() => { try { return JSON.stringify(x); } catch { return String(x); } })();
+  for (const v of SECRET_VALUES) text = text.split(v).join('[redacted]');
+  return text;
+};
+for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+  const original = console[level].bind(console);
+  console[level] = (...args: unknown[]) => original(...args.map(redact));
+}
 // Stripe mode. "simulator" (default): import-map.json swaps the Stripe SDK for stripe-simulator.ts.
 // "real": the owner's Stripe TEST account (import-map-real-stripe.json, Stripe CLI forwards webhooks).
 // Never a LIVE or restricted key; the simulator placeholder is refused in real mode and the
@@ -34,6 +46,9 @@ if (STRIPE_MODE === 'real') {
     throw Error('LOCAL_ONLY: real mode needs the owner\'s Stripe TEST secret key (sk_test_...)');
   if (!/^whsec_[A-Za-z0-9]{16,}$/.test(env('STRIPE_WEBHOOK_SECRET'))) throw Error('LOCAL_ONLY: real mode needs the Stripe CLI signing secret (whsec_...)');
   if (!stripeSdk.includes('stripe-real')) throw Error('LOCAL_ONLY: real mode must run with import-map-real-stripe.json');
+  // The automatic "pending" deadline (cancel + refund) is never active in a real Stripe TEST run without separate consent.
+  if (env('RENTACARZONE_PENDING_DEADLINE_HOURS') && env('RIDE24_LOCAL_PENDING_DEADLINE_CONSENT') !== 'true')
+    throw Error('LOCAL_ONLY: pending deadline needs separate consent in real Stripe mode');
 } else if (STRIPE_MODE !== 'simulator' || !stripeSdk.includes('stripe-simulator')) {
   throw Error('LOCAL_ONLY: simulator mode must run with import-map.json');
 }

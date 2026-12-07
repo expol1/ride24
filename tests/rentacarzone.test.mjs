@@ -739,3 +739,31 @@ test('free additional driver: prepare sends it; booking path stores it server-si
   assert.match(ui, /quote\.rentacarzone\?\.additional_driver\?\.allowed && quote\.rentacarzone\.additional_driver\.price_cents === 0/);
   assert.doesNotMatch(ui, /localStorage[^\n]*rczSecond|rczSecond[^\n]*localStorage/, 'never stored in the browser');
 });
+
+test('webhook: HMAC on the raw body is verified before any JSON parsing and before any database work', async () => {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const garbage = new TextEncoder().encode('{not json');
+  const goodSig = 'sha256=' + await rczSignature(SECRET, ts, garbage);
+  const headers = sig => new Headers({'X-Rcz-Timestamp': ts, 'X-Rcz-Signature': sig, 'X-Rcz-Event': 'ping', 'X-Rcz-Delivery': 'abcdefgh12'});
+  const ok = await signed(event());
+  const tampered = new Uint8Array([...ok.raw.slice(0, -1), 32]);
+  const parse = JSON.parse; const seen = [];
+  JSON.parse = (text, ...rest) => { seen.push(String(text).slice(0, 20)); return parse(text, ...rest); };
+  let afterRefusals;
+  try {
+    await assert.rejects(verifyRczWebhook(SECRET, headers('sha256=' + '0'.repeat(64)), garbage), e => e.code === 'INVALID_SIGNATURE' && e.status === 401);
+    await assert.rejects(verifyRczWebhook(SECRET, ok.headers, tampered), e => e.code === 'INVALID_SIGNATURE');
+    afterRefusals = seen.filter(t => t.startsWith('{not json') || t.startsWith('{"id"')).length;
+    await assert.rejects(verifyRczWebhook(SECRET, headers(goodSig), garbage), e => e.code === 'INVALID_JSON', 'parsed only after a valid signature');
+  } finally { JSON.parse = parse; }
+  assert.equal(afterRefusals, 0, 'an unsigned or tampered body is never parsed');
+  assert.equal(seen.filter(t => t.startsWith('{not json')).length, 1, 'the signed body is parsed once');
+  // The function: raw bytes read, verified, and only then the database client and RPC.
+  const src = readFileSync(new URL('../supabase/functions/rentacarzone-webhook/index.ts', import.meta.url), 'utf8');
+  const verifyAt = src.indexOf('await verifyRczWebhook(');
+  assert.ok(verifyAt > 0 && verifyAt < src.indexOf('createClient(') && verifyAt < src.indexOf('.rpc('));
+  assert.doesNotMatch(src, /req\.json\(|req\.text\(|JSON\.parse/, 'body read only as raw bytes');
+  const handler = src.slice(src.indexOf('Deno.serve('), verifyAt);
+  assert.ok(handler.length > 0);
+  assert.doesNotMatch(handler, /createClient\(|\.rpc\(|wake\(|fetch\(/, 'no database or network call before the signature check');
+});
