@@ -81,7 +81,7 @@ test('offer visibility: TEST offers never on the production project; LIVE offers
   assert.equal(rczOffersVisible(null, envOf(prod)), false);
 });
 
-test('paid fulfilment gates: TEST needs every TEST gate, LIVE needs approval + Stripe LIVE', () => {
+test('paid fulfilment gates: TEST needs every TEST gate, LIVE needs approval + Stripe LIVE + public sales or controlled owner', () => {
   const t = {name: 'test', provider: 'rentacarzone_test', token: 'rcz_test_' + 'a'.repeat(32)}, l = {name: 'live'};
   const ok = {RENTACARZONE_ENABLED: 'true', RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x', SUPABASE_URL: 'http://kong:8000'};
   assert.equal(rczFulfillmentAllowed(t, envOf(ok)), true, 'all TEST gates on a local stack');
@@ -108,7 +108,10 @@ test('paid fulfilment gates: TEST needs every TEST gate, LIVE needs approval + S
   assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), false, 'master switch');
   assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), false);
   assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), false);
-  assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), true);
+  assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), false,
+    'unpublished LIVE without the controlled owner');
+  assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_live_x',
+    RENTACARZONE_LIVE_PUBLIC_SALES: 'true'})), true, 'published LIVE');
 });
 
 test('references: unique per booking, environment-bound, switch protection', () => {
@@ -450,7 +453,9 @@ test('wiring: Rent a Car Zone branches are guarded by its own partner id; other 
   const fulfil = read('_shared/api-provider-fulfillment.ts');
   assert.match(fulfil, /if\(partnerId===RCZ_ID\) return rczPaymentPossible\(\);/);
   assert.match(read('create_checkout_session/index.ts'), /q\?\.raw_response\?\.rentacarzone\?\.environment==='live'/);
-  assert.match(read('booking-options/index.ts'), /rczSalesOpen\(sales,env\)/);
+  // Public sales decision moved into rczEntryAllowed (public sales first, then the controlled owner).
+  assert.match(read('booking-options/index.ts'), /rczEntryAllowed\(admin,sales,user\.id,env\)/);
+  assert.match(read('_shared/rentacarzone-controlled-access.mjs'), /if \(rczSalesOpen\(partnerRow, env\)\) return true;/);
   assert.match(read('create-booking-request/index.ts'), /rentACarZoneClosed/);
   // Stripe checkout accepts a LIVE Rent a Car Zone quote with a snapshot; a TEST quote
   // only when rczTestCheckout (every TEST gate) is true; never a mixed or foreign quote.
@@ -766,4 +771,15 @@ test('webhook: HMAC on the raw body is verified before any JSON parsing and befo
   const handler = src.slice(src.indexOf('Deno.serve('), verifyAt);
   assert.ok(handler.length > 0);
   assert.doesNotMatch(handler, /createClient\(|\.rpc\(|wake\(|fetch\(/, 'no database or network call before the signature check');
+});
+
+test('admin activation: Rent a Car Zone cannot be published without LIVE, certification and every approval', () => {
+  const src = readFileSync(new URL('../supabase/functions/api-partner-admin/index.ts', import.meta.url), 'utf8');
+  const start = src.indexOf('async function activatePartner(');
+  const gate = src.slice(start, src.indexOf('if (partner.api_provider === "kayfleet")', start));
+  assert.match(gate, /partner\.id === "7fe075ea-60b1-44af-8f83-a18cd269e445"/);
+  for (const rule of [/environmentName !== "live"/, /rentacarzone_certified === true/, /!rczEnabled\(\)/,
+    /RENTACARZONE_LIVE_FULFILLMENT_APPROVED"\) !== "true"/, /RENTACARZONE_LIVE_PUBLIC_SALES"\) !== "true"/, /sk_live_/, /throw new Error\("Rent a Car Zone: aktywacja/])
+    assert.match(gate, rule);
+  assert.ok(src.indexOf('await activatePartner(admin, partner)') > 0);
 });

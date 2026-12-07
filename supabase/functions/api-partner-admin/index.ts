@@ -974,6 +974,22 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
       throw new Error("Premtimi: aktywacja wymaga zatwierdzonych bramek LIVE i Stripe");
     }
   }
+  if (partner.id === "7fe075ea-60b1-44af-8f83-a18cd269e445") {
+    // Rent a Car Zone: public launch only in LIVE, after the controlled LIVE booking
+    // (payment, confirmation, voucher, cancellation, refund) was verified and marked
+    // rentacarzone_certified=true by the owner, with every RCZ switch approved.
+    const { rczEnvironment, rczEnabled } = await import("../_shared/rentacarzone-environment.mjs");
+    const credentials = await loadPartnerCredentials(admin, partner.id);
+    let environmentName = "";
+    try { environmentName = rczEnvironment(credentials).name; } catch { environmentName = ""; }
+    const certified = isRecord(partner.api_settings) && partner.api_settings.rentacarzone_certified === true;
+    if (environmentName !== "live" || !certified || !rczEnabled()
+      || Deno.env.get("RENTACARZONE_LIVE_FULFILLMENT_APPROVED") !== "true"
+      || Deno.env.get("RENTACARZONE_LIVE_PUBLIC_SALES") !== "true"
+      || !/^sk_live_/.test(Deno.env.get("STRIPE_SECRET_KEY") || "")) {
+      throw new Error("Rent a Car Zone: aktywacja wymaga środowiska LIVE, certyfikacji kontrolowanej rezerwacji i zatwierdzonych bramek");
+    }
+  }
   if (partner.api_provider === "kayfleet") {
     const certified = isRecord(partner.api_settings) && partner.api_settings.kayfleet_certified === true;
     const approved = Deno.env.get("KAYFLEET_STRIPE_FIRST_APPROVED") === "true";

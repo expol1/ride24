@@ -1248,14 +1248,22 @@ serve(async (req) => {
         const { premtimiControlledAccess } = await import("../_shared/premtimi-controlled-access.mjs");
         premtimiControlled = (await premtimiControlledAccess(admin, user.id)).canBook === true;
       }
-      // Rent a Car Zone: its own per-partner switch on top of the sales flag.
+      // Rent a Car Zone: its own per-partner switch on top of the sales flag; with
+      // public sales closed only the controlled owner admin in LIVE (off by default).
       let rentACarZoneClosed = false;
+      let rentACarZoneControlled = false;
       if (isRentACarZoneBooking) {
         const { rczSalesOpen } = await import("../_shared/rentacarzone-environment.mjs");
-        rentACarZoneClosed = !rczSalesOpen(car.partner, (k: string) => Deno.env.get(k));
+        const env = (k: string) => Deno.env.get(k);
+        if (!rczSalesOpen(car.partner, env)) {
+          const { rczEntryAllowed } = await import("../_shared/rentacarzone-controlled-access.mjs");
+          rentACarZoneControlled = await rczEntryAllowed(admin, car.partner, user.id, env);
+          rentACarZoneClosed = !rentACarZoneControlled;
+        }
       }
       if (
-        (car.partner.api_enabled !== true && !premtimiControlled)
+        // Premtimi expression unchanged; Rent a Car Zone controlled owner added separately.
+        ((car.partner.api_enabled !== true && !premtimiControlled) && !rentACarZoneControlled)
         || rentACarZoneClosed
         || !isUuid(body.api_quote_id)
       ) {

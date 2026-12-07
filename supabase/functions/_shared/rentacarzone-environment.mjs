@@ -108,13 +108,28 @@ export function rczOffersVisible(environment, env = defaultEnv) {
 // TEST: all TEST checkout conditions above, so a test key can never be
 // reached from a real payment. LIVE: explicit operator approval and a Stripe
 // LIVE key.
-export function rczFulfillmentAllowed(environment, env = defaultEnv) {
+// LIVE: operator approval + Stripe LIVE and either public LIVE sales
+// (RENTACARZONE_LIVE_PUBLIC_SALES, set only at publication) or, while public
+// sales are closed, a booking of the server-named controlled owner account.
+export function rczFulfillmentAllowed(environment, env = defaultEnv, payer = null) {
   if (!rczEnabled(env)) return false;
   const stripe = env('STRIPE_SECRET_KEY') || '';
   if (environment?.name === 'test') return rczTestCheckoutAllowed(environment, env);
-  if (environment?.name === 'live')
-    return env('RENTACARZONE_LIVE_FULFILLMENT_APPROVED') === 'true' && /^sk_live_/.test(stripe);
+  if (environment?.name === 'live') {
+    if (env('RENTACARZONE_LIVE_FULFILLMENT_APPROVED') !== 'true' || !/^sk_live_/.test(stripe)) return false;
+    if (env('RENTACARZONE_LIVE_PUBLIC_SALES') === 'true') return true;
+    return rczControlledPayer(payer, env);
+  }
   return false;
+}
+
+// While public sales are closed only the server-named owner account may pay.
+// Switching the controlled mode off stops new entries (search, options,
+// booking, checkout); an already paid controlled booking still completes.
+export function rczControlledPayer(booking, env = defaultEnv) {
+  const owner = String(env('RENTACARZONE_CONTROLLED_USER_ID') || '').trim().toLowerCase();
+  const client = String(booking?.client_id ?? booking?.ride24_client_id ?? '').trim().toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(owner) && client === owner;
 }
 
 // A payment workflow prepared in one environment must never be created,

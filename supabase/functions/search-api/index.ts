@@ -1065,6 +1065,28 @@ serve(async (req) => {
       }
     }
 
+    // Rent a Car Zone only: the same controlled mode (own env switches, own owner id,
+    // LIVE only, api_enabled=false). Off by default; nobody else gets these rows.
+    if (Deno.env.get("RENTACARZONE_CONTROLLED_ACCESS_ENABLED") === "true") {
+      const rcz = await import("../_shared/rentacarzone-controlled-access.mjs");
+      if (rcz.rczControlledModeConfigured()) {
+        const { verifiedUserId } = await import("../_shared/premtimi-controlled-access.mjs");
+        const userId = await verifiedUserId(admin, req);
+        if (userId && (await rcz.rczControlledAccess(admin, userId)).canBook) {
+          let controlled = admin.from("partner_locations").select(PARTNER_LOCATION_SELECT)
+            .eq("active", true)
+            .eq("partner_id", "7fe075ea-60b1-44af-8f83-a18cd269e445")
+            .eq("partners.provider_type", "api")
+            .eq("partners.api_enabled", false)
+            .eq("partners.active", true)
+            .eq("partners.account_status", "active");
+          controlled = applyLocationFilter(controlled, pickupCriteria);
+          const { data, error } = await controlled.limit(MAX_LOCATION_ROWS);
+          if (!error) controlledLocations = [...controlledLocations, ...(data || [])];
+        }
+      }
+    }
+
     const locations = ([...controlledLocations, ...(rawLocations || [])] as unknown[])
       .map((row: unknown) => normalizeLocationRow(row))
       .filter((row): row is PartnerLocationRow => Boolean(row));

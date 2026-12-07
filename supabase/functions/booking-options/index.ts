@@ -45,11 +45,13 @@ serve(async(req: Request)=>{
       }
     }
     if (partner.provider_type === 'api' && car.partner_id === '7fe075ea-60b1-44af-8f83-a18cd269e445') {
-      // Rent a Car Zone: its own switch plus the public sales flag.
+      // Rent a Car Zone: its own switch plus the public sales flag, or (public sales
+      // closed) the server-named owner admin in LIVE (controlled mode, off by default).
       const env=(k:string)=>Deno.env.get(k);
-      const {rczSalesOpen,rczOffersVisible}=await import('../_shared/rentacarzone-environment.mjs');
+      const {rczOffersVisible}=await import('../_shared/rentacarzone-environment.mjs');
+      const {rczEntryAllowed}=await import('../_shared/rentacarzone-controlled-access.mjs');
       const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled,active').eq('id',car.partner_id).maybeSingle();
-      if(salesError||!rczSalesOpen(sales,env)) throw new Error('Wybrana grupa nie jest dostępna');
+      if(salesError||!sales||!(await rczEntryAllowed(admin,sales,user.id,env))) throw new Error('Wybrana grupa nie jest dostępna');
       const {loadPartnerCredentials}=await import('../_shared/partner-api.ts');
       const {clientFor}=await import('../_shared/rentacarzone-fulfillment.mjs');
       const {rentacarzoneOptions}=await import('../_shared/rentacarzone-options.mjs');

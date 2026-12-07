@@ -54,14 +54,15 @@ function rczPaymentPossible() {
    (env('RENTACARZONE_TEST_CHECKOUT_ENABLED')==='true'&&/^sk_test_/.test(stripe)&&rczTestHost())
    ||(env('RENTACARZONE_LIVE_FULFILLMENT_APPROVED')==='true'&&/^sk_live_/.test(stripe)));
 }
-async function rczOperations(credentials:any,prepared?:any,{forWrite=true}:{forWrite?:boolean}={}) {
+async function rczOperations(credentials:any,prepared?:any,{forWrite=true,payer=null}:{forWrite?:boolean,payer?:any}={}) {
  const ops=await import('./rentacarzone-fulfillment.mjs');
  const gates=await import('./rentacarzone-environment.mjs');
  const {api,environment}=ops.clientFor(credentials,env);
  if(prepared) gates.assertRczPreparedEnvironment(prepared,environment);
  // Writes need the per-partner switch and the environment's payment gate.
  // Reads of in-flight bookings continue after a switch-off.
- if(forWrite && !gates.rczFulfillmentAllowed(environment,env)) fail('ADAPTER_NOT_READY');
+ // LIVE while unpublished: only the controlled owner's booking (payer).
+ if(forWrite && !gates.rczFulfillmentAllowed(environment,env,payer)) fail('ADAPTER_NOT_READY');
  return {api,ops,environment};
 }
 export function hasPaidFulfillmentAdapter(provider:unknown,partnerId?:unknown) {
@@ -88,7 +89,7 @@ function servicesContract(model:any) {
 }
 export async function revalidatePaidProvider(credentials:any,booking:any,quote:any) {
  if(booking.partner_id===RCZ_ID) {
-   const {api,ops,environment}=await rczOperations(credentials);
+   const {api,ops,environment}=await rczOperations(credentials,undefined,{payer:booking});
    try {return await ops.prepareRcz(api,booking,quote,environment,env);}
    catch(e) {
      if(e instanceof Error && ['ACCEPTED_QUOTE_MISMATCH','CANCELLED_BEFORE_DISPATCH','RCZ_PRICE_CHANGED','RCZ_PROVIDER_UNAVAILABLE',
@@ -277,7 +278,7 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
 }
 export async function createPaidProvider(credentials:any,input:any) {
  if(RCZ_PROVIDERS.includes(input?.provider)) {
-   const {api,ops}=await rczOperations(credentials,input);
+   const {api,ops}=await rczOperations(credentials,input,{payer:input});
    return await ops.createRcz(api,input,env);
  }
  if(PREMTIMI_PROVIDERS.includes(input?.provider)) {

@@ -105,9 +105,11 @@ serve(async (req) => {
       if(rentACarZone) {
         // Own per-partner switch + public sales flag, then a fresh supplier
         // quote must still equal the accepted total before any Stripe session.
-        const {rczSalesOpen,rczTestCheckoutAllowed,rczEnvironment}=await import('../_shared/rentacarzone-environment.mjs');
+        // Public sales closed: only the controlled owner admin in LIVE (off by default).
+        const {rczTestCheckoutAllowed,rczEnvironment}=await import('../_shared/rentacarzone-environment.mjs');
+        const {rczEntryAllowed}=await import('../_shared/rentacarzone-controlled-access.mjs');
         const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled,active').eq('id',booking.partner_id).maybeSingle();
-        if(salesError||!rczSalesOpen(sales,(k:string)=>Deno.env.get(k)))
+        if(salesError||!sales||!(await rczEntryAllowed(admin,sales,user.id,(k:string)=>Deno.env.get(k))))
           return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
         const {data:cart,error:cartError}=await admin.from('bookings')
           .select('*,partners!bookings_partner_id_fkey(api_provider,rental_terms_url,rental_rules_url)')
