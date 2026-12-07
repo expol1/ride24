@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {webcrypto} from 'node:crypto';
 import {
-  RCZ_PARTNER_ID, rczEnvironment, assertRczIdentity, rczEnabled, rczSalesOpen, rczFulfillmentAllowed,
+  RCZ_PARTNER_ID, rczEnvironment, assertRczIdentity, rczEnabled, rczSalesOpen, rczFulfillmentAllowed, rczTestCheckoutAllowed, rczTestDeployment,
   assertRczPreparedEnvironment, rczPartnerReference, rczReferenceEnvironment,
 } from '../supabase/functions/_shared/rentacarzone-environment.mjs';
 import {rczClient, rczRateLimiter, RczError} from '../supabase/functions/_shared/rentacarzone-client.mjs';
@@ -59,10 +59,30 @@ test('kill switch: only this partner, off by default, closes sales at once', () 
   assert.equal(rczSalesOpen({api_enabled: true, active: false}, on), false);
 });
 
-test('paid fulfilment gates: TEST needs Stripe TEST, LIVE needs approval + Stripe LIVE', () => {
-  const t = {name: 'test'}, l = {name: 'live'};
-  assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), false);
-  assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), true);
+test('paid fulfilment gates: TEST needs every TEST gate, LIVE needs approval + Stripe LIVE', () => {
+  const t = {name: 'test', provider: 'rentacarzone_test', token: 'rcz_test_' + 'a'.repeat(32)}, l = {name: 'live'};
+  const ok = {RENTACARZONE_ENABLED: 'true', RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x', SUPABASE_URL: 'http://kong:8000'};
+  assert.equal(rczFulfillmentAllowed(t, envOf(ok)), true, 'all TEST gates on a local stack');
+  assert.equal(rczTestCheckoutAllowed(t, envOf(ok)), true);
+  for (const host of ['http://127.0.0.1:54321', 'http://localhost:54321', 'http://host.docker.internal:54321'])
+    assert.equal(rczTestCheckoutAllowed(t, envOf({...ok, SUPABASE_URL: host})), true, host);
+  // Each gate alone blocks; defaults (absent values) block.
+  for (const [k, v] of [['RENTACARZONE_ENABLED', undefined], ['RENTACARZONE_ENABLED', 'TRUE'], ['RENTACARZONE_TEST_CHECKOUT_ENABLED', undefined],
+    ['RENTACARZONE_TEST_CHECKOUT_ENABLED', '1'], ['STRIPE_SECRET_KEY', 'sk_live_x'], ['STRIPE_SECRET_KEY', undefined], ['SUPABASE_URL', undefined],
+    ['SUPABASE_URL', 'not a url']])
+    assert.equal(rczTestCheckoutAllowed(t, envOf({...ok, [k]: v})), false, `${k}=${v}`);
+  assert.equal(rczTestCheckoutAllowed({...t, token: 'rcz_live_' + 'a'.repeat(32)}, envOf(ok)), false, 'LIVE supplier key');
+  assert.equal(rczTestCheckoutAllowed({...t, name: 'live'}, envOf(ok)), false, 'LIVE supplier environment');
+  assert.equal(rczTestCheckoutAllowed(null, envOf(ok)), false, 'no supplier environment');
+  // Production project: never, even with every flag and an explicit test declaration.
+  const prod = {...ok, SUPABASE_URL: 'https://zwyerdeuvyzgkgwglowr.supabase.co', RIDE24_DEPLOYMENT_ENVIRONMENT: 'test'};
+  assert.equal(rczTestDeployment(envOf(prod)), false);
+  assert.equal(rczTestCheckoutAllowed(t, envOf(prod)), false);
+  assert.equal(rczFulfillmentAllowed(t, envOf(prod)), false);
+  // A hosted project other than production only when explicitly declared test.
+  assert.equal(rczTestDeployment(envOf({SUPABASE_URL: 'https://abcdefghijklmnopqrst.supabase.co'})), false);
+  assert.equal(rczTestDeployment(envOf({SUPABASE_URL: 'https://abcdefghijklmnopqrst.supabase.co', RIDE24_DEPLOYMENT_ENVIRONMENT: 'test'})), true);
+  assert.equal(rczTestDeployment(envOf({SUPABASE_URL: 'https://example.com', RIDE24_DEPLOYMENT_ENVIRONMENT: 'test'})), false);
   assert.equal(rczFulfillmentAllowed(t, envOf({RENTACARZONE_TEST_CHECKOUT_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), false, 'master switch');
   assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_live_x'})), false);
   assert.equal(rczFulfillmentAllowed(l, envOf({RENTACARZONE_ENABLED: 'true', RENTACARZONE_LIVE_FULFILLMENT_APPROVED: 'true', STRIPE_SECRET_KEY: 'sk_test_x'})), false);
@@ -400,17 +420,29 @@ test('wiring: Rent a Car Zone branches are guarded by its own partner id; other 
   assert.match(read('create_checkout_session/index.ts'), /q\?\.raw_response\?\.rentacarzone\?\.environment==='live'/);
   assert.match(read('booking-options/index.ts'), /rczSalesOpen\(sales,env\)/);
   assert.match(read('create-booking-request/index.ts'), /rentACarZoneClosed/);
-  // Production Stripe checkout accepts only a LIVE Rent a Car Zone quote with a snapshot (never TEST).
+  // Stripe checkout accepts a LIVE Rent a Car Zone quote with a snapshot; a TEST quote
+  // only when rczTestCheckout (every TEST gate) is true; never a mixed or foreign quote.
   const checkout = read('create_checkout_session/index.ts');
   const expression = checkout.match(/const acceptedQuote=([\s\S]*?);\s*if\(qe\|\|q\?\.booking_id!==booking\.id\|\|!acceptedQuote\)/)?.[1];
-  const accepts = new Function('booking', 'q', 'premtimi', 'isCaravelBooking', 'return Boolean(' + expression + ')');
+  const accepts = (booking, q, testGate) => new Function('booking', 'q', 'premtimi', 'isCaravelBooking', 'rczTestCheckout',
+    'return Boolean(' + expression + ')')(booking, q, false, () => false, testGate);
   const rcz = {partner_id: '7fe075ea-60b1-44af-8f83-a18cd269e445', partners: {api_provider: 'custom'}};
   const live = {rentacarzone: {environment: 'live'}, provider_quote_data: {provider: 'rentacarzone', environment: 'live'}, ride24_options: {snapshot: {partner_cents: 21819}}};
-  assert.equal(accepts(rcz, {raw_response: live}, false, () => false), true);
+  const testQuote = {rentacarzone: {environment: 'test'}, provider_quote_data: {provider: 'rentacarzone', environment: 'test'}, ride24_options: {snapshot: {partner_cents: 21819}}};
+  assert.equal(accepts(rcz, {raw_response: live}, false), true);
   for (const changed of [{rentacarzone: {environment: 'test'}}, {provider_quote_data: {provider: 'rentacarzone', environment: 'test'}},
     {provider_quote_data: {provider: 'premtimi', environment: 'live'}}, {ride24_options: {}}, {rentacarzone: undefined}])
-    assert.equal(accepts(rcz, {raw_response: {...live, ...changed}}, false, () => false), false);
-  assert.ok(checkout.indexOf("revalidatePaidProvider(await loadPartnerCredentials(admin,cart.partner_id),cart,quote)") < checkout.indexOf('const session = await stripe.checkout.sessions.create('));
+    assert.equal(accepts(rcz, {raw_response: {...live, ...changed}}, false), false);
+  assert.equal(accepts(rcz, {raw_response: testQuote}, false), false, 'TEST quote refused while any TEST gate is off');
+  assert.equal(accepts(rcz, {raw_response: testQuote}, 'true'), false, 'only the boolean result of the gate counts');
+  assert.equal(accepts(rcz, {raw_response: testQuote}, true), true, 'TEST quote with every TEST gate');
+  for (const changed of [{rentacarzone: {environment: 'live'}}, {provider_quote_data: {provider: 'rentacarzone', environment: 'live'}},
+    {provider_quote_data: {provider: 'premtimi', environment: 'test'}}, {ride24_options: {}}])
+    assert.equal(accepts(rcz, {raw_response: {...testQuote, ...changed}}, true), false, JSON.stringify(changed));
+  // The gate is computed from this partner's own credentials, before revalidation and the Stripe session.
+  const gate = checkout.indexOf('rczTestCheckout=rczTestCheckoutAllowed(rczEnvironment(rczCredentials,');
+  assert.ok(checkout.indexOf('let rczTestCheckout=false;') >= 0 && gate > 0 && gate < checkout.indexOf('await revalidatePaidProvider(rczCredentials,cart,quote)'));
+  assert.ok(checkout.indexOf('await revalidatePaidProvider(rczCredentials,cart,quote)') < checkout.indexOf('const session = await stripe.checkout.sessions.create('));
   // The key is never part of the repository.
   for (const p of ['_shared/rentacarzone-environment.mjs', '_shared/rentacarzone-client.mjs', 'rentacarzone-webhook/index.ts'])
     assert.doesNotMatch(read(p), /rcz_(test|live)_[A-Za-z0-9]{16,}/);

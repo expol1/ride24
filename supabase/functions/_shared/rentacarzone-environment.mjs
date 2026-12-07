@@ -68,15 +68,42 @@ export function rczSalesOpen(partnerRow, env = defaultEnv) {
   return rczEnabled(env) && partnerRow?.api_enabled === true && partnerRow?.active !== false;
 }
 
+// The Ride24 production project. A TEST checkout is never possible there,
+// whatever flags or keys are set.
+export const RIDE24_PRODUCTION_REF = 'zwyerdeuvyzgkgwglowr';
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'kong', 'host.docker.internal']);
+
+// True only for a local Supabase stack, or a hosted project that is not
+// production and is explicitly declared a test deployment.
+export function rczTestDeployment(env = defaultEnv) {
+  const raw = String(env('SUPABASE_URL') || '');
+  let url;
+  try { url = new URL(raw); } catch { return false; }
+  if (raw.includes(RIDE24_PRODUCTION_REF)) return false;
+  if (LOCAL_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost')) return true;
+  return env('RIDE24_DEPLOYMENT_ENVIRONMENT') === 'test' && url.protocol === 'https:' && url.hostname.endsWith('.supabase.co');
+}
+
+// TEST checkout: every independent condition must hold, each defaulting to off.
+// 1. Rent a Car Zone only (the caller passes this partner's environment),
+// 2. its own master switch, 3. an explicit TEST checkout flag,
+// 4. a Stripe TEST key, 5. a TEST supplier environment with a rcz_test_ key,
+// 6. a local or explicitly test deployment, never the production project.
+export function rczTestCheckoutAllowed(environment, env = defaultEnv) {
+  return environment?.name === 'test' && environment.provider === TEST.provider &&
+    typeof environment.token === 'string' && TEST.keyPattern.test(environment.token) &&
+    rczEnabled(env) && env('RENTACARZONE_TEST_CHECKOUT_ENABLED') === 'true' &&
+    /^sk_test_/.test(env('STRIPE_SECRET_KEY') || '') && rczTestDeployment(env);
+}
+
 // Paid fulfilment (supplier booking after the Ride24 fee is paid).
-// TEST: only with an explicit test flag and a Stripe TEST key, so a test key
-// can never be reached from a real payment. LIVE: explicit operator approval
-// and a Stripe LIVE key.
+// TEST: all TEST checkout conditions above, so a test key can never be
+// reached from a real payment. LIVE: explicit operator approval and a Stripe
+// LIVE key.
 export function rczFulfillmentAllowed(environment, env = defaultEnv) {
   if (!rczEnabled(env)) return false;
   const stripe = env('STRIPE_SECRET_KEY') || '';
-  if (environment?.name === 'test')
-    return env('RENTACARZONE_TEST_CHECKOUT_ENABLED') === 'true' && /^sk_test_/.test(stripe);
+  if (environment?.name === 'test') return rczTestCheckoutAllowed(environment, env);
   if (environment?.name === 'live')
     return env('RENTACARZONE_LIVE_FULFILLMENT_APPROVED') === 'true' && /^sk_live_/.test(stripe);
   return false;

@@ -39,10 +39,19 @@ async function premtimiOperations(credentials:any,booking?:any,prepared?:any) {
 // Rent a Car Zone: independent paid adapter, off unless its own switches are set.
 const RCZ_ID='7fe075ea-60b1-44af-8f83-a18cd269e445';
 const RCZ_PROVIDERS=['rentacarzone_test','rentacarzone_live'];
+// Pre-check only (no import, kept dependency-free); the binding gates are rczTestCheckoutAllowed and
+// rczFulfillmentAllowed in rentacarzone-environment.mjs. Never the production project.
+function rczTestHost() {
+ const raw=env('SUPABASE_URL')||'';
+ let url:URL; try { url=new URL(raw); } catch { return false; }
+ if(raw.includes('zwyerdeuvyzgkgwglowr')) return false;
+ if(['localhost','127.0.0.1','[::1]','kong','host.docker.internal'].includes(url.hostname)||url.hostname.endsWith('.localhost')) return true;
+ return env('RIDE24_DEPLOYMENT_ENVIRONMENT')==='test'&&url.protocol==='https:'&&url.hostname.endsWith('.supabase.co');
+}
 function rczPaymentPossible() {
  const stripe=env('STRIPE_SECRET_KEY')||'';
  return env('RENTACARZONE_ENABLED')==='true'&&(
-   (env('RENTACARZONE_TEST_CHECKOUT_ENABLED')==='true'&&/^sk_test_/.test(stripe))
+   (env('RENTACARZONE_TEST_CHECKOUT_ENABLED')==='true'&&/^sk_test_/.test(stripe)&&rczTestHost())
    ||(env('RENTACARZONE_LIVE_FULFILLMENT_APPROVED')==='true'&&/^sk_live_/.test(stripe)));
 }
 async function rczOperations(credentials:any,prepared?:any,{forWrite=true}:{forWrite?:boolean}={}) {

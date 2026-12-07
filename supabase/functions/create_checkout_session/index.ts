@@ -99,10 +99,13 @@ serve(async (req) => {
         return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
       const premtimi=booking.partner_id==='510e5ce5-60e7-4c51-82d5-0308bcf9b446';
       const rentACarZone=booking.partner_id==='7fe075ea-60b1-44af-8f83-a18cd269e445';
+      // Rent a Car Zone TEST checkout: false unless every TEST gate holds
+      // (local/test deployment, Stripe TEST key, explicit flag, TEST supplier key).
+      let rczTestCheckout=false;
       if(rentACarZone) {
         // Own per-partner switch + public sales flag, then a fresh supplier
         // quote must still equal the accepted total before any Stripe session.
-        const {rczSalesOpen}=await import('../_shared/rentacarzone-environment.mjs');
+        const {rczSalesOpen,rczTestCheckoutAllowed,rczEnvironment}=await import('../_shared/rentacarzone-environment.mjs');
         const {data:sales,error:salesError}=await admin.from('partners').select('api_enabled,active').eq('id',booking.partner_id).maybeSingle();
         if(salesError||!rczSalesOpen(sales,(k:string)=>Deno.env.get(k)))
           return new Response(JSON.stringify({error:'PAYMENT_NOT_ALLOWED'}),{status:409,headers:cors(req)});
@@ -114,7 +117,9 @@ serve(async (req) => {
         if(cartError||quoteError||!cart||cart.partner_id!==booking.partner_id||!quote||!(Date.parse(quote.expires_at)>Date.now()))
           return new Response(JSON.stringify({error:'ACCEPTED_QUOTE_REQUIRED'}),{status:409,headers:cors(req)});
         try {
-          await revalidatePaidProvider(await loadPartnerCredentials(admin,cart.partner_id),cart,quote);
+          const rczCredentials=await loadPartnerCredentials(admin,cart.partner_id);
+          rczTestCheckout=rczTestCheckoutAllowed(rczEnvironment(rczCredentials,(k:string)=>Deno.env.get(k)),(k:string)=>Deno.env.get(k));
+          await revalidatePaidProvider(rczCredentials,cart,quote);
         } catch (e) {
           const raw=e instanceof Error?e.message:'';
           const reason=/^(?:PARTNER_API_ERROR:)?([A-Z0-9_:]{3,80})$/.exec(raw)?.[1]||'UNKNOWN';
@@ -193,9 +198,13 @@ serve(async (req) => {
         ?q?.raw_response?.provider_quote_data?.provider==='caravel'
           &&q.raw_response.provider_quote_data.quote_id===booking.caravel_supplier_quote_id
         :booking.partner_id==='7fe075ea-60b1-44af-8f83-a18cd269e445'
-          // Rent a Car Zone. Production checkout charges real money: only a LIVE-environment quote.
-          ?q?.raw_response?.rentacarzone?.environment==='live'
-            &&q.raw_response.provider_quote_data?.environment==='live'
+          // Rent a Car Zone. A LIVE quote, or a TEST quote only when every TEST
+          // gate holds (never on the production project or with a Stripe LIVE key).
+          ?(q?.raw_response?.rentacarzone?.environment==='live'
+              &&q.raw_response.provider_quote_data?.environment==='live'
+            ||rczTestCheckout===true
+              &&q?.raw_response?.rentacarzone?.environment==='test'
+              &&q.raw_response.provider_quote_data?.environment==='test')
             &&q.raw_response.provider_quote_data?.provider==='rentacarzone'
             &&!!q.raw_response.ride24_options?.snapshot
         :premtimi

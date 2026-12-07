@@ -38,7 +38,7 @@ Tekst ubezpieczenia (tylko gdy partner potwierdzi CDW w API):
 | `RENTACARZONE_API_TEST_KEY` | klucz TEST (`rcz_test_…`) |
 | `RENTACARZONE_API_LIVE_KEY` | klucz LIVE (`rcz_live_…`) – dopiero przy starcie produkcji |
 | `RENTACARZONE_WEBHOOK_SECRET` | sekret webhooka (`whsec_…`) od partnera |
-| `RENTACARZONE_TEST_CHECKOUT_ENABLED` | płatny przepływ TEST (wymaga Stripe `sk_test_`) |
+| `RENTACARZONE_TEST_CHECKOUT_ENABLED` | płatny przepływ TEST; działa tylko gdy **wszystkie** warunki: partner RCZ, środowisko `test` + klucz `rcz_test_`, `RENTACARZONE_ENABLED=true`, Stripe `sk_test_`, wycena TEST, oraz lokalne środowisko (`127.0.0.1`/`localhost`) lub osobny projekt testowy z `RIDE24_DEPLOYMENT_ENVIRONMENT=test`. Na projekcie produkcyjnym (`zwyerdeuvyzgkgwglowr`) zawsze zablokowany. Domyślnie wyłączony. |
 | `RENTACARZONE_LIVE_FULFILLMENT_APPROVED` | zgoda na rezerwacje LIVE (wymaga Stripe `sk_live_`) |
 | `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | tylko TEST: pozwala przejść ścieżkę, gdy API zwraca `deposit/insurance = null`; nigdy nie działa dla LIVE i nie pokazuje CDW/„bez kaucji” |
 
@@ -52,13 +52,41 @@ Webhook: `https://zwyerdeuvyzgkgwglowr.supabase.co/functions/v1/rentacarzone-web
 - Na żywo (ręcznie, TEST API, tworzy i anuluje rezerwacje `T-…`, kierowca `@example.invalid`):
   `RENTACARZONE_API_TEST_KEY=… node tests/rentacarzone-live-test.mjs [wygasły-offerId]`
 
+### Lokalne środowisko testowe (bezpłatne, bez chmury)
+
+Narzędzia (darmowe): Docker Desktop, Supabase CLI (`scoop bucket add supabase https://github.com/supabase/scoop-bucket.git` + `scoop install supabase`, lub `npx supabase`), Deno, Node 24.
+Opcjonalnie do prawdziwego Stripe TEST: `winget install Stripe.StripeCLI` + `stripe login`.
+
+1. Schemat: `supabase db dump --linked -f schema.sql` (tylko schemat, bez danych), w osobnym katalogu `supabase init`,
+   schemat jako pierwsza migracja + `supabase/migrations/20261207120000_rentacarzone_webhook_inbox.sql`, `supabase start`
+   (adresy produkcyjne w zrzucie zamienić na lokalne).
+2. Dane lokalne: `docker exec -i supabase_db_<projekt> psql -U postgres < tests/rentacarzone-local/seed-local.sql`
+   (użytkownicy `@example.invalid`, partner RCZ `api_enabled=true` **tylko lokalnie**, inny partner, lotnisko ECN).
+3. Host funkcji (prawdziwy kod funkcji, Stripe = symulator, ruch wychodzący tylko do API TEST RCZ i NBP):
+   zmienne `SUPABASE_URL=http://127.0.0.1:54399`, `RIDE24_LOCAL_UPSTREAM=http://127.0.0.1:54321`, klucze lokalnego stosu,
+   `RENTACARZONE_ENABLED=true`, `RENTACARZONE_TEST_CHECKOUT_ENABLED=true`, `RENTACARZONE_API_TEST_KEY`,
+   `RENTACARZONE_WEBHOOK_SECRET=whsec_local_…`, `STRIPE_SECRET_KEY=sk_test_…`, `STRIPE_WEBHOOK_SECRET=…`, `RIDE24_INTERNAL_SECRET=…`, potem
+   `deno run -A --no-lock --node-modules-dir=none --import-map tests/rentacarzone-local/import-map.json tests/rentacarzone-local/function-host.ts`.
+   Host odmawia startu przy adresie innym niż `127.0.0.1`, referencji produkcyjnej w zmiennych, kluczu Stripe innym niż `sk_test_` lub kluczu LIVE RCZ.
+4. Testy:
+   - webhook: `node tests/rentacarzone-local/webhook-local.mjs http://127.0.0.1:54399/functions/v1 supabase_db_<projekt> whsec_local_…`
+   - płatności: `LOCAL_HOST=http://127.0.0.1:54399 LOCAL_ANON_KEY=… LOCAL_SERVICE_ROLE_KEY=… LOCAL_DB_CONTAINER=… RIDE24_INTERNAL_SECRET=…
+     [LOCAL_HOST_FLAG_OFF=http://127.0.0.1:54398] node tests/rentacarzone-local/payment-local.mjs`
+     (drugi host z `RENTACARZONE_TEST_CHECKOUT_ENABLED=false` sprawdza bramkę A3). Każda utworzona rezerwacja `T-…` jest na końcu anulowana u partnera.
+
+**SYMULACJA** – wyniki lokalne obejmują: Stripe (symulator z prawdziwą weryfikacją podpisu webhooka) oraz – oznaczone w każdym
+scenariuszu – pojedyncze odpowiedzi RCZ: warunki z umowy w ofertach (API TEST zwraca `deposit/insurance = null`), status
+`confirmed`, `sold_out`, utracona odpowiedź, zmiana ceny. Kod Ride24, baza, RPC, triggery i API TEST RCZ są prawdziwe.
+
 ## Wdrożenie (dopiero po zgodzie właściciela)
 
 1. Merge gałęzi po review.
 2. Migracja webhooka (`supabase db push` lub SQL Editor) – osobna zgoda.
 3. Sekrety: `RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_WEBHOOK_SECRET` (bez `RENTACARZONE_ENABLED` = partner nadal wyłączony).
 4. `supabase functions deploy rentacarzone-webhook booking-options create-booking-request create_checkout_session api-booking-dispatch search-api sync-api-locations generate-voucher` (oraz pozostałe funkcje importujące zmienione moduły `_shared`).
-5. Zmiany danych partnera (osobna zgoda, patrz raport): `api_settings.rentacarzone_environment`, prowizja, `partner_api_credentials`, synchronizacja lokalizacji i klas.
+5. Zmiany danych partnera (osobna zgoda): `docs/integrations/rentacarzone/production-config-proposal.sql`
+   (prowizja 15 → 0, `api_settings.rentacarzone_environment`, `partner_api_credentials`; z warunkami wstępnymi i wycofaniem),
+   potem synchronizacja lokalizacji i klas.
 6. Publikacja: `RENTACARZONE_ENABLED=true` + `partners.api_enabled=true` – dopiero gdy API potwierdza warunki i wszystkie testy przejdą.
 
 ## Wycofanie
