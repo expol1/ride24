@@ -11,6 +11,7 @@ jest strzeżone przez `partner_id === 7fe075ea-…` – pozostali partnerzy idą
 | Moduł | Rola |
 |---|---|
 | `_shared/rentacarzone-environment.mjs` | TEST/LIVE, klucz tylko z sekretu Edge, wyłącznik, bramki płatności, `partnerReference` `R24-RCZT-<uuid>` / `R24-RCZ-<uuid>` |
+| `_shared/rentacarzone-controlled-access.mjs` | tryb kontrolowany (domyślnie OFF): jedna osoba (właściciel, admin), tylko LIVE, tylko przy `api_enabled=false`; wpięty w `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, a w realizacji płatności `rczControlledPayer` |
 | `_shared/rentacarzone-client.mjs` | klient HTTP: Bearer, limity (100/16/100 na min, poniżej limitów partnera 120/20/120), 429/Retry-After, backoff tylko dla timeout/5xx, `Content-Length: 0` dla pustego POST, klucz nigdy w błędach |
 | `_shared/rentacarzone-catalog.mjs` | mapowanie lokalizacji/aut/ofert, **kontrola zgodności z warunkami** (oferta niezgodna = wstrzymana i raportowana, dane API nie są nadpisywane), pozycje wyceny, żądanie rezerwacji, 6 statusów |
 | `_shared/rentacarzone-options.mjs` | `booking-options`: świeże `/offers` + `POST /quote`, nowa wycena ważna 30 min, flaga `price_changed` (klient musi zaakceptować nową cenę) |
@@ -59,6 +60,9 @@ Tekst ubezpieczenia (tylko gdy partner potwierdzi CDW w API):
 | `RENTACARZONE_WEBHOOK_SECRET` | sekret webhooka (`whsec_…`) od partnera |
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED` | płatny przepływ TEST; działa tylko gdy **wszystkie** warunki: partner RCZ, środowisko `test` + klucz `rcz_test_`, `RENTACARZONE_ENABLED=true`, Stripe `sk_test_`, wycena TEST, oraz lokalne środowisko (`127.0.0.1`/`localhost`) lub osobny projekt testowy z `RIDE24_DEPLOYMENT_ENVIRONMENT=test`. Na projekcie produkcyjnym (`zwyerdeuvyzgkgwglowr`) zawsze zablokowany. Domyślnie wyłączony. |
 | `RENTACARZONE_LIVE_FULFILLMENT_APPROVED` | zgoda na rezerwacje LIVE (wymaga Stripe `sk_live_`) |
+| `RENTACARZONE_LIVE_PUBLIC_SALES` | `true` dopiero przy publikacji: rezerwacje LIVE dla wszystkich; bez niego LIVE tylko dla konta trybu kontrolowanego |
+| `RENTACARZONE_CONTROLLED_ACCESS_ENABLED` | tryb kontrolowany (domyślnie wyłączony): przy `api_enabled=false` oferty, wycena, rezerwacja i płatność **tylko** dla konta z `RENTACARZONE_CONTROLLED_USER_ID` (rola admin), tylko LIVE, tylko gdy `api_settings.rentacarzone_controlled_live=true` |
+| `RENTACARZONE_CONTROLLED_USER_ID` | identyfikator (UUID) konta właściciela do kontrolowanej rezerwacji LIVE |
 | `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | tylko TEST: pozwala przejść ścieżkę, gdy API zwraca `deposit/insurance = null`; nigdy nie działa dla LIVE i nie pokazuje CDW/„bez kaucji” |
 
 Środowisko wybiera `partners.api_settings.rentacarzone_environment` (`test` domyślnie / `live`).
@@ -131,18 +135,20 @@ Funkcje Edge, które zawierają zmienione moduły (każda funkcja ma własną ko
 - **wymagane dla RCZ (11):** `rentacarzone-webhook`, `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`,
   `stripe-webhook`, `api-booking-dispatch`, `api-booking-status-sync`, `client-cancel-booking`, `generate-voucher`, `api-partner-admin`
   (synchronizacja lokalizacji i klas; `sync-api-locations` jest wycofana i przekierowuje do `api-partner-admin`);
-- **niewymagane (9) – nie wdrażać razem z RCZ:** `admin-create-partner`, `arvent-admin-confirm`, `avia-live-quote-audit`,
-  `avia-one-time-catalog-sync`, `caravel-admin`, `caravel-booking-request`, `caravel-production-webhook`, `renteon-aggregator-demo`,
+- **niewymagane (10) – nie wdrażać razem z RCZ:** `admin-create-partner`, `arvent-admin-confirm`, `avia-live-quote-audit`,
+  `avia-one-time-catalog-sync`, `caravel-admin`, `caravel-booking-request`, `caravel-production-webhook`, `premtimi-sandbox-certification`, `renteon-aggregator-demo`,
   `renteon-demo-booking-acceptance`. Bundlują zmienione moduły, ale nie obsługują RCZ; pozostawienie obecnych wersji zmniejsza ryzyko.
 
-Kolejność:
+**Aktualna, dokładna kolejność: [deployment-plan.md](deployment-plan.md)** (12 kroków, zgody, kontrola regresji);
+kontrolowana rezerwacja LIVE: [live-controlled-booking.md](live-controlled-booking.md); przekazanie prac: [HANDOVER.md](HANDOVER.md).
+Skrót historyczny:
 1. Etap W (osobna zgoda): webhook i migracja – patrz niżej. Może być wykonany przed merge.
 2. Merge PR po review (uruchamia Cloudflare Pages dla frontendu).
 3. Sekrety: `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED` = partner nadal wyłączony).
 4. `supabase functions deploy <11 funkcji z listy wymaganych>` z `main`.
 5. Zmiany danych partnera (osobna zgoda, czeka na decyzję): `production-config-proposal.sql`; potem synchronizacja lokalizacji i klas.
-6. Publikacja: `RENTACARZONE_ENABLED=true` + `partners.api_enabled=true` + środowisko `live` z kluczem LIVE – dopiero gdy API
-   potwierdza warunki i wszystkie testy przejdą. Oferty TEST nigdy nie są pokazywane na projekcie produkcyjnym (`rczOffersVisible`).
+6. Kontrolowana rezerwacja LIVE (tylko konto właściciela, `api_enabled=false`), certyfikacja, potem publikacja:
+   `RENTACARZONE_LIVE_PUBLIC_SALES=true` + „Aktywuj” w panelu admin – dopiero gdy API potwierdza warunki i wszystkie testy przejdą. Oferty TEST nigdy nie są pokazywane na projekcie produkcyjnym (`rczOffersVisible`).
 
 ## Etap W: webhook i migracja (osobna zgoda, niezależny od reszty)
 
