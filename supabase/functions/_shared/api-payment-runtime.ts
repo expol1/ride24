@@ -45,6 +45,15 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
      // Never interpret an empty search or an absent reference as permission to retry.
      if(w.last_error==='ARVENT_RECONCILIATION_REQUIRED')return null;
      if(!w.provider_reference){
+       const rczRef=w.prepared_quote?.request?.partnerReference;
+       if(['rentacarzone_test','rentacarzone_live'].includes(w.prepared_quote?.provider) && w.prepared_quote.ride24_booking_id===id
+         && typeof rczRef==='string' && rczRef.endsWith('-'+id)) {
+         // Rent a Car Zone has no lookup by reference; re-sending the SAME
+         // partnerReference returns the booking made the first time (never a
+         // second one, verified with the TEST key even for an expired offerId).
+         await load();
+         return createPaidProvider(credentials,w.prepared_quote);
+       }
        const premtimiRef=w.prepared_quote?.request?.partner_reference;
        if(['premtimi_sandbox','premtimi_live'].includes(w.prepared_quote?.provider) && w.prepared_quote.ride24_booking_id===id
          && typeof premtimiRef==='string' && premtimiRef.endsWith('-'+id)) {
@@ -61,6 +70,12 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
    },
    status:async(_id:string,w:any)=>{await load();return readPaidProviderStatus(credentials,w.provider_reference,w.prepared_quote);},
    cancel:async(_id:string,w:any)=>{await load();return cancelPaidProviderAfterTimeout(credentials,w.provider_reference,w.prepared_quote);},
+   // Rent a Car Zone only: optional pending deadline (off unless configured).
+   rczPendingTimeout:async(w:any,helpers:any)=>{
+     const m=await import('./rentacarzone-deadline.mjs');
+     return m.advanceRczPendingTimeout({w,config:m.rczPendingConfig((k:string)=>Deno.env.get(k)),helpers,
+       ops:{status:(x:any)=>deps.status(id,x),cancel:(x:any)=>deps.cancel(id,x)}});
+   },
    // Arvent: emailed confirmations are polled every minute. Hold the timeout
    // cancellation while a message delivered by the deadline awaits
    // verification, and for a short mailbox-polling lag after the deadline.

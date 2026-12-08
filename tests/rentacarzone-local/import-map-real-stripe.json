@@ -1,0 +1,13 @@
+{
+  "imports": {
+    "npm:stripe@14.0.0": "./stripe-real.ts",
+    "npm:stripe@14": "./stripe-real.ts",
+    "https://esm.sh/stripe@14?target=deno": "./stripe-real.ts",
+    "https://deno.land/std@0.224.0/http/server.ts": "./std-serve-shim.ts"
+  },
+  "scopes": {
+    "./stripe-real.ts": {
+      "npm:stripe@14.0.0": "npm:stripe@14.0.0"
+    }
+  }
+}

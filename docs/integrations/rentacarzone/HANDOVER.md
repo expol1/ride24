@@ -1,0 +1,339 @@
+# HANDOVER – integracja Rent a Car Zone (Ride24.pl)
+
+Dokument przekazania prac (stan na 8.12.2026: **etap W i etap A (SQL część A) wykonane pomyślnie**; następny: merge PR #231 – czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
+
+---
+
+## 1. Stan w jednym akapicie
+
+Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feature/rentacarzone-integration`, **Draft PR #231**
+(`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
+0 rezerwacji). **Etap W, krok 1 wykonany 8.12.2026:** migracja `20261207120000_rentacarzone_webhook_inbox` jest na produkcji
+(sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d); testy bezpieczeństwa PASS, **rzeczywisty ping partnera odebrany i zapisany – etap W
+zakończony pomyślnie (8.12.2026)**. **Etap A (SQL część A) wykonany 8.12.2026** (sekcja 7e): prowizja 0 %,
+środowisko TEST, poświadczenia wyrównane; partner nadal `api_enabled=false`, `draft`. Sekrety `RENTACARZONE_API_LIVE_KEY`
+i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela. **API TEST partnera spełnia już uzgodnione warunki**
+(sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
+opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
+i zgody właściciela na kolejne kroki wdrożenia.
+
+## 2. Partner i warunki umowy (nie zmieniać)
+
+- SERMED TRADING LTD. („Rent a Car Zone”), Cypr Północny; partner Ride24 `7fe075ea-60b1-44af-8f83-a18cd269e445`; waluta EUR.
+- API: `https://api.rentacarzone.com/partner/v1`, Bearer; dokumentacja partnera v1.117.0. Kontakt techniczny: Cristian.
+- Warunki: CDW w cenie, udział własny **maks. 200 EUR**; bez kaucji, bez blokady, bez karty kredytowej; bez limitu km; płatność przy
+  odbiorze; dodatki bezpłatne; paliwo „tak jak przy odbiorze”; **Ride24 zachowuje opłatę rezerwacyjną, prowizja od partnera 0 %**;
+  kierowca 25+; min. 3 dni; darmowe anulowanie do 24 h przed odbiorem; zakaz wjazdu na południe; VAT wliczony; **bezpłatny dodatkowy kierowca**.
+- Wymagany tekst ubezpieczenia (dokładnie):
+  - PL: „CDW w cenie – udział własny maks. 200 EUR dla szkód objętych ochroną.”
+  - EN: „CDW included – maximum excess EUR 200 for covered damage.”
+  - Nigdy: „zero udziału”, „pełne ubezpieczenie”.
+
+## 3. Ograniczenia właściciela (obowiązują nadal – dosłownie)
+
+- „Nie wolno zakłócić działania żadnego dotychczasowego partnera Ride24.”
+- „Nie wdrażaj zmian na produkcję bez mojej zgody.” / „Nie wykonuj merge ani wdrożenia produkcyjnego bez mojej zgody.”
+- „Nie umieszczaj klucza w kodzie, logach, GitHub, frontendzie ani aplikacji Android.” / „Nie ujawniaj klucza API w repozytorium ani logach.”
+- „BEZWZGLĘDNY ZAKAZ używania supabase db push.”
+- „Nie obchodź zabezpieczeń blokujących publikację ofert z niepotwierdzoną kaucją i ubezpieczeniem. Nie nadpisuj sztucznie danych API.”
+- „Nie wyłączaj testów, nie osłabiaj asercji i nie zmieniaj testów tylko po to, aby uzyskać wynik PASS.”
+- Symulacje oznaczać jako **SYMULACJA**.
+- „Nie wykonuj kolejnych zapytań API do Rent a Car Zone, dopóki Cristian nie potwierdzi usunięcia pozostałych niezgodności.”
+- Etap W: „Czekamy na sekret od Cristiana. Nie wdrażaj jeszcze bez mojej zgody.”
+- Kontrolowana rezerwacja LIVE: „Nie wykonuj jej bez mojej zgody oraz uzgodnienia z partnerem.”
+- „Zachowaj darmowy plan Supabase, brak dodatkowych kosztów i bezpieczeństwo wszystkich pozostałych partnerów Ride24.”
+- „Rent a Car Zone pozostaje publicznie wyłączony.”
+- Test Stripe TEST **odłożony** do etapu kontrolowanej rezerwacji LIVE – nie wracać do konfiguracji Stripe TEST.
+- Merge do `main` = automatyczna publikacja frontendu przez Cloudflare Pages – tylko za zgodą.
+- Brak kluczy LIVE w testach; zapytania tylko-do-odczytu do produkcji są dozwolone do weryfikacji, zapisy wymagają zgody.
+
+## 4. Repozytorium
+
+- Lokalnie: `C:\Users\Sowa Krzysztof\Desktop\Ride24-RentACarZone` (klon `expol1/ride24`).
+- Gałąź `feature/rentacarzone-integration`, ponad `main` (0 commitów za `main` na 7.12.2026), łączy się bez konfliktów.
+- Commity: `0ee11f97` (adapter, domyślnie wyłączony) → `cf924029` (bramkowany checkout TEST, lokalne środowisko) → `628113c0` (poprawki audytu,
+  oferty TEST nigdy na produkcji) → `35333bd2` (API v1.117.0, dodatkowy kierowca, termin pending, narzędzia Stripe) → `20659766`
+  (utwardzenie Stripe TEST, etap W) → `56c393fa` → `e60cdff9` (tryb kontrolowany LIVE, bramka aktywacji) → kolejne (dokumentacja).
+- Projekt Supabase produkcji: `zwyerdeuvyzgkgwglowr` (plan Free). Frontend: Cloudflare Pages z `main`.
+
+## 5. Architektura (pliki)
+
+Wszystkie gałęzie we wspólnym kodzie są strzeżone `partner_id === '7fe075ea-…'` – inni partnerzy idą dotychczasową ścieżką.
+
+| Plik | Rola |
+|---|---|
+| `supabase/functions/_shared/rentacarzone-environment.mjs` | TEST/LIVE (`api_settings.rentacarzone_environment`), klucze z sekretów (`rcz_test_` / `rcz_live_`, ten sam klucz w obu = błąd), bramki: `rczEnabled`, `rczSalesOpen`, `rczOffersVisible` (TEST nigdy na produkcji), `rczTestCheckoutAllowed`, `rczFulfillmentAllowed` (LIVE: zgoda + `sk_live_` + sprzedaż publiczna albo właściciel), `rczControlledPayer`, referencje `R24-RCZT-<uuid>` / `R24-RCZ-<uuid>` |
+| `_shared/rentacarzone-controlled-access.mjs` | tryb kontrolowany (OFF domyślnie): `rczControlledModeConfigured`, `rczControlledAccess`, `rczEntryAllowed` |
+| `_shared/rentacarzone-client.mjs` | HTTP, limity, 429/Retry-After, klucz nigdy w błędach |
+| `_shared/rentacarzone-catalog.mjs` | mapowanie ofert/lokalizacji/klas, kontrola zgodności z umową (`CDW_NOT_CONFIRMED`, `EXCESS_NOT_CONFIRMED`, `EXCESS_ABOVE_AGREED`, `INSURANCE_CLAIMS_ZERO_EXCESS`, `TAXES_NOT_*`, …), `RCZ_NEVER_SOLD` (FULL_INSURANCE, CDW, SCDW, TP), dodatkowy kierowca, `rczReceipt` |
+| `_shared/rentacarzone-options.mjs` | `booking-options`: świeże `/offers` + `/quote`, wycena 30 min, zmiana ceny do akceptacji, `additional_driver` (0 EUR, 25+) |
+| `_shared/rentacarzone-fulfillment.mjs` | po płatności: re-quote (inna cena = stop), `POST /bookings`, ponowienia z tą samą referencją, odczyt, anulowanie |
+| `_shared/rentacarzone-deadline.mjs` | opcjonalny termin dla `pending` (wyłączony; na produkcji wymaga dodatkowo `RENTACARZONE_PENDING_DEADLINE_APPROVED=true` – osobna zgoda) |
+| `_shared/rentacarzone-webhook.mjs`, `rentacarzone-webhook/index.ts` | webhook: HMAC na surowym body **przed** JSON i przed bazą, ±5 min, deduplikacja, ≤ 64 KB |
+| `supabase/migrations/20261207120000_rentacarzone_webhook_inbox.sql` | jedyna migracja (niezastosowana): schemat `rentacarzone`, tabele `delivery`, `booking_state`, RPC `rentacarzone_record_webhook`, tylko `service_role` |
+| `_shared/partner-api.ts` | poświadczenia RCZ: host przypięty, Bearer, timeout 9 s; tokeny z wiersza DB ignorowane |
+| `_shared/provider-adapters.ts`, `api-provider-fulfillment.ts`, `api-payment-runtime.ts`, `api-payment-flow.mjs` | wpięcia w wyszukiwanie, status, anulowanie, płatny workflow (stany, CAS, idempotentne zwroty) |
+| `search-api`, `booking-options`, `create-booking-request`, `create_checkout_session`, `generate-voucher`, `client-cancel-booking`, `api-partner-admin` | wpięcia funkcji (dodatkowy kierowca, data urodzenia, voucher PL/EN, bramka aktywacji) |
+| `assets/helper/bookingExtras.js`, `klient.html` | UI tylko dla `quote.rentacarzone` (CDW, bez kaucji, data urodzenia, dodatkowy kierowca, zmiana ceny) |
+
+Ceny: opłata Ride24 = najem × globalna marża (`ride24_pricing_settings.global_margin_percent` = 2) minus rabat lojalnościowy, płatna online
+w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole historyczne, nieużywane w cenach.
+
+## 6. Sekrety (nazwy; wartości tylko w Dashboard → Edge Functions → Secrets)
+
+| Nazwa | Stan produkcji | Uwagi |
+|---|---|---|
+| `RENTACARZONE_ENABLED` | brak (= wyłączone) | wyłącznik główny RCZ |
+| `RENTACARZONE_API_TEST_KEY` | brak | klucz TEST jest u właściciela; lokalnie tylko w pliku poza repo |
+| `RENTACARZONE_API_LIVE_KEY` | brak | od partnera po usunięciu niezgodności |
+| `RENTACARZONE_WEBHOOK_SECRET` | brak | `whsec_…` – czekamy na Cristiana |
+| `RENTACARZONE_LIVE_FULFILLMENT_APPROVED` | brak | zgoda na LIVE |
+| `RENTACARZONE_LIVE_PUBLIC_SALES` | brak | tylko przy publikacji |
+| `RENTACARZONE_CONTROLLED_ACCESS_ENABLED`, `RENTACARZONE_CONTROLLED_USER_ID` | brak | tylko na czas kontrolowanej rezerwacji |
+| `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
+| `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
+| `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7e. Etap A – SQL część A na produkcji (8.12.2026, za zgodą właściciela)
+
+- **Wykonanie:** jedno wywołanie SQL przez Supabase MCP – dokładnie część A z `production-config-proposal.sql` (`begin;` + blok `DO` z warunkami
+  wstępnymi + A1 + A2 + `commit;`), bez błędów. Bez `db push`, bez innych zmian.
+- **Zmienione (wyłącznie Rent a Car Zone `7fe075ea-…`):**
+
+| Pole | Przed | Po |
+|---|---|---|
+| `partners.commission` | 15 | **0** |
+| `partners.api_settings` | `{"status":"draft","configured":false}` | `{"status":"draft","configured":false,"rentacarzone_environment":"test"}` |
+| `partner_api_credentials.api_url` | null | `https://api.rentacarzone.com/partner/v1` |
+| `auth_type` | `custom_headers` | `bearer` |
+| `endpoints` | szablon (9 pozycji) | `{}` |
+| `timeout_ms` | 10000 | 9000 |
+| `last_error` | null | null |
+
+- **Weryfikacja:** `0 | 0 | false | draft | test | https://api.rentacarzone.com/partner/v1 | bearer | {} | 9000 | true` – zgodne z oczekiwanym;
+  brak sekretów w bazie; 0 klas, 0 lokalizacji (bez synchronizacji katalogu).
+- **Bez zmian (sumy kontrolne przed = po):** pozostałych 40 partnerów (`252bf4ac…`), ich 5 wierszy `partner_api_credentials` (`19799758…`),
+  ustawienia opłaty rezerwacyjnej Ride24 `ride24_pricing_settings` (`912d23ab…`, marża globalna 2,00 %). `discount_percent` = 0,
+  `api_enabled` = false, `api_status` = draft. Zero zapytań do API partnera, koszt zero.
+- Wycofanie: `production-config-proposal.sql`, „Rollback of Part A”.
+
+## 7d. Etap W – wdrożenie funkcji `rentacarzone-webhook` (8.12.2026, za zgodą właściciela)
+
+- **Wdrożenie:** wyłącznie `rentacarzone-webhook`, przez Supabase MCP (`deploy_edge_function`; Supabase CLI bez tokenu na tym komputerze),
+  pliki z `6b95ad16`: `rentacarzone-webhook/index.ts` + `_shared/rentacarzone-webhook.mjs`; `verify_jwt=false` (podpis HMAC w funkcji).
+  Wynik: id `19778b15-2bea-4027-a0a0-bd829ba842fc`, wersja 1, ACTIVE, `ezbr_sha256 c699255789e6…`.
+- **Testy bezpieczeństwa** (`https://zwyerdeuvyzgkgwglowr.supabase.co/functions/v1/rentacarzone-webhook`):
+
+| Test | Oczekiwane | Wynik |
+|---|---|---|
+| GET | 405 | **405 PASS** |
+| POST bez nagłówków podpisu | 401 | **401 PASS** |
+| POST, błędny podpis, aktualny timestamp | 401 | **503 – FAIL** |
+| POST, błędny podpis, stary timestamp | 401 | **503 – FAIL** |
+| POST, podpis w złym formacie | 401 | **503 – FAIL** |
+
+  503 oznacza w kodzie `WEBHOOK_SECRET_UNAVAILABLE`: funkcja nie widzi wartości `RENTACARZONE_WEBHOOK_SECRET` w formacie `whsec_…`
+  (brak sekretu pod tą dokładną nazwą, wartość bez prefiksu `whsec_` albo ze spacją/znakiem nowej linii w środku). Funkcja działa
+  „fail-closed”: odrzuca każde żądanie, nic nie zapisuje. Wartości sekretu nie odczytywano. **Kodu nie zmieniano.**
+- **Brak zapisów:** `rentacarzone.delivery` = 0, `booking_state` = 0.
+- **Pozostali partnerzy:** wszystkie inne funkcje Edge bez zmian (te same wersje i `ezbr_sha256`, m.in. `search-api` 124, `stripe-webhook` 127,
+  `create_checkout_session` 134, `generate-voucher` 163, `api-booking-dispatch` 73); tabela `partners` (41 wierszy) – suma kontrolna bez zmian;
+  historia migracji 108 (bez nowych). **Rent a Car Zone nadal `api_enabled=false`.** Stripe bez zmian. Koszt: zero.
+- **Do zrobienia przed pingiem:** właściciel ponownie zapisuje w Dashboard → Edge Functions → Secrets `RENTACARZONE_WEBHOOK_SECRET`
+  z dokładną wartością od partnera (zaczyna się od `whsec_`, bez spacji i cudzysłowów). Zmiana sekretu nie wymaga ponownego wdrożenia.
+  Potem powtórzenie 3 testów błędnego podpisu (oczekiwane 401). Jeśli sekret partnera ma inny format niż `whsec_…` – stop, decyzja właściciela.
+- **Powtórka po poprawieniu sekretu przez właściciela (8.12.2026, bez ponownego wdrożenia):**
+
+| Test | Oczekiwane | Wynik |
+|---|---|---|
+| GET | 405 | **405 PASS** |
+| POST bez podpisu | 401 | **401 PASS** |
+| POST, błędny podpis (aktualny timestamp) | 401 | **401 PASS** |
+| POST, nieaktualny timestamp | 401 | **401 PASS** |
+| POST, nieprawidłowy format podpisu | 401 | **401 PASS** |
+
+  Odpowiedź 401 (a nie 503) potwierdza, że funkcja widzi sekret w poprawnym formacie. Po testach: `delivery` = 0, `booking_state` = 0,
+  `partners` bez zmian, **Rent a Car Zone `api_enabled=false`**. Wartości sekretu nie odczytywano.
+- **Rzeczywisty ping od Rent a Car Zone (krok 6) – PASS.** Odczyt `rentacarzone.delivery`: jeden wiersz – `delivery_id`
+  `26e7f31ebdd24b3da9fb5bc13bb87261`, `event_type=ping`, `disposition=ping`, utworzony u partnera 2026-12-08 10:22:38.115 UTC, odebrany
+  10:22:38.443 UTC. Wiersz powstaje dopiero po weryfikacji podpisu HMAC, okna czasu i nagłówków, więc podpis partnera jest poprawny
+  (odpowiedź 200). Żądania testowe Ride24 nie zapisały niczego. `booking_state` = 0.
+- **Etap W zakończony pomyślnie (8.12.2026)** – zatwierdzone przez właściciela.
+- Wycofanie: `stage-w.md`, sekcja „Wycofanie” (`functions delete rentacarzone-webhook`).
+
+## 7c. Etap W – migracja na produkcji (8.12.2026, za zgodą właściciela)
+
+- **Sekrety:** `RENTACARZONE_API_LIVE_KEY` i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela w Dashboard → Edge Functions → Secrets.
+  Obecność potwierdził właściciel ręcznie w Dashboard (Supabase CLI na tym komputerze nie było zalogowane; właściciel zaakceptował
+  ręczną weryfikację). Wartości nie były odczytywane ani wyświetlane.
+- **Przed migracją (odczyt):** brak schematu, funkcji i wpisu w historii; `api_enabled=false`; 0 rezerwacji RCZ; funkcja Edge
+  `rentacarzone-webhook` niewdrożona; nazwa indeksu wolna. Plik: blob `76fe7b62af08378eff48015a43b77b58e19ba391` (HEAD `dba29981` = dysk = dokumentacja).
+- **Wykonanie:** jedno wywołanie SQL przez Supabase MCP (`execute_sql`, równoważne SQL Editor): `begin;` + pełna treść pliku +
+  `insert into supabase_migrations.schema_migrations (20261207120000,rentacarzone_webhook_inbox)` + `commit;` – bez błędów.
+  **Bez `supabase db push`**, bez innych migracji.
+- **Weryfikacja (odczyt):**
+
+| Kontrola | Wynik |
+|---|---|
+| Obiekty w schemacie `rentacarzone` | tabele `delivery`, `booking_state`; indeksy `delivery_pkey`, `booking_state_pkey`, `booking_state_partner_reference_key`, `rentacarzone_delivery_ref_idx` (btree `partner_reference, event_created_at desc`) |
+| RLS | `delivery` = true, `booking_state` = true; 0 polityk (dostęp tylko `service_role`, które omija RLS) |
+| Schemat | `anon`/`authenticated` bez `usage`; `service_role` z `usage` |
+| Tabele | `anon`/`authenticated`: brak select/insert/update/delete; `service_role`: select, insert, update (bez delete) |
+| Funkcja `public.rentacarzone_record_webhook` | `anon`/`authenticated` bez `execute`; `service_role` z `execute`; `security invoker`; `search_path=""`; treść identyczna z plikiem (MD5 `a12e4b94188d97d6b1e0cd58f0244697`) |
+| Dane | `delivery` 0 wierszy, `booking_state` 0 wierszy |
+| Historia migracji | wpis `20261207120000 rentacarzone_webhook_inbox`; liczba wpisów 107 → 108 |
+
+- **Brak zmian poza nowym schematem** (sumy kontrolne przed i po – identyczne): relacje i ich uprawnienia/RLS (569, `580aaf2e…`),
+  kolumny (`36d469f8…`), funkcje `public` poza nową (`a59dfaaf…`; liczba 343 → 344 = +1 nowa), polityki RLS (110, `92dde32a…`),
+  wyzwalacze (53), tabela `partners` – wszystkie wiersze (41, `efc7bd79…`). **Rent a Car Zone nadal `api_enabled=false`.**
+- Koszt: zero (dwie puste tabele, plan Free). Wycofanie: `stage-w.md`, sekcja „Wycofanie”.
+- **Dalej (każde za osobną zgodą):** krok 4 – wdrożenie wyłącznie `rentacarzone-webhook`; krok 5 – testy 405/401/401 i brak zapisów;
+  krok 6 – ping od partnera.
+
+## 7b. Test „One more test” 8.12.2026 (API TEST) – warunki spełnione
+
+Kontrole wstępne (8 zapytań odczytu, bez rezerwacji, adapter ścisły – bez `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS`):
+
+| Punkt | Wynik | Dane z API |
+|---|---|---|
+| FULL_INSURANCE / „Full Insurance” usunięte | **PASS** | brak w `includedExtras` ofert, w `/terms` i w `/extras`; `/quote` z FULL_INSURANCE → `400 unknown_extra` |
+| CDW, udział maks. 200 EUR | **PASS** | `insurance` = "CDW included, maximum excess EUR 200"; `includedExtras` = `[{code:"CDW", name:"CDW, maximum excess EUR 200"}]` (oferty i `/terms`); brak „zero excess” |
+| Opłaty za dostawę/odbiór | **PASS** | `pickupFee=0`, `returnFee=0` we wszystkich 5 miejscach (wcześniej `null`); `price.locationFees=null`, `total = rental` (np. ECN/KYRENIA/ALSANCAK/FAMAGUSTA→NICOSIA 7 dni economy 242.69 EUR); brak podwójnego naliczania |
+| Adapter przepuszcza zgodne oferty | **PASS** | ECN, KYRENIA, ALSANCAK, FAMAGUSTA→NICOSIA: po 5 ofert, **5 publikowalnych**, 0 wstrzymanych, 0 problemów zgodności; `rczLocationGaps` = `[]` |
+
+Pełny zestaw 36 kontroli (`tests/rentacarzone-live-test.mjs`, wynik: [`live-test-20261208.json`](live-test-20261208.json)):
+**35/36 PASS**.
+- 1–10, 12–18, 20–36 PASS – m.in. CDW/200 (22, 23), kaucja 0 (24), `taxesIncluded` (25), anulowanie 24 h i `cancelUntil` = odbiór − 24 h (26, 27),
+  `confirmed` od razu (27), bezpłatny dodatkowy kierowca (28), kierowca < 25 odrzucony (29), brak podwójnego CDW (30), FULL_INSURANCE usunięte (31),
+  foteliki 0 EUR (32), lokalizacje (33), bagażnik 1/2 (34), sumy (35).
+- 19 (wygasła oferta → `409 offer_expired`) PASS w osobnym pojedynczym wywołaniu z `offerId` z 7.12.2026 (pełny przebieg uruchomiono bez tego argumentu).
+- **11 FAIL w przebiegu rzeczywistym – test był nieaktualny:** sprawdzał stary stan („FULL_INSURANCE sprzedawane przez dostawcę”); API odpowiedziało
+  `400 unknown_extra`, czyli wymaganym stanem (potwierdzonym w rzeczywistym teście 31).
+- **Test 11 zaktualizowany (za zgodą właściciela, 8.12.2026)** do ostatecznych warunków: oferta przechodzi ścisłą kontrolę zgodności
+  (`terms_confirmed`, `cdw_included`, udział maks. 200 EUR), `insurance`/`includedExtras` podają CDW i 200 EUR, bez „full insurance”/„zero excess”,
+  `includedExtras` tylko CDW, brak ubezpieczenia w katalogu dodatków i w pozycjach wyceny, cena wyceny = cena oferty (CDW w cenie),
+  zamówienie FULL_INSURANCE → `4xx unknown_extra`. Pozostałe asercje (w tym 22, 23, 30, 31) i adapter bez zmian.
+  **Nie uruchamiano go ponownie na rzeczywistym API** (polecenie właściciela; odmowę potwierdził rzeczywisty test 31). Sprawdzono go tylko lokalnie,
+  **SYMULACJA** (atrapa `fetch`, dane z odpowiedzi API z 8.12): scenariusz zgodny → PASS; FULL_INSURANCE sprzedawane, FULL_INSURANCE w
+  `includedExtras`, udział 500 EUR, brak CDW → FAIL (test nie przepuszcza niezgodności). Testy jednostkowe RCZ 65/65 PASS.
+- Uwaga (nie blokuje): test 4 raportuje `vat=null` w `/terms`; VAT potwierdzony przez `taxesIncluded=true`.
+- Rezerwacje testowe: **T-AKDBPV** i **T-EVVD5S** (`test=true`) – anulowane, odczyt potwierdza `status=cancelled`. Test 29 nie tworzy rezerwacji.
+- Łącznie kilkadziesiąt zapytań do API TEST (8 kontrolnych + pełny zestaw + 1 + 2 odczyty statusu), bez 403. Bez Stripe (płatność sprawdzimy przy kontrolowanej rezerwacji LIVE), bez bazy, bez e-maili.
+
+Kod nie wymagał zmian. Etap W gotowy do akceptacji ([`stage-w.md`](stage-w.md)); krok 0 sprawdzony odczytem 8.12.2026: `true, true, false`.
+
+## 7a. Ponowna weryfikacja 8.12.2026 (po informacji Cristiana z 06:15) – ograniczone zapytania kontrolne
+
+13 zapytań do API TEST (ping, terms, extras, locations, offers ×3, quote, jedna rezerwacja testowa, odczyt, anulowanie).
+Pełnego zestawu 36 kontroli **nie uruchomiono** – zgodnie z poleceniem właściciela tylko przy poprawnych danych.
+
+| Punkt | Wynik | Dane z API |
+|---|---|---|
+| CDW, udział maks. 200 EUR | **FAIL (blokada adaptera)** | `insurance` = "CDW included, maximum excess EUR 200" (poprawne), ale `includedExtras` = `[{code:"FULL_INSURANCE", name:"Full Insurance"}]` w ofertach i w `/terms` → `INSURANCE_CLAIMS_ZERO_EXCESS`, `INCLUDED_EXTRA_UNKNOWN`; wszystkie 5 ofert wstrzymane |
+| Płatny FULL_INSURANCE usunięty | PASS | `/extras` zwraca tylko BABY_SEAT i CHILD_SEAT (0 EUR) |
+| Anulowanie 24 h | PASS | `terms.cancellation.freeUntilHoursBeforePickup=24`; rezerwacja: `cancelUntil` = odbiór − 24 h |
+| Natychmiast `confirmed` | PASS | `POST /bookings` → `confirmed` (T-VPXYEX, `test=true`, anulowana od razu, odczyt `cancelled`) |
+| Lokalizacje | **FAIL (częściowo)** | godziny: `open24Hours=true` wszędzie (PASS); NICOSIA i FAMAGUSTA (oraz KYRENIA) mają adres i miasto biura w Kyrenii ("Karaoğlanoğlu Cad. 173/C", city "Kyrenia"); ECN `city=null`; `phone`, współrzędne = null; `pickupFee/returnFee=null` (nie 0) |
+| Bagażnik | PASS | `car.bags` 1 (economy) / 2 (family); `terms.classes[].bags` |
+| Kaucja 0, podatki, dodatkowy kierowca, foteliki | PASS | `deposit=0` (oferta, wycena, rezerwacja, terms); `taxesIncluded=true`; `additionalDriverName="Jan Testowy"`, cena bez zmian; foteliki 0 EUR |
+
+Aktualizacja tego samego dnia: Cristian potwierdził **jedno fizyczne biuro (ALSANCAK)**, pozostałe punkty to dostawa/odbiór auta.
+Lokalizacje znormalizowane wyłącznie dla RCZ (nazwy PL/EN, bez adresu biura w punktach dostawy, bez wymyślonych adresów i współrzędnych,
+opłaty z API bez zmian) – opis w README, test na prawdziwej odpowiedzi `tests/fixtures/rentacarzone/locations-20261208.json`.
+Po normalizacji jedyny brak w lokalizacjach: **telefon biura ALSANCAK**. Nadal blokuje: `includedExtras` „FULL_INSURANCE / Full Insurance”.
+
+**Wyświetlanie miejsc (zatwierdzone 8.12.2026, tylko RCZ):** jedno źródło danych `_shared/rentacarzone-locations.mjs` (lustro w przeglądarce:
+`assets/helper/rentacarzoneLocations.js`, test pilnuje identyczności). Wewnętrzne klucze `location_name`, `external_id` i dopasowanie wyszukiwarki bez zmian.
+- Wyniki wyszukiwania (`search-api` dodaje `rentacarzone_location` tylko do kart RCZ; `results.html`): etykieta PL/EN, znacznik
+  „Biuro wypożyczalni” / „Dostawa samochodu”, informacja o uzgodnieniu miejsca odbioru z partnerem (dostawa), numer kontaktowy z linkiem `tel:`.
+  Ogólny komunikat kontaktowy innych partnerów bez zmian.
+- Szczegóły rezerwacji (`klient.html`): etykiety PL/EN odbioru/zwrotu w liście, oknie szczegółów i karcie; w oknie szczegółów blok
+  „biuro / dostawa + uzgodnienie miejsca + numer”. Rezerwacje innych partnerów pokazują zapisany tekst jak dotąd.
+- Voucher: strona 1 – angielska etykieta miejsca (bez nowych wierszy, układ bez zmian), telefon i tel. alarmowy = `+90 533 885 55 33`, gdy
+  partner nie ma zapisanego numeru; strona „Ważne informacje” RCZ – pełny opis PL i EN (miejsce odbioru/zwrotu, biuro/dostawa, uzgodnienie miejsca,
+  „Kontakt i numer alarmowy Rent a Car Zone”). Numer nigdy nie jest przedstawiany jako numer osobnego biura; numer lokalizacji z API, jeśli się pojawi, ma pierwszeństwo.
+- Telefon biura w raporcie braków pokrywa zatwierdzony numer partnera (wartość z API pozostaje `null`) → **brak braków w lokalizacjach**.
+- Testy: `tests/backend-hardening/test-rentacarzone-place-display.mjs` (PL/EN, biuro/dostawa, numer, lustro przeglądarki, render PDF strony
+  vouchera w granicach strony, izolacja innych partnerów) – w CI `api-compatibility`.
+- Regresja (8.12.2026): pierwsza wersja (`f4b29088`) złamała 3 joby CI – funkcje szczegółów rezerwacji wycinane przez testy Arvent nie miały
+  pomocnika `rczPlaceName` (ReferenceError). Poprawka `b2cfc06f`: wywołania w `klient.html` z bezpiecznym zapasem (zapisana nazwa).
+  Lokalnie pełna lista testów ze wszystkich workflow CI (85 plików + testy RCZ): 736/743 PASS; 7 błędów występuje identycznie na `origin/main`
+  (Caravel, SEO, e2e – środowisko lokalne), 0 nowych. Uwaga: lokalnie testy trzeba uruchamiać poza katalogiem domowym
+  (`C:\Users\…\package.json` ma `"type": "commonjs"`, co psuje import modułów ES).
+
+Ceny bez zmian (np. ECN 7 dni economy 242.69 EUR). Etap W pozostaje przygotowany (`stage-w.md`), nadal brak sekretu `whsec_`.
+
+## 7. Stan API partnera (pomiar 7.12.2026, API TEST, `tests/rentacarzone-live-test.mjs`)
+
+- PASS: 1–21 (kontrakt, limity, rezerwacje `T-…` tworzone i anulowane – wszystkie 71 rezerwacji testowych potwierdzone jako anulowane),
+  24, 25, 28, 29, 30, 32, 35, 36 – m.in. kaucja 0, `taxesIncluded`, bezpłatne foteliki, dodatkowy kierowca działa.
+- FAIL (dane partnera, test nie jest łagodzony): 22, 23 (CDW / udział 200 EUR brak w `insurance`/`includedExtras`), 26 (anulowanie 0 h zamiast 24 h),
+  27 (`POST /bookings` → `pending`, nie `confirmed`), 31 (FULL_INSURANCE nadal sprzedawane), 33 (puste adres/godziny/telefon lokalizacji),
+  34 (`bags=null`).
+- Ceny bez zmian. Po ~70 odczytach API zwróciło 403 (ochrona partnera) – testy wykonywać rzadko.
+- **Teraz zakaz zapytań do API RCZ** do potwierdzenia Cristiana.
+
+## 8. Testy i wyniki (7.12.2026)
+
+| Test | Polecenie | Wynik |
+|---|---|---|
+| Jednostkowe RCZ (CI) | `cd tests/backend-hardening && node --experimental-strip-types --test ../rentacarzone.test.mjs ../rentacarzone-controlled-access.test.mjs` | 46 + 7 = 53/53 PASS |
+| Zestaw CI „api-compatibility” | jak w `.github/workflows/api-compatibility.yml` | 99 PASS, 1 pominięty (Premtimi, oczekuje na partnera), 0 FAIL |
+| Pełny `node --test tests/*.test.mjs` lokalnie | – | 39 FAIL **identycznie jak na `main`/HEAD bez zmian** (Caravel itd. wymagają środowiska CI Node 22 + jsdom); 0 nowych błędów; +8 nowych testów PASS |
+| `deno check` zmienionych funkcji | `deno check <funkcja>/index.ts` | liczba błędów identyczna jak na HEAD (istniejące błędy typów w repo; 0 nowych) |
+| CI GitHub na PR | – | zielone na poprzednich commitach (9/9); sprawdzić na ostatnim |
+| Lokalne płatności (SYMULACJA Stripe + prawdziwe API TEST) | `tests/rentacarzone-local/payment-local.mjs` | ostatnio 20/20 PASS; **nie uruchamiane ponownie** (wymaga zapytań do API RCZ – zakaz) |
+| Lokalny webhook | `tests/rentacarzone-local/webhook-local.mjs` | PASS (wcześniej) |
+
+## 9. Środowisko lokalne (opcjonalne, darmowe)
+
+Opis w `README.md` („Lokalne środowisko testowe”): Docker + Supabase CLI (`supabase start`), schemat z `supabase db dump --linked`
+(tylko schemat), `tests/rentacarzone-local/seed-local.sql`, host funkcji `tests/rentacarzone-local/function-host.ts` (odmawia startu z adresem
+produkcji, kluczem LIVE, kluczem Stripe innym niż `sk_test_`; maskuje sekrety w logach). Pliki z kluczami trzymać poza repo
+(`%LOCALAPPDATA%\Ride24-local\…`). Skrypt `tests/rentacarzone-local/stripe-test-setup.ps1` istnieje, ale test Stripe TEST jest odłożony.
+
+## 10. Dokumenty do wykonania (każdy krok produkcyjny = zgoda właściciela)
+
+- [`deployment-plan.md`](deployment-plan.md) – **kolejność końcowego wdrożenia** (12 kroków, merge/Cloudflare, funkcje po jednej, wyłączniki, kontrola regresji).
+- [`stage-w.md`](stage-w.md) – etap W: webhook + jedna migracja (gotowy; czeka na `whsec_` i zgodę). Migracja sprawdzona na tymczasowej lokalnej bazie
+  (zastosowanie, uprawnienia `f|f|f|t|t`, wycofanie).
+- [`production-config-proposal.sql`](production-config-proposal.sql) – część A (prowizja 0 %, środowisko TEST, wiersz poświadczeń bez sekretów;
+  sprawdzona lokalnie w transakcji z wycofaniem: zmienia tylko RCZ), część B (LIVE + tryb kontrolowany), część C (certyfikacja).
+  Lokalizacje i klasy **nie** przez SQL – panel admin „Test połączenia” → „Synchronizuj” (odrzuci klasy bez CDW/200 EUR).
+- [`live-controlled-booking.md`](live-controlled-booking.md) – scenariusz jednej kontrolowanej rezerwacji LIVE (płatność, potwierdzenie, voucher,
+  anulowanie, zwrot; kryteria zaliczenia; przerwanie).
+- [`README.md`](README.md) – opis techniczny, sekrety, testy, lokalne środowisko.
+
+## 11. Rzeczywiste blokady (do zakończenia integracji)
+
+1. **Partner (Cristian):** CDW + udział maks. 200 EUR w API (`insurance`/`includedExtras`); darmowe anulowanie 24 h; status `confirmed`;
+   wycofanie FULL_INSURANCE z oferty dla Ride24; adres/godziny/telefon lokalizacji; `bags`. Bez CDW synchronizacja klas nic nie zapisze.
+2. **Sekret webhooka** `whsec_…` od partnera (etap W).
+3. **Klucz LIVE** `rcz_live_…` od partnera.
+4. **Zgody właściciela:** etap W; SQL część A; merge (Cloudflare); sekrety i wdrożenie 11 funkcji; klucz LIVE + część B; kontrolowana rezerwacja
+   (plus uzgodnienie z partnerem); część C; publikacja.
+5. Test prawdziwego Stripe – odłożony do kontrolowanej rezerwacji LIVE (decyzja właściciela).
+
+## 12. Czego NIE robić
+
+- `supabase db push`; `supabase functions deploy` bez nazwy; wdrażanie 10 funkcji „niewymaganych” (lista w `deployment-plan.md`).
+- Zmiany danych innych partnerów, produkcyjnego Stripe, planu Supabase.
+- Wpisywanie kluczy do repo, logów, czatu, frontendu, aplikacji Android; `supabase secrets set NAZWA=wartość` w terminalu.
+- Łagodzenie kontroli zgodności (np. traktowanie `deposit:null` jako 0, wyświetlanie CDW bez potwierdzenia API) lub testów.
+- Zapytania do API RCZ przed potwierdzeniem Cristiana; masowe testy API.
+- Merge PR #231 / publikacja bez zgody.
+
+## 13. Szybki start dla kolejnego asystenta
+
+```powershell
+cd "C:\Users\Sowa Krzysztof\Desktop\Ride24-RentACarZone"
+git fetch origin
+git switch feature/rentacarzone-integration
+git status
+```
+```powershell
+cd tests/backend-hardening; node --experimental-strip-types --test ../rentacarzone.test.mjs ../rentacarzone-controlled-access.test.mjs
+```
+Następnie: przeczytać `deployment-plan.md`, sprawdzić odpowiedź Cristiana, i dopiero po jego potwierdzeniu i zgodzie właściciela
+wykonać jedno uruchomienie `tests/rentacarzone-live-test.mjs` (klucz TEST jako zmienna środowiskowa tylko w tej sesji, nigdy w pliku repo).

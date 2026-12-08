@@ -65,6 +65,12 @@ export async function advanceApiPayment(deps,id) {
     w=await move('dispatching','unknown',{last_error:'WORKER_INTERRUPTED_AFTER_DISPATCH'});
     if(!w)return {skipped:true};
   }
+  // Rent a Car Zone only: optional confirmation deadline, off unless configured
+  // (rentacarzone-deadline.mjs). Never reached for any other provider.
+  if(deps.rczPendingTimeout&&['rentacarzone_test','rentacarzone_live'].includes(w.prepared_quote?.provider)) {
+    const handled=await deps.rczPendingTimeout(w,{move,acceptResult});
+    if(handled)return handled;
+  }
   // Arvent did not approve in time. In provider_pending: read once more (an
   // approval at the deadline still confirms), then CLAIM the cancellation with
   // a compare-and-set to unknown/ARVENT_TIMEOUT_CANCELLING so no parallel

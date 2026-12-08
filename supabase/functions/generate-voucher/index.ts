@@ -2,6 +2,7 @@ import { appendVoucherPricing, validateVoucherPricing, voucherBookedServices } f
 import { splitPremtimiPrice } from "../_shared/premtimi-price-display.mjs";
 import { caravelVoucherPricing } from "../_shared/caravel-voucher-pricing.mjs";
 import { appendPartnerVoucherNotice } from "../_shared/partner-voucher-notices.mjs";
+import { rczLocationInfo, RCZ_CONTACT_PHONE } from "../_shared/rentacarzone-locations.mjs";
 import {isCaravelVoucherBooking,isCaravelVoucherAllowed} from "../_shared/caravel-voucher-confirmation-guard.mjs";
 import { voucherSupplierReference, kayfleetVoucherPricing } from "../_shared/voucher-supplier-reference.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
@@ -73,6 +74,7 @@ type BookingRow = {
   terms_accepted: boolean;
   terms_accepted_at: string | null;
   main_driver_name: string | null;
+  add_driver_name: string | null;
   status: string;
   reservation_code: string;
   start_date: string;
@@ -308,6 +310,7 @@ function normalizeBooking(value: unknown): BookingRow | null {
     terms_accepted_at: typeof value.terms_accepted_at==="string"?
       value.terms_accepted_at:null,
     main_driver_name: cleanText(value.main_driver_name, 200) || null,
+    add_driver_name: cleanText(value.add_driver_name, 200) || null,
     status: value.status,
     reservation_code: reservationCode,
     start_date: startDate,
@@ -584,6 +587,11 @@ async function createVoucherPdf(
   y -= 25;
   drawValue(page, font, bold, "Main driver / Główny kierowca:", booking.main_driver_name || booking.client.name, y);
   y -= 18;
+  // Rent a Car Zone only: the free second driver named on the partner booking.
+  if (booking.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445" && booking.add_driver_name) {
+    drawValue(page, font, bold, "Additional driver / Dodatkowy kierowca:", booking.add_driver_name, y);
+    y -= 18;
+  }
   drawValue(page, font, bold, "Phone / Telefon:", booking.client.phone, y);
   y -= 18;
   drawValue(page, font, bold, "Email / E-mail:", booking.client.email, y);
@@ -617,8 +625,15 @@ async function createVoucherPdf(
   }
   y -= 18;
 
+  // Rent a Car Zone only: English place label here (one line, layout unchanged); the
+  // PL + EN labels, office/delivery note and contact number are on its notice page.
+  const isRentACarZone = booking.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445";
+  const rczPlace = (loc: PickupLocationRelation | null, stored: string | null | undefined) => isRentACarZone
+    ? (rczLocationInfo(loc?.location_name) ?? rczLocationInfo(loc?.display_name) ?? rczLocationInfo(stored))?.en ?? null
+    : null;
   const pickup =
-    booking.pickupLocation?.display_name
+    rczPlace(booking.pickupLocation, booking.pickup_location)
+    || booking.pickupLocation?.display_name
     || booking.pickupLocation?.location_name
     || booking.pickup_location
     || "-";
@@ -626,7 +641,9 @@ async function createVoucherPdf(
   y -= 18;
 
   const returnLocation =
-    booking.dropoffLocation?.display_name
+    rczPlace(booking.dropoffLocation, booking.return_location)
+    || (isRentACarZone && !booking.dropoffLocation && !booking.return_location ? rczPlace(booking.pickupLocation, booking.pickup_location) : null)
+    || booking.dropoffLocation?.display_name
     || booking.dropoffLocation?.location_name
     || booking.return_location || "-";
   drawValue(page, font, bold, "Return / Miejsce zwrotu:", returnLocation, y);
@@ -755,7 +772,8 @@ async function createVoucherPdf(
     font,
     bold,
     "Phone / Telefon:",
-    booking.partner.phone,
+    // Rent a Car Zone: approved partner contact number when none is stored.
+    booking.partner.phone || (isRentACarZone ? RCZ_CONTACT_PHONE : booking.partner.phone),
     y,
   );
   y -= 18;
@@ -764,7 +782,7 @@ async function createVoucherPdf(
     font,
     bold,
     "Emergency / Tel. alarmowy:",
-    booking.partner.emergency_phone,
+    booking.partner.emergency_phone || (isRentACarZone ? RCZ_CONTACT_PHONE : booking.partner.emergency_phone),
     y,
   );
   if (hasBookedServices && !bookedServicesNoted) {
@@ -866,6 +884,7 @@ async function loadBooking(
       partner_id,
       api_quote_id,
       main_driver_name,
+      add_driver_name,
       status,
       provider_type,
       api_status,

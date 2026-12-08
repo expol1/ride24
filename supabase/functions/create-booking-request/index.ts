@@ -31,6 +31,8 @@ type BookingBody = {
   additional_driver_id?: unknown;
   main_driver_license_since?: unknown;
   premtimi_birth_date?: unknown;
+  rentacarzone_birth_date?: unknown;
+  rentacarzone_additional_driver?: unknown;
   pickup_location?: unknown;
   return_location?: unknown;
   terms_accepted?: unknown;
@@ -1102,6 +1104,16 @@ serve(async (req) => {
     }
 
     const isPremtimiBooking = car.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
+    const isRentACarZoneBooking = car.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445";
+    // Rent a Car Zone: the free second driver is entered by name and date of
+    // birth (the partner checks age from the date), not chosen from a profile.
+    if (isRentACarZoneBooking && additionalDriverId) {
+      return jsonResponse(req, {
+        code: "RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED",
+        error: "W Rent a Car Zone wpisz imię, nazwisko i datę urodzenia dodatkowego kierowcy (bezpłatnie).",
+        error_en: "For Rent a Car Zone enter the additional driver's first name, last name and date of birth (free).",
+      }, 400);
+    }
     // Arvent (production rule, kept for older APKs): the date saved for the
     // SELECTED main driver always wins, so a form can never apply another
     // person's date. A typed date is used only when that person has none saved,
@@ -1236,8 +1248,23 @@ serve(async (req) => {
         const { premtimiControlledAccess } = await import("../_shared/premtimi-controlled-access.mjs");
         premtimiControlled = (await premtimiControlledAccess(admin, user.id)).canBook === true;
       }
+      // Rent a Car Zone: its own per-partner switch on top of the sales flag; with
+      // public sales closed only the controlled owner admin in LIVE (off by default).
+      let rentACarZoneClosed = false;
+      let rentACarZoneControlled = false;
+      if (isRentACarZoneBooking) {
+        const { rczSalesOpen } = await import("../_shared/rentacarzone-environment.mjs");
+        const env = (k: string) => Deno.env.get(k);
+        if (!rczSalesOpen(car.partner, env)) {
+          const { rczEntryAllowed } = await import("../_shared/rentacarzone-controlled-access.mjs");
+          rentACarZoneControlled = await rczEntryAllowed(admin, car.partner, user.id, env);
+          rentACarZoneClosed = !rentACarZoneControlled;
+        }
+      }
       if (
-        (car.partner.api_enabled !== true && !premtimiControlled)
+        // Premtimi expression unchanged; Rent a Car Zone controlled owner added separately.
+        ((car.partner.api_enabled !== true && !premtimiControlled) && !rentACarZoneControlled)
+        || rentACarZoneClosed
         || !isUuid(body.api_quote_id)
       ) {
         return jsonResponse(
@@ -1349,7 +1376,7 @@ serve(async (req) => {
     const currency = safeCurrency(
       apiQuoteCurrency || car.partner.currency || "EUR",
     );
-    const rate = await exchangeRate(currency, isPremtimiBooking || car.partner.api_provider === "arvent_kolaycar");
+    const rate = await exchangeRate(currency, isPremtimiBooking || isRentACarZoneBooking || car.partner.api_provider === "arvent_kolaycar");
     let onlinePaymentPln = apiOnlinePaymentPln(commission, rate, discountPercent);
 
     if (
@@ -1486,6 +1513,46 @@ serve(async (req) => {
         // Store DOB only in the claimed, server-only quote. The form never sees other customers' details.
         const saved=await admin.from("api_quotes").update({raw_response:{...raw,
           premtimi:{...raw.premtimi,birth:body.premtimi_birth_date}}}).eq("id",quoteClaim.row.id)
+          .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
+        if(saved.error || !saved.data) throw quoteChanged();
+      }
+      if (isRentACarZoneBooking) {
+        // The partner requires the main driver's date of birth (minimum age 25).
+        const {rczBookingRequest,rczAdditionalDriver,rczAgeAt}=await import("../_shared/rentacarzone-catalog.mjs");
+        if (!pricingItemsSnapshot || !quoteClaim || !isRecord(raw) || !isRecord(raw.rentacarzone)) throw quoteChanged();
+        const accepted=raw.rentacarzone as Record<string, unknown>;
+        const pickupAt=String((accepted.query as Record<string, unknown>)?.pickupAt??"");
+        // Free second driver (optional). Validated here; never logged.
+        let second: {firstName:string,lastName:string,dateOfBirth:string,licenceNumber?:string}|null=null;
+        try {
+          second=rczAdditionalDriver(body.rentacarzone_additional_driver??null,pickupAt);
+        } catch (e) {
+          const young=e instanceof Error && e.message==="RCZ_ADDITIONAL_DRIVER_TOO_YOUNG";
+          throw new BookingOptionsError(young?"RCZ_ADDITIONAL_DRIVER_TOO_YOUNG":"RCZ_ADDITIONAL_DRIVER_INVALID",
+            young?"Dodatkowy kierowca musi mieć co najmniej 25 lat w dniu odbioru.":"Sprawdź imię, nazwisko i datę urodzenia dodatkowego kierowcy.",
+            young?"The additional driver must be at least 25 on the pick-up date.":"Check the additional driver's first name, last name and date of birth.",400);
+        }
+        try {
+          rczBookingRequest({offerId:"validate",partnerReference:"R24-RCZT-validate",
+            expectedTotal:Number((pricingItemsSnapshot as Record<string, unknown>).partner_cents)/100,
+            driver:{name:mainDriverName,email:user.email,phone:profilePhone,date_of_birth:body.rentacarzone_birth_date},
+            extras:(Array.isArray(accepted.extras)?accepted.extras:[]) as never[],
+            pickupAt, additionalDriver:second});
+        } catch {
+          throw new BookingOptionsError("RCZ_DRIVER_OR_QUOTE_INVALID",
+            "Sprawdź datę urodzenia (min. 25 lat), dane kierowcy i aktualną cenę.",
+            "Check the date of birth (minimum age 25), driver details and current price.",400);
+        }
+        if (second) {
+          // Shown on the Ride24 booking and voucher like any second driver.
+          additionalDriverName=`${second.firstName} ${second.lastName}`.slice(0,200);
+          additionalDriverAge=rczAgeAt(second.dateOfBirth,pickupAt);
+          if (!driverAgeAllowed(additionalDriverAge, car, car.partner)) throw new BookingOptionsError("RCZ_ADDITIONAL_DRIVER_TOO_YOUNG",
+            "Dodatkowy kierowca nie spełnia wymogu wieku.","The additional driver does not meet the age requirement.",400);
+        }
+        // Dates of birth are stored only in the claimed, server-only quote.
+        const saved=await admin.from("api_quotes").update({raw_response:{...raw,
+          rentacarzone:{...accepted,birth:body.rentacarzone_birth_date,additionalDriver:second}}}).eq("id",quoteClaim.row.id)
           .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
         if(saved.error || !saved.data) throw quoteChanged();
       }

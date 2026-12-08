@@ -1907,7 +1907,7 @@ async>
 .r24-client-price-deposit{background:#fffbeb;color:#92400e;padding:15px;margin-top:12px;border:1px solid #fde68a;border-radius:10px}
 </style>
 <link rel="stylesheet" href="assets/css/brand-logo.css?v=20261019b">
-<link rel="stylesheet" href="assets/css/client-panel-ux.css?v=20261121booking-details-v6">
+<link rel="stylesheet" href="assets/css/client-panel-ux.css?v=20261208-rcz-places-1">
 <link rel="stylesheet" href="assets/css/client-android-showcase.css?v=20261029a">
 <link rel="stylesheet" href="assets/css/client-mobile-dashboard-polish.css?v=20261115nav-compact-v3">
 <link rel="stylesheet" href="assets/css/booking-extras-visual-polish.css?v=20261113-switch">
@@ -2510,9 +2510,19 @@ Dodaj opinię w Trustpilot
     <script src="assets/helper/supabaseConfig.js"></script>
     <script src="assets/helper/bookingItemBreakdown.js"></script>
     <script src="assets/helper/caravelBookingDetails.js?v=20261120-booked-snapshot1"></script>
+    <script src="assets/helper/rentacarzoneLocations.js?v=20261208-rcz-places-1"></script>
+    <script>
+    // Rent a Car Zone bookings: stored location name -> PL/EN label; any other booking unchanged.
+    function rczPlaceName(booking, storedName, en) {
+        const lang = (en === undefined ? localStorage.getItem("client_lang") === "en" : en) ? "en" : "pl";
+        return window.Ride24RentACarZoneLocations
+            ? window.Ride24RentACarZoneLocations.displayName(booking && booking.partner_id, storedName, lang)
+            : storedName;
+    }
+    </script>
     <script src="assets/caravel-consent.js?v=20261120-extras-label-1"></script>
     <script type="module">
-    import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261205-premtimi-fees";
+    import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261207-rentacarzone-2";
     import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
@@ -2604,14 +2614,18 @@ window.openDetailsModal = function(
     if (booking) {
         const itinerary = el("div","r24-detail-itinerary");
         itinerary.append(
-            field(t("📍 Odbiór","📍 Pick-up"),booking.pickup_location || "—","r24-detail-pickup"),
-            field(t("🏁 Zwrot","🏁 Return"),booking.return_location || booking.pickup_location || "—","r24-detail-return"),
+            field(t("📍 Odbiór","📍 Pick-up"),(typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.pickup_location) || "—","r24-detail-pickup"),
+            field(t("🏁 Zwrot","🏁 Return"),(typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.return_location || booking.pickup_location) || "—","r24-detail-return"),
             field(t("Data i godzina odbioru","Pick-up date & time"),
                 formatDateTime(booking.start_date,booking.pickup_time)),
             field(t("Data i godzina zwrotu","Return date & time"),
                 formatDateTime(booking.end_date,booking.return_time))
         );
         overview.append(itinerary);
+        // Rent a Car Zone only: office vs car delivery, agree the place, partner contact number.
+        const rczPlaceInfo = window.Ride24RentACarZoneLocations
+            ? window.Ride24RentACarZoneLocations.detailText(booking.partner_id,booking.pickup_location,isEn ? "en" : "pl") : "";
+        if (rczPlaceInfo) overview.append(el("p","r24-detail-rcz-place",rczPlaceInfo));
         const amounts = el("div","r24-detail-amounts");
         const partnerCurrency = booking.car_classes?.partners?.currency || currency || "EUR";
         amounts.append(
@@ -4217,8 +4231,8 @@ else if (s === 'paid') {
 // Their precise status is already shown in the status tile above.
 actionsHtml += `</div>`;
 
-                    const pickup = booking.pickup_location || "—";
-                    const drop = booking.return_location || pickup;
+                    const pickup = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.pickup_location,isEn) || "—";
+                    const drop = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.return_location,isEn) || pickup;
                     // 🔥 GODZINY (NOWE)
 const pickupTime = booking.pickup_time || "10:00";
 const dropTime = booking.return_time || "10:00";
@@ -5829,8 +5843,8 @@ window.r24OpenPaymentBookingCard = async function(bookingId, trigger = null) {
         };
         const snap = booking.vehicle_snapshot || {};
         const carName = window.ride24VehicleLabel(snap,booking.car_classes,isEn);
-        const pickupLoc = booking.pickup_location || "—";
-        const dropLoc = booking.return_location || pickupLoc;
+        const pickupLoc = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.pickup_location,isEn) || "—";
+        const dropLoc = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.return_location,isEn) || pickupLoc;
         const fmtDate = (date,time) => date ? date+" "+String(time || "10:00").slice(0,5) : "—";
         const fmtAmount = value => {
             const n = Number(value ?? 0);

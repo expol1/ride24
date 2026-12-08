@@ -705,3 +705,9 @@ html:lang(en) #view-payments {
   #bookingDetailsModal .r24-details-footer .btn-primary {width:100%!important}
   #bookingDetailsModal .modal-actions.r24-details-footer {padding:10px 12px!important}
 }
+
+/* Rent a Car Zone only: office vs car delivery note in booking details. */
+#bookingDetailsModal .r24-detail-rcz-place {
+  margin: 10px 0 0; padding: 10px 12px; border: 1px solid #FCD34D; border-radius: 12px;
+  background: #FFFBEB; color: #78350F; font-size: 13px; line-height: 1.45;
+}

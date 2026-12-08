@@ -1,0 +1,225 @@
+{
+ "run": "2026-12-08, API TEST, tests/rentacarzone-live-test.mjs (strict adapter, no tolerant env for offers)",
+ "bookings": {
+  "T-AKDBPV": "cancelled (read back)",
+  "T-EVVD5S": "cancelled (read back)"
+ },
+ "results": [
+  {
+   "id": 1,
+   "name": "ping: Ride24 identity, TEST mode",
+   "result": "PASS",
+   "note": "partner=Ride24 mode=test"
+  },
+  {
+   "id": 2,
+   "name": "locations mapped (real codes, North Cyprus)",
+   "result": "PASS",
+   "note": "ALSANCAK,ECN,KYRENIA,NICOSIA,FAMAGUSTA"
+  },
+  {
+   "id": 3,
+   "name": "extras: seats free, paid FULL_INSURANCE not sold",
+   "result": "PASS",
+   "note": "BABY_SEAT=0, CHILD_SEAT=0"
+  },
+  {
+   "id": 4,
+   "name": "terms vs agreed",
+   "result": "PASS",
+   "note": "DISCREPANCIES: vat=null"
+  },
+  {
+   "id": 5,
+   "name": "offers ECN 7d: EUR, totals, compliance report",
+   "result": "PASS",
+   "note": "5 offers, 5 publishable under agreed terms, withheld=0, issues=none"
+  },
+  {
+   "id": 6,
+   "name": "offers KYRENIA 3d: EUR, totals, compliance report",
+   "result": "PASS",
+   "note": "5 offers, 5 publishable under agreed terms, withheld=0, issues=none"
+  },
+  {
+   "id": 7,
+   "name": "offers NICOSIA 14d: EUR, totals, compliance report",
+   "result": "PASS",
+   "note": "5 offers, 5 publishable under agreed terms, withheld=0, issues=none"
+  },
+  {
+   "id": 8,
+   "name": "driver aged 22 refused",
+   "result": "PASS",
+   "note": "400 driver_too_young"
+  },
+  {
+   "id": 9,
+   "name": "rental of 2 days refused",
+   "result": "PASS",
+   "note": "400 rental_too_short"
+  },
+  {
+   "id": 10,
+   "name": "quote with free child seats: items add up, seats 0 EUR",
+   "result": "PASS",
+   "note": "economy-nissan-march-automatic: total 242.69 EUR, extras CHILD_SEAT=0,BABY_SEAT=0"
+  },
+  {
+   "id": 11,
+   "name": "FULL_INSURANCE is charged by the supplier (not sold by Ride24)",
+   "result": "FAIL",
+   "note": "400 unknown_extra"
+  },
+  {
+   "id": 12,
+   "name": "booking: test=true, number T-, expectedTotal, partnerReference",
+   "result": "PASS",
+   "note": "T-AKDBPV status=confirmed manual_review=false"
+  },
+  {
+   "id": 13,
+   "name": "retry with the same partnerReference returns the same booking",
+   "result": "PASS",
+   "note": "T-AKDBPV"
+  },
+  {
+   "id": 14,
+   "name": "replay with an invalid offerId and the same reference: no second booking",
+   "result": "PASS",
+   "note": "T-AKDBPV"
+  },
+  {
+   "id": 15,
+   "name": "GET booking verified against the request",
+   "result": "PASS",
+   "note": "status=confirmed manual_review=false"
+  },
+  {
+   "id": 16,
+   "name": "changed price (wrong expectedTotal) is refused, no booking",
+   "result": "PASS",
+   "note": "price_changed"
+  },
+  {
+   "id": 17,
+   "name": "cancel, then cancel again (idempotent)",
+   "result": "PASS",
+   "note": "cancelled, again cancelled (already)"
+  },
+  {
+   "id": 18,
+   "name": "cancelled booking read back as definitive rejection",
+   "result": "PASS",
+   "note": "cancelled"
+  },
+  {
+   "id": 19,
+   "name": "expired offer on quote: 409 offer_expired",
+   "result": "PASS",
+   "note": "409 offer_expired (separate single call with an offerId from 7.12.2026; the full run was started without it)"
+  },
+  {
+   "id": 20,
+   "name": "unknown booking: 404",
+   "result": "PASS",
+   "note": "404 not_found"
+  },
+  {
+   "id": 21,
+   "name": "invalid key: 401, key not leaked",
+   "result": "PASS",
+   "note": "401 invalid_key"
+  },
+  {
+   "id": 22,
+   "name": "CDW included in the price (insurance text or includedExtras)",
+   "result": "PASS",
+   "note": "all 5 offers; Nissan March dailyRate=34.67"
+  },
+  {
+   "id": 23,
+   "name": "maximum excess EUR 200 stated, never zero excess",
+   "result": "PASS",
+   "note": "stated on every offer"
+  },
+  {
+   "id": 24,
+   "name": "deposit 0 in offers, quote and terms (null never read as 0)",
+   "result": "PASS",
+   "note": "offers 0, quote 0, terms.deposit.required=false, classes 0"
+  },
+  {
+   "id": 25,
+   "name": "taxesIncluded=true (vat null accepted)",
+   "result": "PASS",
+   "note": "vat offer=null quote=null terms=null"
+  },
+  {
+   "id": 26,
+   "name": "free cancellation 24 h before pick-up (terms and booking cancelUntil)",
+   "result": "PASS",
+   "note": "terms 24 h (cancelUntil checked in 27)"
+  },
+  {
+   "id": 27,
+   "name": "POST /bookings answers \"confirmed\" at once; cancelUntil = pick-up − 24 h",
+   "result": "PASS",
+   "note": "T-EVVD5S confirmed"
+  },
+  {
+   "id": 28,
+   "name": "free additional driver: allowed in terms at 0, name on the booking, total unchanged",
+   "result": "PASS",
+   "note": "T-EVVD5S: additionalDriverName verified, total 242.69 EUR, deposit 0"
+  },
+  {
+   "id": 29,
+   "name": "additional driver under 25 refused (driver_too_young), no booking made",
+   "result": "PASS",
+   "note": "400 driver_too_young"
+  },
+  {
+   "id": 30,
+   "name": "no double CDW: quote without extras = offer total; no CDW/included line charged",
+   "result": "PASS",
+   "note": "quote 242.69 = offer 242.69; includedExtras=[{\"code\":\"CDW\",\"name\":\"CDW, maximum excess EUR 200\"}]"
+  },
+  {
+   "id": 31,
+   "name": "FULL_INSURANCE removed: not listed, quote refused with unknown_extra",
+   "result": "PASS",
+   "note": "400 unknown_extra"
+  },
+  {
+   "id": 32,
+   "name": "child and baby seats free (catalogue and quote)",
+   "result": "PASS",
+   "note": "CHILD_SEAT, BABY_SEAT: 0 EUR"
+  },
+  {
+   "id": 33,
+   "name": "locations: office address/phone, hours for all; delivery points need no own address",
+   "result": "PASS",
+   "note": "all filled"
+  },
+  {
+   "id": 34,
+   "name": "bag capacity: car.bags or terms.classes[].bags",
+   "result": "PASS",
+   "note": "economy-nissan-march-automatic=1, economy-mazda-demio-2-automatic=1, economy-toyota-passo-automatic=1, family-nissan-note-automatic=2, family-nissan-ad-automatic=2"
+  },
+  {
+   "id": 35,
+   "name": "totals: dailyRate × days = rental; total = rental + extras + location fees (+ young driver)",
+   "result": "PASS",
+   "note": "5 offers consistent; quote 242.69 EUR"
+  },
+  {
+   "id": 36,
+   "name": "cancel the confirmed booking with the additional driver",
+   "result": "PASS",
+   "note": "T-EVVD5S cancelled"
+  }
+ ]
+}

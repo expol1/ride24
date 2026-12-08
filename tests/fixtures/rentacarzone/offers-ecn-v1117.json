@@ -1,0 +1,221 @@
+{
+ "search": {
+  "pickupLocation": "ECN",
+  "returnLocation": "ECN",
+  "pickupAt": "2027-01-06T10:00",
+  "returnAt": "2027-01-13T10:00",
+  "days": 7,
+  "currency": "EUR",
+  "driverAge": 35
+ },
+ "offers": [
+  {
+   "offerId": "CfDJ8-fixture-v1117-offer-1",
+   "expiresAtUtc": "2026-12-07T13:00:00Z",
+   "car": {
+    "brand": "Nissan",
+    "model": "March",
+    "year": 2020,
+    "class": {
+     "code": "economy",
+     "name": "Economy"
+    },
+    "transmission": "Automatic",
+    "fuel": "Petrol",
+    "seats": 5,
+    "bags": null,
+    "features": [
+     "ABS",
+     "Airbags",
+     "Air Conditioning"
+    ],
+    "photoUrl": "https://rentacarzone.com/images/rent-a-car/9-23/nissan-march-economic-2020-north-cyprus.png"
+   },
+   "available": 4,
+   "mileageLimitKmPerDay": null,
+   "insurance": null,
+   "minDriverAge": 25,
+   "deposit": 0,
+   "price": {
+    "currency": "EUR",
+    "days": 7,
+    "dailyRate": 31.17,
+    "rental": 218.19,
+    "youngDriverSurcharge": null,
+    "locationFees": null,
+    "vat": null,
+    "total": 218.19,
+    "taxesIncluded": true
+   },
+   "payAtPickup": true,
+   "includedExtras": []
+  },
+  {
+   "offerId": "CfDJ8-fixture-v1117-offer-2",
+   "expiresAtUtc": "2026-12-07T13:00:00Z",
+   "car": {
+    "brand": "Mazda",
+    "model": "Demio 2",
+    "year": 2017,
+    "class": {
+     "code": "economy",
+     "name": "Economy"
+    },
+    "transmission": "Automatic",
+    "fuel": "Petrol",
+    "seats": 5,
+    "bags": null,
+    "features": [
+     "ABS",
+     "Airbags",
+     "Air Conditioning"
+    ],
+    "photoUrl": "https://rentacarzone.com/images/rent-a-car/6-16/mazda-demio-2-family-2017-north-cyprus.png"
+   },
+   "available": 1,
+   "mileageLimitKmPerDay": null,
+   "insurance": null,
+   "minDriverAge": 25,
+   "deposit": 0,
+   "price": {
+    "currency": "EUR",
+    "days": 7,
+    "dailyRate": 32.37,
+    "rental": 226.59,
+    "youngDriverSurcharge": null,
+    "locationFees": null,
+    "vat": null,
+    "total": 226.59,
+    "taxesIncluded": true
+   },
+   "payAtPickup": true,
+   "includedExtras": []
+  },
+  {
+   "offerId": "CfDJ8-fixture-v1117-offer-3",
+   "expiresAtUtc": "2026-12-07T13:00:00Z",
+   "car": {
+    "brand": "Toyota",
+    "model": "Passo",
+    "year": 2022,
+    "class": {
+     "code": "economy",
+     "name": "Economy"
+    },
+    "transmission": "Automatic",
+    "fuel": "Petrol",
+    "seats": 5,
+    "bags": null,
+    "features": [
+     "ABS",
+     "Airbags",
+     "Parking Sensors",
+     "Air Conditioning"
+    ],
+    "photoUrl": "https://rentacarzone.com/images/rent-a-car/5-24/toyota-passo-economic-2022-north-cyprus.png"
+   },
+   "available": 1,
+   "mileageLimitKmPerDay": null,
+   "insurance": null,
+   "minDriverAge": 25,
+   "deposit": 0,
+   "price": {
+    "currency": "EUR",
+    "days": 7,
+    "dailyRate": 32.37,
+    "rental": 226.59,
+    "youngDriverSurcharge": null,
+    "locationFees": null,
+    "vat": null,
+    "total": 226.59,
+    "taxesIncluded": true
+   },
+   "payAtPickup": true,
+   "includedExtras": []
+  },
+  {
+   "offerId": "CfDJ8-fixture-v1117-offer-4",
+   "expiresAtUtc": "2026-12-07T13:00:00Z",
+   "car": {
+    "brand": "Nissan",
+    "model": "Note",
+    "year": 2021,
+    "class": {
+     "code": "family",
+     "name": "Family"
+    },
+    "transmission": "Automatic",
+    "fuel": "Petrol",
+    "seats": 5,
+    "bags": null,
+    "features": [
+     "ABS",
+     "Airbags",
+     "Parking Sensors",
+     "Air Conditioning"
+    ],
+    "photoUrl": "https://rentacarzone.com/images/rent-a-car/13-20/nissan-note-family-2021.png"
+   },
+   "available": 2,
+   "mileageLimitKmPerDay": null,
+   "insurance": null,
+   "minDriverAge": 25,
+   "deposit": 0,
+   "price": {
+    "currency": "EUR",
+    "days": 7,
+    "dailyRate": 33.57,
+    "rental": 234.99,
+    "youngDriverSurcharge": null,
+    "locationFees": null,
+    "vat": null,
+    "total": 234.99,
+    "taxesIncluded": true
+   },
+   "payAtPickup": true,
+   "includedExtras": []
+  },
+  {
+   "offerId": "CfDJ8-fixture-v1117-offer-5",
+   "expiresAtUtc": "2026-12-07T13:00:00Z",
+   "car": {
+    "brand": "Nissan",
+    "model": "AD",
+    "year": 2022,
+    "class": {
+     "code": "family",
+     "name": "Family"
+    },
+    "transmission": "Automatic",
+    "fuel": "Petrol",
+    "seats": 5,
+    "bags": null,
+    "features": [
+     "ABS",
+     "Airbags",
+     "Parking Sensors",
+     "Air Conditioning"
+    ],
+    "photoUrl": "https://rentacarzone.com/images/rent-a-car/8-19/nissan-ad-station-family-2022.png"
+   },
+   "available": 1,
+   "mileageLimitKmPerDay": null,
+   "insurance": null,
+   "minDriverAge": 25,
+   "deposit": 0,
+   "price": {
+    "currency": "EUR",
+    "days": 7,
+    "dailyRate": 35.97,
+    "rental": 251.79,
+    "youngDriverSurcharge": null,
+    "locationFees": null,
+    "vat": null,
+    "total": 251.79,
+    "taxesIncluded": true
+   },
+   "payAtPickup": true,
+   "includedExtras": []
+  }
+ ]
+}
