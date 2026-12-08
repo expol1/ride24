@@ -108,8 +108,15 @@ Pełny zestaw 36 kontroli (`tests/rentacarzone-live-test.mjs`, wynik: [`live-tes
   `confirmed` od razu (27), bezpłatny dodatkowy kierowca (28), kierowca < 25 odrzucony (29), brak podwójnego CDW (30), FULL_INSURANCE usunięte (31),
   foteliki 0 EUR (32), lokalizacje (33), bagażnik 1/2 (34), sumy (35).
 - 19 (wygasła oferta → `409 offer_expired`) PASS w osobnym pojedynczym wywołaniu z `offerId` z 7.12.2026 (pełny przebieg uruchomiono bez tego argumentu).
-- **11 FAIL – oczekiwany, test nieaktualny:** sprawdza stary stan („FULL_INSURANCE sprzedawane przez dostawcę”); API odpowiada `400 unknown_extra`,
-  co jest dokładnie wymaganym stanem z testu 31. Testu nie zmieniono (bez zgody właściciela).
+- **11 FAIL w przebiegu rzeczywistym – test był nieaktualny:** sprawdzał stary stan („FULL_INSURANCE sprzedawane przez dostawcę”); API odpowiedziało
+  `400 unknown_extra`, czyli wymaganym stanem (potwierdzonym w rzeczywistym teście 31).
+- **Test 11 zaktualizowany (za zgodą właściciela, 8.12.2026)** do ostatecznych warunków: oferta przechodzi ścisłą kontrolę zgodności
+  (`terms_confirmed`, `cdw_included`, udział maks. 200 EUR), `insurance`/`includedExtras` podają CDW i 200 EUR, bez „full insurance”/„zero excess”,
+  `includedExtras` tylko CDW, brak ubezpieczenia w katalogu dodatków i w pozycjach wyceny, cena wyceny = cena oferty (CDW w cenie),
+  zamówienie FULL_INSURANCE → `4xx unknown_extra`. Pozostałe asercje (w tym 22, 23, 30, 31) i adapter bez zmian.
+  **Nie uruchamiano go ponownie na rzeczywistym API** (polecenie właściciela; odmowę potwierdził rzeczywisty test 31). Sprawdzono go tylko lokalnie,
+  **SYMULACJA** (atrapa `fetch`, dane z odpowiedzi API z 8.12): scenariusz zgodny → PASS; FULL_INSURANCE sprzedawane, FULL_INSURANCE w
+  `includedExtras`, udział 500 EUR, brak CDW → FAIL (test nie przepuszcza niezgodności). Testy jednostkowe RCZ 65/65 PASS.
 - Uwaga (nie blokuje): test 4 raportuje `vat=null` w `/terms`; VAT potwierdzony przez `taxesIncluded=true`.
 - Rezerwacje testowe: **T-AKDBPV** i **T-EVVD5S** (`test=true`) – anulowane, odczyt potwierdza `status=cancelled`. Test 29 nie tworzy rezerwacji.
 - Łącznie kilkadziesiąt zapytań do API TEST (8 kontrolnych + pełny zestaw + 1 + 2 odczyty statusu), bez 403. Bez Stripe (płatność sprawdzimy przy kontrolowanej rezerwacji LIVE), bez bazy, bez e-maili.

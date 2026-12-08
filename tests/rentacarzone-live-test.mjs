@@ -86,9 +86,27 @@ await check(10, 'quote with free child seats: items add up, seats 0 EUR', async 
   journey = {accepted, ...(await rczFreshQuote(api, accepted, 'test', tolerant))};
   return `${accepted.group}: total ${journey.priced.totalCents / 100} EUR, extras ${journey.priced.items.map(i => i.code + '=' + i.total_cents).join(',')}`;
 });
-await check(11, 'FULL_INSURANCE is charged by the supplier (not sold by Ride24)', async () => {
-  const q = (await api.quote({offerId: journey.offerId, extras: [{code: 'FULL_INSURANCE', quantity: 1}]})).data;
-  return `quote total ${q.total} vs ${journey.priced.totalCents / 100} without it`;
+// Final agreed terms (8.12.2026): CDW with a maximum excess of EUR 200 is part
+// of the price; FULL_INSURANCE is never a paid extra (ordering it: unknown_extra).
+// Replaces the earlier check "FULL_INSURANCE is charged by the supplier".
+await check(11, 'FULL_INSURANCE not a paid extra (quote: unknown_extra); CDW max excess EUR 200 included in the price', async () => {
+  ok(journey?.group, 'no quote from check 10 (offer not accepted by the adapter)');
+  const pqd = journey.group.provider_quote_data;
+  ok(pqd.terms_confirmed === true, 'offer fails the strict compliance check: ' + JSON.stringify(journey.group.features?.terms_unconfirmed));
+  ok(journey.group.features?.cdw_included === true && journey.group.features?.insurance_excess_max_eur === RCZ_AGREED_TERMS.maxExcessEur,
+    'CDW / maximum excess not confirmed on the offer');
+  const stated = [pqd.insurance, ...pqd.included_extras.map(x => `${x.code} ${x.name}`)].filter(Boolean).join(' | ');
+  ok(/\bCDW\b/i.test(stated) && /\b200\b/.test(stated), 'offer does not state CDW with EUR 200: ' + stated);
+  ok(!/FULL[_ ]?INSURANCE|\b(no|zero|nil|without)\s+excess\b/i.test(stated), 'offer claims full insurance / zero excess: ' + stated);
+  ok(pqd.included_extras.every(x => /^CDW$/i.test(x.code)), 'includedExtras other than CDW: ' + JSON.stringify(pqd.included_extras));
+  ok(!journey.catalogue.some(e => /INSURANCE|CDW/i.test(e.code)), 'insurance in the sellable extras catalogue');
+  ok(!journey.priced.items.some(i => /INSURANCE|CDW/i.test(i.code)), 'insurance charged as a separate item');
+  ok(journey.priced.totalCents === Math.round(pqd.total * 100), `quote ${journey.priced.totalCents / 100} vs offer ${pqd.total}: CDW must be inside the price`);
+  let refused;
+  try { const q = (await api.quote({offerId: journey.offerId, extras: [{code: 'FULL_INSURANCE', quantity: 1}]})).data; refused = 'accepted, total ' + q.total; }
+  catch (e) { refused = e instanceof RczError ? `${e.status} ${e.code}` : String(e?.message ?? e); }
+  ok(/^4\d\d unknown_extra$/.test(refused), 'FULL_INSURANCE quote: ' + refused);
+  return `${refused}; CDW max EUR 200 in price ${pqd.total} EUR`;
 });
 const prepared = (additionalDriver = null) => {
   const id = randomUUID();

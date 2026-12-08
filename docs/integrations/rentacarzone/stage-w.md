@@ -4,6 +4,20 @@ Status: **przygotowany do akceptacji, NIE wykonany** (8.12.2026: API TEST partne
 na produkcji: `true, true, false`). Wymaga: (1) sekretu `whsec_…` od Rent a Car Zone przekazanego bezpiecznym kanałem,
 (2) osobnej, wyraźnej zgody właściciela na każdy krok oznaczony **[PRODUKCJA]**.
 
+## Gotowość (sprawdzone 8.12.2026, bez zmian na produkcji)
+
+| Warunek | Stan |
+|---|---|
+| Krok 0 na produkcji (odczyt) | `true, true, false` – schemat i funkcja nie istnieją, partner wyłączony |
+| Plik migracji | blob `76fe7b62af08378eff48015a43b77b58e19ba391` – zgodny z opisem poniżej |
+| Funkcja `rentacarzone-webhook` | `deno check` bez błędów; importuje tylko `supabase-js` i `_shared/rentacarzone-webhook.mjs` |
+| Testy webhooka | w `tests/rentacarzone.test.mjs` (CI) – PASS; lokalnie 15/15 (7.12.2026) |
+| API TEST partnera | warunki spełnione (HANDOVER 7b) |
+| Sekret `whsec_` | **brak – jedyny brakujący element** |
+
+Po otrzymaniu sekretu: kroki 0–6 poniżej, w tej kolejności, każdy krok **[PRODUKCJA]** po osobnej zgodzie właściciela.
+Sekret wprowadza właściciel w Dashboard (krok 3) – nie trafia do czatu, repozytorium ani logów.
+
 ## Zakres – wyłącznie
 
 | Element | Co | Czego NIE obejmuje |
