@@ -1,6 +1,7 @@
 // Partner-specific voucher notices, keyed strictly by partners.id (never by country).
 // A partner without an entry gets exactly the voucher it had before.
 import { wrapVoucherText } from "./voucher-booking-items.mjs";
+import { rczLocationInfo, RCZ_KIND_TEXT } from "./rentacarzone-locations.mjs";
 
 // GoRide Oman (Ayoun Salalah Commercial Business SPC), info@gorideoman.com,
 // Muscat + Salalah, standard Partner Account without API.
@@ -21,7 +22,7 @@ const NOTICES = Object.freeze({
   "7fe075ea-60b1-44af-8f83-a18cd269e445": Object.freeze({
     en: Object.freeze({
       title: "RENT A CAR ZONE RENTAL TERMS",
-      body: "The rental is paid to Rent a Car Zone at pick-up, in cash or by card. No deposit, no card hold and no credit card are required. CDW included – maximum excess EUR 200 for covered damage; the exclusions in the partner's rental terms apply. Mileage is unlimited. Fuel policy: same to same. The main driver must be at least 25 years old. Minimum rental 3 days. An additional driver and child seats are free. 24/7 assistance. Free cancellation with the partner up to 24 hours before pick-up. Driving into the southern part of Cyprus is not allowed. VAT and local taxes are included. Show the booking number of Rent a Car Zone, a driving licence and a passport or ID card at the desk.",
+      body: "The rental is paid to Rent a Car Zone at pick-up, in cash or by card. No deposit, no card hold and no credit card are required. CDW included – maximum excess EUR 200 for covered damage; the exclusions in the partner's rental terms apply. Mileage is unlimited. Fuel policy: same to same. The main driver must be at least 25 years old. Minimum rental 3 days. An additional driver and child seats are free. 24/7 assistance. Free cancellation with the partner up to 24 hours before pick-up. Driving into the southern part of Cyprus is not allowed. VAT and local taxes are included. Show the booking number of Rent a Car Zone, a driving licence and a passport or ID card at pick-up.",
     }),
     pl: Object.freeze({
       title: "WARUNKI WYNAJMU RENT A CAR ZONE",
@@ -52,6 +53,25 @@ export function premtimiVoucherBorderDetail(booking,lang) {
   const border=booking.pricing_items_snapshot?.premtimi_border;
   const names=Object.hasOwn(coverage,border)?coverage[border]:["Not specified; confirm with the rental office","Nie określono; potwierdź w wypożyczalni"];
   return lang==="pl"?"Wyjazd za granicę: "+names[1]+".":"Cross-border cover: "+names[0]+".";
+}
+
+// Rent a Car Zone only: pick-up/return place (office vs car delivery), how to agree
+// the place, and the approved partner contact/emergency number. "" for anyone else.
+export function rczVoucherPlaceDetail(booking, lang) {
+  if (booking?.partner_id !== "7fe075ea-60b1-44af-8f83-a18cd269e445") return "";
+  const l = lang === "pl" ? "pl" : "en";
+  const find = (loc, stored) => rczLocationInfo(loc?.location_name) ?? rczLocationInfo(loc?.display_name) ?? rczLocationInfo(stored);
+  const pickup = find(booking.pickupLocation, booking.pickup_location);
+  const back = find(booking.dropoffLocation, booking.return_location) ?? pickup;
+  if (!pickup) return "";
+  const kind = i => RCZ_KIND_TEXT[i.delivery ? "delivery" : "office"][l];
+  const notes = [pickup, back].map(i => i["note_" + l]);
+  return [
+    (l === "pl" ? "Miejsce odbioru: " : "Pick-up: ") + pickup[l] + " (" + kind(pickup) + ").",
+    (l === "pl" ? "Miejsce zwrotu: " : "Return: ") + back[l] + " (" + kind(back) + ").",
+    ...new Set(notes),
+    RCZ_KIND_TEXT.phone[l] + ": " + pickup.phone + ".",
+  ].join(" ");
 }
 
 export function partnerVoucherNotice(partnerId) {
@@ -91,7 +111,7 @@ export function appendPartnerVoucherNotice({ pdfDoc, firstPage, font, bold, rgb,
   let y = 650;
   for (const lang of ["en", "pl"]) {
     const { title, body } = notice[lang];
-    const detail=premtimiVoucherBorderDetail(booking,lang);
+    const detail=premtimiVoucherBorderDetail(booking,lang)||rczVoucherPlaceDetail(booking,lang);
     const lines = wrapVoucherText(body + (detail ? " " + detail : ""), font, 11, 470);
     const height = 34 + lines.length * 16 + 12;
     page.drawRectangle({ x: 45, y: y - height + 18, width: 510, height, color: tint });

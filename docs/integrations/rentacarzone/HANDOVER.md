@@ -110,6 +110,20 @@ Lokalizacje znormalizowane wyłącznie dla RCZ (nazwy PL/EN, bez adresu biura w 
 opłaty z API bez zmian) – opis w README, test na prawdziwej odpowiedzi `tests/fixtures/rentacarzone/locations-20261208.json`.
 Po normalizacji jedyny brak w lokalizacjach: **telefon biura ALSANCAK**. Nadal blokuje: `includedExtras` „FULL_INSURANCE / Full Insurance”.
 
+**Wyświetlanie miejsc (zatwierdzone 8.12.2026, tylko RCZ):** jedno źródło danych `_shared/rentacarzone-locations.mjs` (lustro w przeglądarce:
+`assets/helper/rentacarzoneLocations.js`, test pilnuje identyczności). Wewnętrzne klucze `location_name`, `external_id` i dopasowanie wyszukiwarki bez zmian.
+- Wyniki wyszukiwania (`search-api` dodaje `rentacarzone_location` tylko do kart RCZ; `results.html`): etykieta PL/EN, znacznik
+  „Biuro wypożyczalni” / „Dostawa samochodu”, informacja o uzgodnieniu miejsca odbioru z partnerem (dostawa), numer kontaktowy z linkiem `tel:`.
+  Ogólny komunikat kontaktowy innych partnerów bez zmian.
+- Szczegóły rezerwacji (`klient.html`): etykiety PL/EN odbioru/zwrotu w liście, oknie szczegółów i karcie; w oknie szczegółów blok
+  „biuro / dostawa + uzgodnienie miejsca + numer”. Rezerwacje innych partnerów pokazują zapisany tekst jak dotąd.
+- Voucher: strona 1 – angielska etykieta miejsca (bez nowych wierszy, układ bez zmian), telefon i tel. alarmowy = `+90 533 885 55 33`, gdy
+  partner nie ma zapisanego numeru; strona „Ważne informacje” RCZ – pełny opis PL i EN (miejsce odbioru/zwrotu, biuro/dostawa, uzgodnienie miejsca,
+  „Kontakt i numer alarmowy Rent a Car Zone”). Numer nigdy nie jest przedstawiany jako numer osobnego biura; numer lokalizacji z API, jeśli się pojawi, ma pierwszeństwo.
+- Telefon biura w raporcie braków pokrywa zatwierdzony numer partnera (wartość z API pozostaje `null`) → **brak braków w lokalizacjach**.
+- Testy: `tests/backend-hardening/test-rentacarzone-place-display.mjs` (PL/EN, biuro/dostawa, numer, lustro przeglądarki, render PDF strony
+  vouchera w granicach strony, izolacja innych partnerów) – w CI `api-compatibility`.
+
 Ceny bez zmian (np. ECN 7 dni economy 242.69 EUR). Etap W pozostaje przygotowany (`stage-w.md`), nadal brak sekretu `whsec_`.
 
 ## 7. Stan API partnera (pomiar 7.12.2026, API TEST, `tests/rentacarzone-live-test.mjs`)

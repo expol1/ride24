@@ -48,7 +48,12 @@ punkty dostawy nigdy nie dostają adresu biura ani wymyślonego adresu/współrz
 tylko miejsce spotkania z API („Ercan Airport, arrivals hall”). `location_name` bez zmian (klucz dopasowania wyszukiwarki). Dostawa w mieście:
 `contact_required=true` → istniejący komunikat o kontakcie z partnerem przed odbiorem. Opłaty lokalizacyjne: wartości z API bez zmian
 (`null` zostaje `null`), tylko informacyjnie, zawarte w sumie partnera, nigdy druga opłata Ride24 (`extra_fee=false`, kwoty 0).
-Raport braków (`rczLocationGaps`): biuro – adres, miasto, telefon, godziny; punkty dostawy – tylko godziny.
+Raport braków (`rczLocationGaps`): biuro – adres, miasto, godziny (telefon pokrywa zatwierdzony numer partnera); punkty dostawy – tylko godziny.
+
+Wyświetlanie (tylko RCZ; dane: `_shared/rentacarzone-locations.mjs` + lustro `assets/helper/rentacarzoneLocations.js`): wyniki wyszukiwania,
+szczegóły rezerwacji w panelu klienta i voucher pokazują etykiety PL/EN, rozróżnienie „Biuro wypożyczalni” / „Dostawa samochodu”, przy dostawie
+informację o uzgodnieniu miejsca odbioru z partnerem oraz „Kontakt i numer alarmowy Rent a Car Zone: +90 533 885 55 33” (gdy API nie podaje
+numeru lokalizacji; nigdy jako numer osobnego biura). Klucze wewnętrzne i dopasowanie lokalizacji bez zmian.
 
 Dodatkowy kierowca (bezpłatny, tylko RCZ): pola imię, nazwisko, data urodzenia, opcjonalnie nr prawa jazdy w podsumowaniu rezerwacji
 (`bookingExtras.js`, gdy `quote.rentacarzone.additional_driver.allowed` i cena 0). Serwer (`create-booking-request`) sprawdza dane i wiek

@@ -160,6 +160,15 @@
             padding: 6px 12px; border: 1px solid #FCA5A5;
             border-radius: 999px; line-height: 1.35;
         }
+        /* Rent a Car Zone only: office vs car delivery, PL/EN place label, partner contact. */
+        .r24-rcz-place { margin-top: 8px; padding: 8px 12px; border: 1px solid #CBD5E1; border-radius: 12px;
+            background: #F8FAFC; color: #1E293B; font-size: 12px; line-height: 1.45; max-width: 100%; }
+        .r24-rcz-kind { display: inline-block; font-weight: 800; padding: 2px 8px; border-radius: 999px; margin-right: 4px; }
+        .r24-rcz-kind--office { background: #DCFCE7; color: #166534; }
+        .r24-rcz-kind--delivery { background: #FEF3C7; color: #92400E; }
+        .r24-rcz-note { margin-top: 4px; color: #475569; }
+        .r24-rcz-phone { margin-top: 2px; color: #475569; }
+        .r24-rcz-phone a { color: inherit; font-weight: 700; }
         /* SEKACJA CENY */
         .car-price-box { 
             width: 220px; min-width: 220px; background: var(--bg-price);
@@ -232,6 +241,7 @@
 <script src="assets/js/results-location-pricing.js?v=20261110a"></script>
 <script src="assets/js/car-location-scope.js?v=20261118"></script>
     <script src="assets/js/location-contact-notice.js?v=20261031a"></script>
+    <script src="assets/helper/rentacarzoneLocations.js?v=20261208-rcz-places-1"></script>
     <script src="assets/helper/turnstileWidget.js?v=20261127a" defer></script>
 <link rel="stylesheet" href="assets/css/brand-logo.css?v=20261019b">
 <style>.ride24-turnstile{display:block;width:100%;min-height:65px;margin:12px auto 0 auto;}</style>
@@ -1019,7 +1029,18 @@ let query = db
                     const minAge = Number(car.min_driver_age ?? car.partners?.min_driver_age ?? 21);
                     const maxAge = car.partners?.max_driver_age == null ? null : Number(car.partners.max_driver_age);
                     // Pickup contact guidance follows the selected location type, not the legacy partner toggle.
-                    const contactBadgeHtml = window.Ride24LocationContact.showForPickup(car, loc)
+                    // Rent a Car Zone only: its own office/delivery block replaces the generic contact chip.
+                    const rczPlaces = car.rentacarzone_location && window.Ride24RentACarZoneLocations
+                        && window.Ride24RentACarZoneLocations.isPartner(car.partners && car.partners.id)
+                        ? car.rentacarzone_location : null;
+                    const rczPlaceHtml = rczPlaces && rczPlaces.pickup
+                        ? window.Ride24RentACarZoneLocations.cardHtml(rczPlaces.pickup, lang)
+                          + (rczPlaces.dropoff && rczPlaces.dropoff.code !== rczPlaces.pickup.code
+                            ? '<div class="r24-rcz-place r24-rcz-return"><strong>' + (lang === "en" ? "Return: " : "Zwrot: ") + '</strong>'
+                              + escapeHtmlValue(window.Ride24RentACarZoneLocations.label(rczPlaces.dropoff, lang)) + "</div>"
+                            : "")
+                        : "";
+                    const contactBadgeHtml = window.Ride24LocationContact.showForPickup(car, loc) && !rczPlaceHtml
                         ? '<span class="r24-contact-chip">'
                             + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none"'
                             + ' stroke="currentColor" stroke-width="2" stroke-linecap="round"'
@@ -1036,7 +1057,7 @@ let query = db
                                 ? "Odbiór poza lotniskiem – skontaktuj się z wypożyczalnią"
                                 : "Non-airport pickup – contact the rental company")
                             + "</span></span>"
-                        : "";
+                        : rczPlaceHtml;
                     // 🛡️ 1️⃣ WALIDACJA DANYCH (Safe Prices)
                     // --- LOGIKA SEZONOWA RIDE24 ---
 

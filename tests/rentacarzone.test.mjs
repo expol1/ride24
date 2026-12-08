@@ -824,6 +824,9 @@ test('locations 8.12.2026 (real): one office, four delivery points; office addre
   assert.deepEqual(rows.map(r => [r.external_id, r.location_name, r.type, r.contact_required]), [
     ['ALSANCAK', 'Alsancak – Rent a Car Zone office', 'office', false], ['ECN', 'Ercan Airport (ECN)', 'airport', false],
     ['KYRENIA', 'Kyrenia (Girne)', 'city', true], ['NICOSIA', 'Nicosia (Lefkoşa)', 'city', true], ['FAMAGUSTA', 'Famagusta (Gazimağusa)', 'city', true]]);
-  // Only the office phone is still missing; delivery points need no own address or coordinates.
-  assert.deepEqual(rczLocationGaps(real), [{code: 'ALSANCAK', missing: ['phone']}]);
+  // Office phone: the approved partner contact number covers it (not an office-specific number);
+  // delivery points need no own address or coordinates -> nothing missing.
+  assert.deepEqual(rczLocationGaps(real), []);
+  assert.deepEqual([rczLocationDetails(real).ALSANCAK.phone, rczLocationDetails(real).ALSANCAK.contact_phone,
+    rczLocationDetails(real).ALSANCAK.contact_phone_source], [null, '+90 533 885 55 33', 'partner'], 'API value kept as null');
 });

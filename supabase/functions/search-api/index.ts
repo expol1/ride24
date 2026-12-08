@@ -767,6 +767,16 @@ async function searchPartner(
     if (dropoffLocation.id !== pickupLocation.id) {
       returnedLocations.push(dropoffLocation);
     }
+    // Rent a Car Zone only: PL/EN labels, office vs delivery, contact number (display only;
+    // external ids and location_name matching stay unchanged).
+    let rentACarZoneLocation: Record<string, unknown> | null = null;
+    if (pickupLocation.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445") {
+      const { rczLocationInfo } = await import("../_shared/rentacarzone-locations.mjs");
+      rentACarZoneLocation = {
+        pickup: rczLocationInfo(pickupLocation.external_id) ?? rczLocationInfo(pickupLocation.location_name),
+        dropoff: rczLocationInfo(dropoffLocation.external_id) ?? rczLocationInfo(dropoffLocation.location_name),
+      };
+    }
 
     const mergedFeatures: Record<string, unknown> = {
       ...publicFeatures(carClass.features),
@@ -820,6 +830,7 @@ async function searchPartner(
       ...(partner.api_provider==="arvent_kolaycar" ? {
         arvent_period_price:{pickup:partnerNetTotal,total:finalTotal},
       } : {}),
+      ...(rentACarZoneLocation ? { rentacarzone_location: rentACarZoneLocation } : {}),
       partners: {
         id: partner.id,
         company_name: partner.company_name,
