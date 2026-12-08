@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026, etap W: migracja wykonana, funkcja niewdrożona) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026, etap W: migracja i funkcja wdrożone; sekret webhooka nieaktywny – 503) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -10,7 +10,8 @@ Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium**
 Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feature/rentacarzone-integration`, **Draft PR #231**
 (`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
 0 rezerwacji). **Etap W, krok 1 wykonany 8.12.2026:** migracja `20261207120000_rentacarzone_webhook_inbox` jest na produkcji
-(sekcja 7c); funkcja `rentacarzone-webhook` **nie jest wdrożona** (wymaga osobnej zgody). Sekrety `RENTACARZONE_API_LIVE_KEY`
+(sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d), ale sekret webhooka nie jest przez nią akceptowany (503) –
+ping od partnera wstrzymany do poprawienia sekretu. Sekrety `RENTACARZONE_API_LIVE_KEY`
 i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela. **API TEST partnera spełnia już uzgodnione warunki**
 (sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
 opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
@@ -92,6 +93,33 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7d. Etap W – wdrożenie funkcji `rentacarzone-webhook` (8.12.2026, za zgodą właściciela)
+
+- **Wdrożenie:** wyłącznie `rentacarzone-webhook`, przez Supabase MCP (`deploy_edge_function`; Supabase CLI bez tokenu na tym komputerze),
+  pliki z `6b95ad16`: `rentacarzone-webhook/index.ts` + `_shared/rentacarzone-webhook.mjs`; `verify_jwt=false` (podpis HMAC w funkcji).
+  Wynik: id `19778b15-2bea-4027-a0a0-bd829ba842fc`, wersja 1, ACTIVE, `ezbr_sha256 c699255789e6…`.
+- **Testy bezpieczeństwa** (`https://zwyerdeuvyzgkgwglowr.supabase.co/functions/v1/rentacarzone-webhook`):
+
+| Test | Oczekiwane | Wynik |
+|---|---|---|
+| GET | 405 | **405 PASS** |
+| POST bez nagłówków podpisu | 401 | **401 PASS** |
+| POST, błędny podpis, aktualny timestamp | 401 | **503 – FAIL** |
+| POST, błędny podpis, stary timestamp | 401 | **503 – FAIL** |
+| POST, podpis w złym formacie | 401 | **503 – FAIL** |
+
+  503 oznacza w kodzie `WEBHOOK_SECRET_UNAVAILABLE`: funkcja nie widzi wartości `RENTACARZONE_WEBHOOK_SECRET` w formacie `whsec_…`
+  (brak sekretu pod tą dokładną nazwą, wartość bez prefiksu `whsec_` albo ze spacją/znakiem nowej linii w środku). Funkcja działa
+  „fail-closed”: odrzuca każde żądanie, nic nie zapisuje. Wartości sekretu nie odczytywano. **Kodu nie zmieniano.**
+- **Brak zapisów:** `rentacarzone.delivery` = 0, `booking_state` = 0.
+- **Pozostali partnerzy:** wszystkie inne funkcje Edge bez zmian (te same wersje i `ezbr_sha256`, m.in. `search-api` 124, `stripe-webhook` 127,
+  `create_checkout_session` 134, `generate-voucher` 163, `api-booking-dispatch` 73); tabela `partners` (41 wierszy) – suma kontrolna bez zmian;
+  historia migracji 108 (bez nowych). **Rent a Car Zone nadal `api_enabled=false`.** Stripe bez zmian. Koszt: zero.
+- **Do zrobienia przed pingiem:** właściciel ponownie zapisuje w Dashboard → Edge Functions → Secrets `RENTACARZONE_WEBHOOK_SECRET`
+  z dokładną wartością od partnera (zaczyna się od `whsec_`, bez spacji i cudzysłowów). Zmiana sekretu nie wymaga ponownego wdrożenia.
+  Potem powtórzenie 3 testów błędnego podpisu (oczekiwane 401). Jeśli sekret partnera ma inny format niż `whsec_…` – stop, decyzja właściciela.
+- Wycofanie: `stage-w.md`, sekcja „Wycofanie” (`functions delete rentacarzone-webhook`).
 
 ## 7c. Etap W – migracja na produkcji (8.12.2026, za zgodą właściciela)
 
