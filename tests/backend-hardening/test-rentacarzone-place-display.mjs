@@ -175,7 +175,9 @@ test('wiring: search-api, results, client panel and voucher change only Rent a C
   const client = await src('klient.html');
   assert.match(client, /<script src="assets\/helper\/rentacarzoneLocations\.js\?v=/);
   assert.match(client, /displayName\(booking && booking\.partner_id, storedName, lang\)/);
-  assert.equal((client.match(/rczPlaceName\(booking,booking\.(pickup|return)_location/g) || []).length, 6);
+  // Guarded: code extracted without the helper (tests, partial pages) keeps the stored text.
+  assert.equal((client.match(/\(typeof rczPlaceName === "function" \? rczPlaceName : \(b, n\) => n\)\(booking,booking\.(pickup|return)_location/g) || []).length, 6);
+  assert.match(client, /function rczPlaceName\(booking, storedName, en\) \{/);
   assert.match(client, /detailText\(booking\.partner_id,booking\.pickup_location,/);
   const voucher = await src('supabase/functions/generate-voucher/index.ts');
   assert.match(voucher, /const isRentACarZone = booking\.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445";/);

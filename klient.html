@@ -2614,8 +2614,8 @@ window.openDetailsModal = function(
     if (booking) {
         const itinerary = el("div","r24-detail-itinerary");
         itinerary.append(
-            field(t("📍 Odbiór","📍 Pick-up"),rczPlaceName(booking,booking.pickup_location) || "—","r24-detail-pickup"),
-            field(t("🏁 Zwrot","🏁 Return"),rczPlaceName(booking,booking.return_location || booking.pickup_location) || "—","r24-detail-return"),
+            field(t("📍 Odbiór","📍 Pick-up"),(typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.pickup_location) || "—","r24-detail-pickup"),
+            field(t("🏁 Zwrot","🏁 Return"),(typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.return_location || booking.pickup_location) || "—","r24-detail-return"),
             field(t("Data i godzina odbioru","Pick-up date & time"),
                 formatDateTime(booking.start_date,booking.pickup_time)),
             field(t("Data i godzina zwrotu","Return date & time"),
@@ -4231,8 +4231,8 @@ else if (s === 'paid') {
 // Their precise status is already shown in the status tile above.
 actionsHtml += `</div>`;
 
-                    const pickup = rczPlaceName(booking,booking.pickup_location,isEn) || "—";
-                    const drop = rczPlaceName(booking,booking.return_location,isEn) || pickup;
+                    const pickup = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.pickup_location,isEn) || "—";
+                    const drop = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.return_location,isEn) || pickup;
                     // 🔥 GODZINY (NOWE)
 const pickupTime = booking.pickup_time || "10:00";
 const dropTime = booking.return_time || "10:00";
@@ -5843,8 +5843,8 @@ window.r24OpenPaymentBookingCard = async function(bookingId, trigger = null) {
         };
         const snap = booking.vehicle_snapshot || {};
         const carName = window.ride24VehicleLabel(snap,booking.car_classes,isEn);
-        const pickupLoc = rczPlaceName(booking,booking.pickup_location,isEn) || "—";
-        const dropLoc = rczPlaceName(booking,booking.return_location,isEn) || pickupLoc;
+        const pickupLoc = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.pickup_location,isEn) || "—";
+        const dropLoc = (typeof rczPlaceName === "function" ? rczPlaceName : (b, n) => n)(booking,booking.return_location,isEn) || pickupLoc;
         const fmtDate = (date,time) => date ? date+" "+String(time || "10:00").slice(0,5) : "—";
         const fmtAmount = value => {
             const n = Number(value ?? 0);
