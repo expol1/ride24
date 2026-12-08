@@ -4,7 +4,7 @@
 
   // Emergency switch: false restores the previous map without changing any data.
   const ENABLED = true;
-  const VERSION = '20261117-islands1';
+  const VERSION = '20261208-north-cyprus1';
   const legacyRequested = new URLSearchParams(window.location.search).get('ride24Map') === 'legacy';
   if (!ENABLED || legacyRequested) return;
 
@@ -56,7 +56,7 @@
     const area = areas.find(item => item.id === shape.dataset.area);
     if (area) return label(area);
     const code = shape.dataset.country;
-    if (code === 'CY-NORTH') return text('Cypr północny', 'Northern Cyprus');
+    if (code === 'CY-NORTH') return text('Cypr Północny', 'Northern Cyprus');
     return countryLabelsByCode.get(code)?.[lang()] || shape.dataset.countryName || '';
   }
 
@@ -150,6 +150,7 @@
       if (has(/elba|capri|ischia|lampedusa|pantelleria|aeolian_islands|lipari|stromboli/)) return 'IT-ISLAND-UNSPECIFIED';
       return 'IT';
     }
+    if (country === 'North Cyprus') return 'CY-NORTH';
     if (country === 'Cyprus') {
       if (/north|northern|polnoc|kuzey/.test(region + '_' + city) || /^(kyrenia|girne|famagusta|gazimagusa|lefke)$/.test(city) || /ercan/.test(name)) return 'CY-NORTH';
       return 'CY';

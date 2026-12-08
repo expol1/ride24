@@ -857,3 +857,17 @@ test('booking summary: Rent a Car Zone states free cancellation 24 h and no trav
     'Zakaz wjazdu na południową część Cypru', 'The car may not be taken to South Cyprus'])
     assert.ok(block.includes(text), text);
 });
+
+test('results card and homepage: RCZ terms before booking, North Cyprus on the map, no "full insurance" slogan', () => {
+  const results = readFileSync(new URL('../results.html', import.meta.url), 'utf8');
+  const card = results.slice(results.indexOf('const rczTermsHtml'), results.indexOf('const contactBadgeHtml'));
+  for (const text of ['car.features.insurance_text_pl', 'car.features.insurance_text_en', 'Bezpłatne anulowanie do 24 godzin przed odbiorem.',
+    'Free cancellation up to 24 hours before pick-up.', 'Zakaz wjazdu na południową część Cypru', 'The car may not be taken to South Cyprus', '+ rczTermsHtml'])
+    assert.ok(card.includes(text), text);
+  const map = readFileSync(new URL('../assets/js/world-map-regions.js', import.meta.url), 'utf8');
+  assert.match(map, /if \(country === 'North Cyprus'\) return 'CY-NORTH';/);
+  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(index, /"North Cyprus": \{ code: null, pl: "Cypr Północny", en: "Northern Cyprus"/);
+  assert.doesNotMatch(index, /Pełne ubezpieczenie w cenie|Full insurance included|with Full Insurance|full insurance included/);
+  assert.match(index, /data-pl="Ubezpieczenie w cenie – jasne warunki wynajmu" data-en="Insurance included – clear rental terms"/);
+});
