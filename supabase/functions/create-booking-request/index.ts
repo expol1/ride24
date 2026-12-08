@@ -899,7 +899,7 @@ serve(async (req) => {
 
     const { data: rawProfile, error: profileError } = await admin
       .from("profiles")
-      .select("name, phone, age, license_since")
+      .select("name, phone, age, license_since, birth_date")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -914,6 +914,12 @@ serve(async (req) => {
     let savedMainDriverLicenseSince: string | null = typeof profile?.license_since === "string"
       ? profile.license_since : null;
     const profileAge = finiteNumber(profile?.age);
+    // Optional saved date of birth (profiles/drivers.birth_date). Server-only:
+    // never returned in responses or logged.
+    const savedBirthDate = (value: unknown): string | null =>
+      typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+    let mainDriverBirthDate = savedBirthDate(profile?.birth_date);
+    let additionalDriverBirthDate: string | null = null;
 
     if (
       profileError
@@ -1033,7 +1039,7 @@ serve(async (req) => {
     if (driverIds.length > 0) {
       const { data: rawDrivers, error: driversError } = await admin
         .from("drivers")
-        .select("id, user_id, name, age, license_since")
+        .select("id, user_id, name, age, license_since, birth_date")
         .in("id", driverIds);
 
       const drivers = (rawDrivers || [])
@@ -1075,6 +1081,7 @@ serve(async (req) => {
         mainDriverAge = age;
         savedMainDriverLicenseSince = typeof mainDriver.license_since === "string"
           ? mainDriver.license_since : null;
+        mainDriverBirthDate = savedBirthDate(mainDriver.birth_date);
       }
 
       if (additionalDriver) {
@@ -1094,7 +1101,25 @@ serve(async (req) => {
         additionalDriverAge = age;
         savedAdditionalDriverLicenseSince = typeof additionalDriver.license_since === "string"
           ? additionalDriver.license_since : null;
+        additionalDriverBirthDate = savedBirthDate(additionalDriver.birth_date);
       }
+    }
+
+    // A saved date of birth is also checked for the age ON THE PICK-UP DAY.
+    // The stored age field (kept for the Android app) stays the value bound
+    // into price quotes, so existing quotes and other partners are unchanged.
+    const ageOnPickupDay = (birth: string | null): number | null => {
+      if (!birth || birth >= startDate.text) return null;
+      const day = startDate.text;
+      return Number(day.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(day.slice(5) < birth.slice(5));
+    };
+    const mainAgeOnPickup = ageOnPickupDay(mainDriverBirthDate);
+    const additionalAgeOnPickup = additionalDriverAge !== null ? ageOnPickupDay(additionalDriverBirthDate) : null;
+    if ((mainAgeOnPickup !== null && !driverAgeAllowed(mainAgeOnPickup, car, car.partner))
+      || (additionalAgeOnPickup !== null && !driverAgeAllowed(additionalAgeOnPickup, car, car.partner))) {
+      const limits = driverAgeLimits(car, car.partner);
+      const range = limits.max === null ? `${limits.min}+` : `${limits.min}–${limits.max}`;
+      return jsonResponse(req, {code:"DRIVER_AGE_NOT_ALLOWED", error:`Wymagany wiek każdego kierowcy w dniu odbioru: ${range} lat.`, error_en:`Each driver must meet the age requirement on the pick-up day: ${range}.`}, 400);
     }
 
     if (!driverAgeAllowed(mainDriverAge, car, car.partner) || (additionalDriverAge !== null && !driverAgeAllowed(additionalDriverAge, car, car.partner))) {
@@ -1105,13 +1130,16 @@ serve(async (req) => {
 
     const isPremtimiBooking = car.partner_id === "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
     const isRentACarZoneBooking = car.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445";
-    // Rent a Car Zone: the free second driver is entered by name and date of
-    // birth (the partner checks age from the date), not chosen from a profile.
-    if (isRentACarZoneBooking && additionalDriverId) {
+    // Rent a Car Zone: the free second driver is either a saved driver
+    // (additional_driver_id, website) or typed details (older Android builds),
+    // never both at once.
+    const rczTypedAdditional = isRecord(body.rentacarzone_additional_driver)
+      && Object.values(body.rentacarzone_additional_driver).some((v) => typeof v === "string" && v.trim() !== "");
+    if (isRentACarZoneBooking && additionalDriverId && rczTypedAdditional) {
       return jsonResponse(req, {
-        code: "RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED",
-        error: "W Rent a Car Zone wpisz imię, nazwisko i datę urodzenia dodatkowego kierowcy (bezpłatnie).",
-        error_en: "For Rent a Car Zone enter the additional driver's first name, last name and date of birth (free).",
+        code: "RCZ_ADDITIONAL_DRIVER_AMBIGUOUS",
+        error: "Wybierz jednego dodatkowego kierowcę.",
+        error_en: "Choose one additional driver.",
       }, 400);
     }
     // Arvent (production rule, kept for older APKs): the date saved for the
@@ -1524,8 +1552,22 @@ serve(async (req) => {
         const pickupAt=String((accepted.query as Record<string, unknown>)?.pickupAt??"");
         // Free second driver (optional). Validated here; never logged.
         let second: {firstName:string,lastName:string,dateOfBirth:string,licenceNumber?:string}|null=null;
+        // The saved date (selected driver or profile) wins; a typed date is
+        // used only when none is saved (Android builds without the field).
+        const rczBirth=mainDriverBirthDate ?? body.rentacarzone_birth_date;
+        if (typeof rczBirth!=="string" || !rczBirth) throw new BookingOptionsError("RCZ_BIRTH_DATE_REQUIRED",
+          "Uzupełnij datę urodzenia głównego kierowcy w Profilu.","Add the main driver's date of birth in Profile.",400);
+        let additionalInput: unknown=body.rentacarzone_additional_driver??null;
+        if (additionalDriverId) {
+          if (!additionalDriverBirthDate) throw new BookingOptionsError("RCZ_ADDITIONAL_DRIVER_BIRTH_DATE_REQUIRED",
+            "Uzupełnij datę urodzenia dodatkowego kierowcy w Profilu.","Add the additional driver's date of birth in Profile.",400);
+          const parts=String(additionalDriverName??"").trim().split(/\s+/);
+          if (parts.length<2) throw new BookingOptionsError("RCZ_ADDITIONAL_DRIVER_INVALID",
+            "Uzupełnij imię i nazwisko dodatkowego kierowcy w Profilu.","Add the additional driver's first and last name in Profile.",400);
+          additionalInput={first_name:parts[0],last_name:parts.slice(1).join(" "),date_of_birth:additionalDriverBirthDate};
+        }
         try {
-          second=rczAdditionalDriver(body.rentacarzone_additional_driver??null,pickupAt);
+          second=rczAdditionalDriver(additionalInput,pickupAt);
         } catch (e) {
           const young=e instanceof Error && e.message==="RCZ_ADDITIONAL_DRIVER_TOO_YOUNG";
           throw new BookingOptionsError(young?"RCZ_ADDITIONAL_DRIVER_TOO_YOUNG":"RCZ_ADDITIONAL_DRIVER_INVALID",
@@ -1535,7 +1577,7 @@ serve(async (req) => {
         try {
           rczBookingRequest({offerId:"validate",partnerReference:"R24-RCZT-validate",
             expectedTotal:Number((pricingItemsSnapshot as Record<string, unknown>).partner_cents)/100,
-            driver:{name:mainDriverName,email:user.email,phone:profilePhone,date_of_birth:body.rentacarzone_birth_date},
+            driver:{name:mainDriverName,email:user.email,phone:profilePhone,date_of_birth:rczBirth},
             extras:(Array.isArray(accepted.extras)?accepted.extras:[]) as never[],
             pickupAt, additionalDriver:second});
         } catch {
@@ -1552,7 +1594,7 @@ serve(async (req) => {
         }
         // Dates of birth are stored only in the claimed, server-only quote.
         const saved=await admin.from("api_quotes").update({raw_response:{...raw,
-          rentacarzone:{...accepted,birth:body.rentacarzone_birth_date,additionalDriver:second}}}).eq("id",quoteClaim.row.id)
+          rentacarzone:{...accepted,birth:rczBirth,additionalDriver:second}}}).eq("id",quoteClaim.row.id)
           .eq("used_at",quoteClaim.claimedAt).is("booking_id",null).select("id").maybeSingle();
         if(saved.error || !saved.data) throw quoteChanged();
       }

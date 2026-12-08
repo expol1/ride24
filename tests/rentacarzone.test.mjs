@@ -742,16 +742,64 @@ test('free additional driver: prepare sends it; booking path stores it server-si
   const read = p => readFileSync(new URL('../supabase/functions/' + p, import.meta.url), 'utf8');
   const cbr = read('create-booking-request/index.ts');
   const block = cbr.slice(cbr.indexOf("// The partner requires the main driver's date of birth"), cbr.indexOf('if(isArventBooking && pricingItemsSnapshot)'));
-  assert.match(block, /rczAdditionalDriver\(body\.rentacarzone_additional_driver/);
+  assert.match(block, /additionalInput: unknown=body\.rentacarzone_additional_driver\?\?null/);
+  assert.match(block, /rczAdditionalDriver\(additionalInput,pickupAt\)/);
+  // Saved data wins: main DOB from the selected driver/profile, the saved second driver needs its own DOB.
+  assert.match(block, /const rczBirth=mainDriverBirthDate \?\? body\.rentacarzone_birth_date;/);
+  assert.match(block, /RCZ_BIRTH_DATE_REQUIRED/);
+  assert.match(block, /if \(additionalDriverId\) \{[\s\S]{0,120}RCZ_ADDITIONAL_DRIVER_BIRTH_DATE_REQUIRED/);
+  assert.match(block, /date_of_birth:rczBirth\}/);
+  assert.match(block, /rentacarzone:\{\.\.\.accepted,birth:rczBirth,additionalDriver:second\}/);
   assert.match(block, /additionalDriver:second/);
   assert.doesNotMatch(block, /console\./, 'no logging of driver data');
-  assert.equal((cbr.match(/rentacarzone_additional_driver/g) ?? []).length, 2, 'type + RCZ block only');
-  assert.match(cbr, /isRentACarZoneBooking && additionalDriverId[\s\S]{0,80}RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED/);
+  assert.equal((cbr.match(/rentacarzone_additional_driver/g) ?? []).length, 4, 'type + ambiguity check + RCZ block only');
+  assert.match(cbr, /isRentACarZoneBooking && additionalDriverId && rczTypedAdditional\)[\s\S]{0,80}RCZ_ADDITIONAL_DRIVER_AMBIGUOUS/);
+  assert.doesNotMatch(cbr, /RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED/);
+  // Saved birth dates are read server-side only, and decide the age on the pick-up day.
+  assert.match(cbr, /\.select\("name, phone, age, license_since, birth_date"\)/);
+  assert.match(cbr, /\.select\("id, user_id, name, age, license_since, birth_date"\)/);
+  assert.match(cbr, /const mainAgeOnPickup = ageOnPickupDay\(mainDriverBirthDate\);/);
+  assert.match(cbr, /additionalAgeOnPickup !== null && !driverAgeAllowed\(additionalAgeOnPickup, car, car\.partner\)/);
+  assert.doesNotMatch(cbr, /mainDriverAge = ageOnPickupDay/, 'the stored age stays bound into price quotes');
+  assert.doesNotMatch(cbr, /console\.[a-z]+\([^)]*birth/i, 'no logging of birth dates');
   for (const f of ['_shared/rentacarzone-catalog.mjs', '_shared/rentacarzone-fulfillment.mjs', '_shared/rentacarzone-options.mjs'])
     assert.doesNotMatch(read(f), /console\./, f);
   const ui = readFileSync(new URL('../assets/helper/bookingExtras.js', import.meta.url), 'utf8');
-  assert.match(ui, /quote\.rentacarzone\?\.additional_driver\?\.allowed && quote\.rentacarzone\.additional_driver\.price_cents === 0/);
-  assert.doesNotMatch(ui, /localStorage[^\n]*rczSecond|rczSecond[^\n]*localStorage/, 'never stored in the browser');
+  // The extras window holds real extras only: no date of birth, no typed second driver.
+  assert.doesNotMatch(ui, /rczSecond|rentacarzone_birth_date|rentacarzone_additional_driver|rcz-additional-driver/);
+  assert.match(ui, /if \(quote\?\.premtimi && !birthDate\) throw/);
+  assert.match(ui, /if\(quote\?\.rentacarzone&&typeof window!=='undefined'\)\s+window\.ride24RczDriverCheck\?\.\(\);/);
+  // Booking window: the free second driver is a saved driver under the main driver; missing data -> Profile, payment blocked.
+  const client = readFileSync(new URL('../klient.html', import.meta.url), 'utf8');
+  const notice = client.indexOf('id="rczProfileBirthNotice"');
+  assert.ok(client.indexOf('id="driverSelect"') < client.indexOf('id="additionalDriverSelect"') && client.indexOf('id="additionalDriverSelect"') < notice);
+  assert.match(client, /id="rczAdditionalDriverInfo"[^>]*\n?[^>]*data-pl="Bezpłatnie\.[^"]*"\s+data-en="Free of charge\./);
+  assert.match(client, /onclick="window\.ride24RczGoToProfile\(\)"\s+data-pl="Przejdź do profilu" data-en="Open profile"/);
+  assert.match(client, /if \(window\.r24IsRczBooking\) \{\s+const rczProblem = window\.ride24RczDriverCheck\?\.\(\);\s+if \(rczProblem\) throw/);
+  assert.match(client, /if\(confirm\) confirm\.disabled=!!problem\|\|!bookingExtras\.canSubmit\(\);/);
+  assert.match(client, /window\.r24IsRczBooking = car\.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445";/);
+  // Saved once in Profile (owner and saved drivers); the stored age follows the date of birth.
+  assert.match(client, /id="profile-birth-date"/);
+  assert.match(client, /class="driver-birth-date"/);
+  assert.match(client, /birth_date: document\.getElementById\("profile-birth-date"\)\?\.value \|\| null/);
+  assert.match(client, /license_since:candidate\.license_since,birth_date:birthDate\|\|null\}/);
+  assert.match(client, /\.select\("name, phone, age, license_since, birth_date"\)/);
+  assert.doesNotMatch(client, /localStorage[^\n]*birth_date|birth_date[^\n]*localStorage/, 'never stored in the browser');
+});
+
+test('driver-birth-date helper: completed years on the pick-up day, invalid dates rejected', async () => {
+  const src = readFileSync(new URL('../assets/js/driver-birth-date.js', import.meta.url), 'utf8');
+  const window = {};
+  new Function('window', src)(window);
+  const {ageOn, valid} = window.Ride24BirthDate;
+  assert.equal(ageOn('2001-12-10', '2026-12-09'), 24);
+  assert.equal(ageOn('2001-12-10', '2026-12-10'), 25);
+  assert.equal(ageOn('2000-02-29', '2025-02-28'), 24);
+  assert.equal(ageOn('2000-02-29', '2025-03-01'), 25);
+  assert.equal(ageOn('2027-01-01', '2026-12-10'), null);
+  assert.equal(ageOn('2001-02-30', '2026-12-10'), null);
+  assert.equal(valid('1899-12-31'), false);
+  assert.equal(valid('1990-05-17'), true);
 });
 
 test('webhook: HMAC on the raw body is verified before any JSON parsing and before any database work', async () => {
