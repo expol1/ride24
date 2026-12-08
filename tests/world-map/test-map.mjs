@@ -227,7 +227,9 @@ try {
   // not be grouped into the existing southern area.
   const island = await pageFor({ width: 1280, height: 800 }, { rows: [
     { id: 'sicily-fixture', country: 'Italy', region: 'Sicily', city: 'Catania', location_name: 'Catania Airport (CTA)', type: 'airport', active: true },
-    { id: 'north-fixture', country: 'Cyprus', region: 'Northern Cyprus', city: 'Girne', location_name: 'Ercan Airport (ECN)', type: 'airport', active: true }
+    { id: 'north-fixture', country: 'Cyprus', region: 'Northern Cyprus', city: 'Girne', location_name: 'Ercan Airport (ECN)', type: 'airport', active: true },
+    // Partner rows stored with the country "North Cyprus" join the same northern area.
+    { id: 'north-rcz-fixture', country: 'North Cyprus', region: 'Kyrenia (Girne)', city: 'Kyrenia', location_name: 'Kyrenia (Girne)', type: 'city', active: true }
   ] });
   await island.page.evaluate(() => openWorldMap());
   assert.equal(await island.page.locator('.r24-map-coverage[data-area="IT-SICILY"]').count(), 1);

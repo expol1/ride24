@@ -169,6 +169,7 @@
         .r24-rcz-note { margin-top: 4px; color: #475569; }
         .r24-rcz-phone { margin-top: 2px; color: #475569; }
         .r24-rcz-phone a { color: inherit; font-weight: 700; }
+        .r24-rcz-terms { margin: 6px 0 0; padding-left: 18px; color: #334155; }
         /* SEKACJA CENY */
         .car-price-box { 
             width: 220px; min-width: 220px; background: var(--bg-price);
@@ -1033,12 +1034,22 @@ let query = db
                     const rczPlaces = car.rentacarzone_location && window.Ride24RentACarZoneLocations
                         && window.Ride24RentACarZoneLocations.isPartner(car.partners && car.partners.id)
                         ? car.rentacarzone_location : null;
+                    // Rent a Car Zone: exact CDW wording from the server and the agreed conditions, before booking.
+                    const rczTermsHtml = rczPlaces
+                        ? '<ul class="r24-rcz-terms">'
+                          + (car.features && car.features.insurance_text_pl && car.features.insurance_text_en
+                            ? '<li>' + escapeHtmlValue(lang === "en" ? car.features.insurance_text_en : car.features.insurance_text_pl) + '</li>' : '')
+                          + '<li>' + (lang === "en" ? "Free cancellation up to 24 hours before pick-up." : "Bezpłatne anulowanie do 24 godzin przed odbiorem.") + '</li>'
+                          + '<li>' + (lang === "en" ? "The car may not be taken to South Cyprus – it must remain in North Cyprus." : "Zakaz wjazdu na południową część Cypru – samochód musi pozostać na Cyprze Północnym.") + '</li>'
+                          + '</ul>'
+                        : "";
                     const rczPlaceHtml = rczPlaces && rczPlaces.pickup
                         ? window.Ride24RentACarZoneLocations.cardHtml(rczPlaces.pickup, lang)
                           + (rczPlaces.dropoff && rczPlaces.dropoff.code !== rczPlaces.pickup.code
                             ? '<div class="r24-rcz-place r24-rcz-return"><strong>' + (lang === "en" ? "Return: " : "Zwrot: ") + '</strong>'
                               + escapeHtmlValue(window.Ride24RentACarZoneLocations.label(rczPlaces.dropoff, lang)) + "</div>"
                             : "")
+                          + rczTermsHtml
                         : "";
                     const contactBadgeHtml = window.Ride24LocationContact.showForPickup(car, loc) && !rczPlaceHtml
                         ? '<span class="r24-contact-chip">'

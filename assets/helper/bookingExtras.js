@@ -256,6 +256,9 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             if (rcz.price_changed) box.append(node('strong', label('Cena wynajmu zmieniła się od wyszukiwania. Sprawdź nową kwotę przed potwierdzeniem.', 'The rental price has changed since your search. Check the new amount before you confirm.')));
             if (rcz.insurance?.pl && rcz.insurance?.en) box.append(node('small', label(rcz.insurance.pl, rcz.insurance.en)));
             if (rcz.deposit === 0) box.append(node('small', label('Bez kaucji i bez blokady na karcie.', 'No deposit and no card hold.')));
+            // Agreed rental conditions stated before booking (partner terms, Part I).
+            box.append(node('small', label('Bezpłatne anulowanie do 24 godzin przed odbiorem.', 'Free cancellation up to 24 hours before pick-up.')));
+            box.append(node('small', label('Zakaz wjazdu na południową część Cypru – samochód musi pozostać na Cyprze Północnym.', 'The car may not be taken to South Cyprus – it must remain in North Cyprus.')));
         }
         row(box, (isKayfleet || quote.premtimi || quote.rentacarzone) ? label('Płatność online przy rezerwacji','Online payment when booking') : label('Online po potwierdzeniu', 'Online after confirmation'), money(p.online_pln_cents, 'PLN'));
         row(box, label('Do zapłaty partnerowi', 'Payable to the partner'), money(p.pickup_payment_cents, p.currency));
