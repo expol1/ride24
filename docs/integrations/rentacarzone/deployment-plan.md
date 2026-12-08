@@ -117,6 +117,14 @@ produkcji: Dashboard → funkcja → Details). `stripe-webhook` i `rentacarzone-
   `supabase functions deploy api-booking-status-sync --project-ref zwyerdeuvyzgkgwglowr --no-verify-jwt --use-api`.
   MCP nie nadaje się do tych funkcji (30–42 pliki, do 600 KB na funkcję).
 
+**Rozwiązanie Premtimi i rollback (8.12.2026, HANDOVER 7h) – obowiązuje zamiast wdrażania „z czystego `main`”:**
+- wdrażane drzewo = `main` po merge + każdy plik niezmieniony przez merge nadpisany bajtami z produkcji tej funkcji – katalog Premtimi zostaje dokładnie taki jak dziś
+  (7 funkcji: wersja 1.12; `search-api`, `api-partner-admin`, `generate-voucher`: wersja 5.12); zmieniają się wyłącznie pliki RCZ z PR #231;
+- kopie produkcji (kod + verify_jwt + import_map + SHA-256 plików) i drzewa wycofania leżą poza repozytorium:
+  `DesktopRide24-RCZ-deploy` (RUNBOOK.md); wycofanie przywraca faktyczny kod produkcji, nie commit;
+- polecenie: `supabase functions deploy <f> --project-ref zwyerdeuvyzgkgwglowr --workdir <stage><f> --use-api [--no-verify-jwt]`;
+- po każdej funkcji `node verify-deployed.cjs <f> stage` (pobranie z produkcji przez CLI i porównanie plik po pliku).
+
 **Kontrola po każdej funkcji (zanim wdroży się następną):**
 1. lista funkcji (MCP): wersja +1, `ACTIVE`, `verify_jwt` jak w tabeli;
 2. `OPTIONS` z `Origin: https://ride24.pl` – kod jak w stanie bazowym (wszystkie 200, `stripe-webhook` 400);

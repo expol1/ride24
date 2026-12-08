@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; następny: krok 5 (funkcje Edge) – przygotowany (7g), czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; następny: krok 5 (funkcje Edge) – przygotowany (7g, 7h), czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -94,6 +94,19 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7h. Krok 5 – rozwiązanie Premtimi, kopie produkcji, rollback, CLI (8.12.2026, bez wdrożeń)
+
+- **CLI:** token z `supabase login` (Menedżer poświadczeń Windows) działa w środowisku asystenta dla poleceń funkcji (`functions list`,
+  `functions download`), ale `secrets list` i `branches list` w CLI 2.102 zwracają „Access token not provided” (usterka wersji). Sekrety RCZ potwierdza właściciel (Dashboard).
+- **Kopie produkcji:** 10 funkcji (kod, verify_jwt, import_map, ezbr_sha256, SHA-256 plików) w `DesktopRide24-RCZ-deployackup-prod-20261208`;
+  skan wzorców kluczy: 0 trafień; `booking-options` potwierdzone drugim źródłem (CLI download = MCP, 29/29).
+- **Premtimi:** drzewa `stage-20261208` zachowują bajtowo każdy plik produkcji niezmieniony przez merge (w tym `premtimi-catalog.mjs` w wersji
+  danej funkcji). Graf modułów (`deno info`) każdej funkcji: pliki = produkcja + pliki zmienione przez PR #231 + `rentacarzone-*`; moduły nowo dołączane
+  (Caravel, `provider-adapters.ts`) identyczne z działającymi w innych funkcjach. `deno check`: brak nowych błędów (istniejące błędy typów identyczne jak w produkcji).
+- **Rollback:** `rollback-20261208` = `e818edd4` + pliki produkcji; graf modułów = dokładnie pliki produkcji (+ tylko importy typów, pomijane przy budowaniu).
+  `verify-deployed.cjs`: obecna produkcja vs kopia – PASS (search-api 41/41, api-booking-status-sync 38/38, booking-options 29/29); kontrola negatywna – FAIL zgodnie z oczekiwaniem.
+- **Ograniczenie:** ścieżka rezerwacji wymaga zalogowania – kontrola `booking-options`/`create-booking-request`/`create_checkout_session` w przeglądarce po zalogowaniu właściciela.
 
 ## 7g. Przygotowanie kroku 5 – 10 funkcji Edge (8.12.2026, tylko odczyt, bez wdrożeń)
 
