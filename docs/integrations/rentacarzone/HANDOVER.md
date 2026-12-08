@@ -123,6 +123,11 @@ Po normalizacji jedyny brak w lokalizacjach: **telefon biura ALSANCAK**. Nadal b
 - Telefon biura w raporcie braków pokrywa zatwierdzony numer partnera (wartość z API pozostaje `null`) → **brak braków w lokalizacjach**.
 - Testy: `tests/backend-hardening/test-rentacarzone-place-display.mjs` (PL/EN, biuro/dostawa, numer, lustro przeglądarki, render PDF strony
   vouchera w granicach strony, izolacja innych partnerów) – w CI `api-compatibility`.
+- Regresja (8.12.2026): pierwsza wersja (`f4b29088`) złamała 3 joby CI – funkcje szczegółów rezerwacji wycinane przez testy Arvent nie miały
+  pomocnika `rczPlaceName` (ReferenceError). Poprawka `b2cfc06f`: wywołania w `klient.html` z bezpiecznym zapasem (zapisana nazwa).
+  Lokalnie pełna lista testów ze wszystkich workflow CI (85 plików + testy RCZ): 736/743 PASS; 7 błędów występuje identycznie na `origin/main`
+  (Caravel, SEO, e2e – środowisko lokalne), 0 nowych. Uwaga: lokalnie testy trzeba uruchamiać poza katalogiem domowym
+  (`C:\Users\…\package.json` ma `"type": "commonjs"`, co psuje import modułów ES).
 
 Ceny bez zmian (np. ECN 7 dni economy 242.69 EUR). Etap W pozostaje przygotowany (`stage-w.md`), nadal brak sekretu `whsec_`.
 
