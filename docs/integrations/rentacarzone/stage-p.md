@@ -1,5 +1,7 @@
 # Etap P – publikacja Rent a Car Zone przed rezerwacją kontrolną (decyzja właściciela 8.12.2026)
 
+> **Stan 8.12.2026: P0–P7 wykonane, RCZ aktywny publicznie; P8 (rezerwacja właściciela) oczekuje. Wyniki: HANDOVER.md 7j.**
+
 ## Zgoda właściciela (zapis odrębny)
 
 8.12.2026 właściciel Ride24 zmienił kolejność uruchomienia: **zamiast trybu kontrolowanego tylko dla administratora (etap B / kroki 9–11)
