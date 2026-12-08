@@ -333,20 +333,24 @@ await check('L20', 'additional driver under 25 or incomplete: refused before any
     pickup_location: 'Ercan Airport (ECN)', return_location: 'Ercan Airport (ECN)', extras: []};
   const before = one(`select count(*) from public.bookings where partner_id='${RCZ}'`);
   const young = new Date(Date.parse(start) - 24 * 365.25 * 86400000).toISOString().slice(0, 10);
-  // A real saved second driver of the local test client (local DB only): this partner asks for typed details instead.
+  // Saved second drivers of the local test client (local DB only): without a saved date of birth it must be completed in Profile.
   const savedDriver = one(`insert into public.drivers (user_id, name, age, phone) select id, 'Local Second Driver', 40, '+48500000001'
+    from auth.users where email='rcz-client@example.invalid' returning id`);
+  const youngSaved = one(`insert into public.drivers (user_id, name, age, phone, birth_date) select id, 'Local Young Driver', 40, '+48500000002', '${young}'
     from auth.users where email='rcz-client@example.invalid' returning id`);
   const codes = [];
   for (const extra of [{rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Mlody', date_of_birth: young}},
     {rentacarzone_additional_driver: {first_name: 'Jan', date_of_birth: '1988-02-02'}},
-    {additional_driver_id: savedDriver}]) {
+    {additional_driver_id: savedDriver}, {additional_driver_id: youngSaved},
+    {additional_driver_id: savedDriver, rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1988-02-02'}}]) {
     const o = await fn('booking-options', base, token); ok(o.status === 200, 'options ' + o.status);
     const b = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: o.json.fingerprint,
       terms_accepted: true, rentacarzone_birth_date: '1990-01-01', ...extra}, token);
     codes.push(b.status + ' ' + (b.json?.code ?? b.json?.error ?? ''));
   }
-  ok(/^400 RCZ_ADDITIONAL_DRIVER_TOO_YOUNG/.test(codes[0]) && /^400 RCZ_ADDITIONAL_DRIVER_INVALID/.test(codes[1]) && /^400 RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED/.test(codes[2]), codes.join('; '));
-  sql(`delete from public.drivers where id='${savedDriver}'`);
+  ok(/^400 RCZ_ADDITIONAL_DRIVER_TOO_YOUNG/.test(codes[0]) && /^400 RCZ_ADDITIONAL_DRIVER_INVALID/.test(codes[1]) && /^400 RCZ_ADDITIONAL_DRIVER_BIRTH_DATE_REQUIRED/.test(codes[2])
+    && /^400 DRIVER_AGE_NOT_ALLOWED/.test(codes[3]) && /^400 RCZ_ADDITIONAL_DRIVER_AMBIGUOUS/.test(codes[4]), codes.join('; '));
+  sql(`delete from public.drivers where id in ('${savedDriver}','${youngSaved}')`);
   ok(one(`select count(*) from public.bookings where partner_id='${RCZ}'`) === before, 'a booking was created');
   return codes.join('; ');
 });
