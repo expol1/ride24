@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; następny: krok 4/5 – czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; następny: krok 5 (funkcje Edge) – przygotowany (7g), czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -94,6 +94,17 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7g. Przygotowanie kroku 5 – 10 funkcji Edge (8.12.2026, tylko odczyt, bez wdrożeń)
+
+- **CLI:** właściciel zalogował się w swoim terminalu (token w Menedżerze poświadczeń Windows). `supabase projects list` działa, ale
+  `supabase secrets list` zwraca „Access token not provided” – zarówno w środowisku asystenta, jak i w terminalu aplikacji. Obecność trzech sekretów
+  RCZ (`RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_API_LIVE_KEY`, `RENTACARZONE_WEBHOOK_SECRET`) do potwierdzenia przez właściciela (Dashboard lub skrypt pokazujący tylko nazwy).
+- **Porównanie kodu:** patrz deployment-plan.md, krok 5 – „Gotowość”. Produkcja = `main` sprzed merge, poza starszym `premtimi-catalog.mjs` w 7 funkcjach.
+- **verify_jwt:** `api-booking-status-sync` i `api-booking-dispatch` muszą być wdrożone z `--no-verify-jwt` (brak wpisu w `config.toml`).
+- **Stan bazowy:** OPTIONS wszystkich 10 funkcji = 200 (`stripe-webhook` 400); cron status-sync 24/24 `succeeded` w 2 h, 104 odpowiedzi HTTP 200;
+  rezerwacje: 0 w 24 h, 11 w 7 dni; RCZ `api_enabled=false`.
+- Nic nie wdrożono; `RENTACARZONE_ENABLED` nieustawiony; bez zmian w bazie, Stripe i sekretach.
 
 ## 7f. Krok 3 – merge PR #231 do `main` i weryfikacja frontendu (8.12.2026, za zgodą właściciela)
 

@@ -89,6 +89,46 @@ produkcji: Dashboard → funkcja → Details). `stripe-webhook` i `rentacarzone-
 `avia-live-quote-audit`, `avia-one-time-catalog-sync`, `caravel-admin`, `caravel-booking-request`, `caravel-production-webhook`,
 `premtimi-sandbox-certification`, `renteon-aggregator-demo`, `renteon-demo-booking-acceptance`.
 
+
+**Gotowość (sprawdzone 8.12.2026, tylko odczyt – HANDOVER 7g):**
+- Kod produkcyjny każdej z 10 funkcji (pobrany przez MCP) = `main` sprzed merge (`e818edd4`), plik po pliku. Jedyny wyjątek:
+  w 7 funkcjach (`api-booking-status-sync`, `api-booking-dispatch`, `client-cancel-booking`, `stripe-webhook`, `create_checkout_session`,
+  `create-booking-request`, `booking-options`) działa starsza wersja `_shared/premtimi-catalog.mjs` (commit `61f01e68`, 1.12.2026).
+  `main` ma wersję z 5.12.2026 (`e39f0ad3`, `bc3cc659`: klasy modeli i nazwy lokalizacji Premtimi), której `search-api` używa już na produkcji.
+  Wdrożenie z `main` wyrówna więc ścieżkę rezerwacji Premtimi do wyszukiwarki – to zmiana spoza RCZ; po tych 7 funkcjach sprawdzić Premtimi.
+- **`verify_jwt` – CLI NIE może brać wartości z `config.toml` dla 5 funkcji** (brak wpisu = domyślnie `true`). Wartości produkcyjne:
+
+| Funkcja | verify_jwt (produkcja) | wpis w config.toml | flaga przy wdrożeniu |
+|---|---|---|---|
+| api-partner-admin | true | brak | – (domyślnie true) |
+| generate-voucher | false | false | `--no-verify-jwt` |
+| api-booking-status-sync | **false** (cron co 5 min) | **brak** | **`--no-verify-jwt` (obowiązkowo)** |
+| api-booking-dispatch | **false** | **brak** | **`--no-verify-jwt` (obowiązkowo)** |
+| client-cancel-booking | true | brak | – |
+| stripe-webhook | false | false | `--no-verify-jwt` |
+| create_checkout_session | false | false | `--no-verify-jwt` |
+| create-booking-request | true | brak | – |
+| booking-options | true | true | – |
+| search-api | false | false | `--no-verify-jwt` |
+
+- Bez sekretu `RENTACARZONE_ENABLED` nowy kod RCZ w tych funkcjach jest nieaktywny (puste wyniki / odmowa dla RCZ).
+- Wdrażać z czystej kopii `main` (`git worktree add C:24-deploy-main 1a1631a7e2d590b83c734d9f1b016a490fdc97c7`), przez CLI zalogowane
+  w terminalu właściciela, z `--use-api` (bez Dockera), np.:
+  `supabase functions deploy api-booking-status-sync --project-ref zwyerdeuvyzgkgwglowr --no-verify-jwt --use-api`.
+  MCP nie nadaje się do tych funkcji (30–42 pliki, do 600 KB na funkcję).
+
+**Kontrola po każdej funkcji (zanim wdroży się następną):**
+1. lista funkcji (MCP): wersja +1, `ACTIVE`, `verify_jwt` jak w tabeli;
+2. `OPTIONS` z `Origin: https://ride24.pl` – kod jak w stanie bazowym (wszystkie 200, `stripe-webhook` 400);
+3. logi funkcji (Dashboard / MCP `get_logs`) – brak nowych 5xx i błędów startu (boot error);
+4. dodatkowo wg funkcji:
+   - `api-booking-status-sync`: następne uruchomienie crona `ride24-api-booking-status-sync` – `succeeded`, odpowiedź HTTP 200 (stan bazowy: 24/24, 104× 200 w 2 h);
+   - `booking-options`, `create-booking-request`, `create_checkout_session`: na ride24.pl wybór oferty Arvent i Premtimi aż do strony płatności, **bez płacenia**;
+   - `search-api`: wyszukiwanie dla 6 lokalizacji z HANDOVER 7f (Antalya 20, Prisztina 14, Heraklion 8, Larnaka 18, Pula 20, Pafos/Kutaisi) – liczby ofert bez spadku, brak RCZ;
+   - `stripe-webhook`, `client-cancel-booking`, `api-booking-dispatch`, `generate-voucher`, `api-partner-admin`: tylko punkty 1–3 (bez prawdziwych zdarzeń);
+5. RCZ: `partners.api_enabled=false`, brak ofert RCZ.
+W razie regresji: zatrzymać, ponownie wdrożyć tę funkcję z `e818edd4` (osobna kopia robocza), z tą samą flagą `verify_jwt`.
+
 Wycofanie funkcji: ponowne wdrożenie tej samej funkcji z commitu `main` sprzed merge (`git checkout <commit> -- supabase/functions` w osobnym
 katalogu roboczym) – wersje poprzednie są też widoczne w Dashboard.
 
