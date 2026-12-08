@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (funkcje Edge) w toku – 6/10 wdrożonych (7i)) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); etap B (krok 9) przygotowany do akceptacji – [stage-b.md](stage-b.md)) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -95,7 +95,7 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
 
-## 7i. Krok 5 – wdrażanie funkcji Edge (8.12.2026, za zgodą właściciela) – W TOKU: 6/10
+## 7i. Krok 5 – wdrażanie funkcji Edge (8.12.2026, za zgodą właściciela) – WYKONANY: 10/10 PASS
 
 - **Warunek wstępny:** obecność `RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_API_LIVE_KEY`, `RENTACARZONE_WEBHOOK_SECRET` potwierdzona ręcznie przez właściciela (Dashboard).
 - **Lokalne testy zgodności (różnicowe, cały zestaw `tests/backend-hardening/test-*.mjs` + `tests/*.test.mjs`):**
@@ -112,16 +112,25 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | 4 | api-booking-dispatch | 74 → 75 | false | PASS | – |
 | 5 | client-cancel-booking | 59 → 60 | true | PASS | – |
 | 6 | stripe-webhook | 128 → 129 | false | PASS | POST bez podpisu / zły podpis → 400 (jak dotąd) |
+| 7 | create_checkout_session | 135 → 136 | false | PASS | próby negatywne identyczne przed/po (nieznana rezerwacja → 404 `BOOKING_NOT_FOUND`, brak → 400 `INVALID_BOOKING`); CLI dołącza nieużywany `deno.json` |
+| 8 | create-booking-request | 71 → 72 | true | PASS | nieprawidłowe `car_class_id` → 400 „Nieprawidłowe dane rezerwacji” (identycznie przed/po) |
+| 9 | booking-options | 51 → 52 | true | PASS | Premtimi i Arvent (sesja właściciela): odpowiedź identyczna z bazową poza `api_quote_id`/`expires_at` (nowe przy każdym wywołaniu – zachowanie bazowe); katalog Premtimi bez zmian |
+| 10 | search-api | 125 → 126 | false | PASS | Antalya 20, Prisztina 14, Heraklion 8, Larnaka 18, Pula 20, Pafos 18, Kutaisi 20 – jak przed wdrożeniem; brak ofert RCZ; CLI dołącza nieużywany `deno.json` |
 
 - Bundle zawierają wyłącznie pliki produkcji + pliki RCZ (`rentacarzone-*`); katalog Premtimi bez zmian. RCZ `api_enabled=false`; brak 5xx i nowych błędów w logach.
-- **Wstrzymane przed 7–10** (`create_checkout_session`, `create-booking-request`, `booking-options`, `search-api`): kontrola funkcjonalna rezerwacji Arvent/Premtimi wymaga zalogowania właściciela w panelu przeglądarki.
-- Kopie produkcji i zestawy rollback: `DesktopRide24-RCZ-deploy` (zachować do końca integracji).
+- **Kontrole funkcjonalne 7–10** wykonane po zalogowaniu właściciela, bez rzeczywistych rezerwacji i płatności (próby negatywne + `booking-options` wywołane w kontekście strony; profil właściciela nie ma daty prawa jazdy, więc formularz rezerwacji w UI jest zablokowany – danych osobowych nie uzupełniano).
+- **Końcowa kontrola produkcji (8.12.2026, po 10/10):** brak 5xx od 12:57 UTC; jedyne błędy = 7× „NO SIGNATURE” z moich prób `stripe-webhook`;
+  cron status-sync 8/8 `succeeded`, 40 odpowiedzi HTTP 200; 0 rezerwacji utworzonych dziś (żadna przez wdrożenie); partnerzy API włączeni bez zmian:
+  Fast Rent a Car (KayFleet), Arvent, Avia, Caravel, Premtimi. RCZ: `active=true`, `api_enabled=false`, `rentacarzone_environment=test`, 0 lokalizacji;
+  `RENTACARZONE_ENABLED` nieustawiony; Stripe i baza bez zmian; Supabase Free, 0 dodatkowych kosztów.
+- **Rollback (gotowy, nieużyty):** `supabase functions deploy <f> --project-ref zwyerdeuvyzgkgwglowr --workdir ".../Ride24-RCZ-deploy/rollback-20261208/<f>" --use-api [--no-verify-jwt]`, potem `node verify-deployed.cjs <f> rollback` (RUNBOOK.md).
+- Kopie produkcji i zestawy rollback: `Desktop/Ride24-RCZ-deploy` (zachować do końca integracji).
 
 ## 7h. Krok 5 – rozwiązanie Premtimi, kopie produkcji, rollback, CLI (8.12.2026, bez wdrożeń)
 
 - **CLI:** token z `supabase login` (Menedżer poświadczeń Windows) działa w środowisku asystenta dla poleceń funkcji (`functions list`,
   `functions download`), ale `secrets list` i `branches list` w CLI 2.102 zwracają „Access token not provided” (usterka wersji). Sekrety RCZ potwierdza właściciel (Dashboard).
-- **Kopie produkcji:** 10 funkcji (kod, verify_jwt, import_map, ezbr_sha256, SHA-256 plików) w `DesktopRide24-RCZ-deployackup-prod-20261208`;
+- **Kopie produkcji:** 10 funkcji (kod, verify_jwt, import_map, ezbr_sha256, SHA-256 plików) w `Desktop/Ride24-RCZ-deploy/backup-prod-20261208`;
   skan wzorców kluczy: 0 trafień; `booking-options` potwierdzone drugim źródłem (CLI download = MCP, 29/29).
 - **Premtimi:** drzewa `stage-20261208` zachowują bajtowo każdy plik produkcji niezmieniony przez merge (w tym `premtimi-catalog.mjs` w wersji
   danej funkcji). Graf modułów (`deno info`) każdej funkcji: pliki = produkcja + pliki zmienione przez PR #231 + `rentacarzone-*`; moduły nowo dołączane
