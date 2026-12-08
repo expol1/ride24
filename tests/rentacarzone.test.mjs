@@ -890,3 +890,39 @@ test('public labels: no partner name before booking (location names, map list, t
   const guide = readFileSync(new URL('../travel-guides/cyprpln.html', import.meta.url), 'utf8');
   assert.doesNotMatch(guide, /Rent a Car Zone/);
 });
+
+test('today search: lead time 3 h in North Cyprus local time, minimum 3 days, nearest valid dates proposed (PL/EN), never applied silently', async () => {
+  const vm = await import('node:vm');
+  const results = readFileSync(new URL('../results.html', import.meta.url), 'utf8');
+  const block = results.slice(results.indexOf('const rczLead = '), results.indexOf('if (rczProposal) {'));
+  const win = {};
+  vm.runInNewContext(readFileSync(new URL('../assets/js/booking-lead-time.js', import.meta.url), 'utf8'), {window: win, Intl, Date, Number, Math, String, Object});
+  vm.runInNewContext(readFileSync(new URL('../assets/js/rentalDuration.js', import.meta.url), 'utf8'), {window: win, Date, Number, Math, Object});
+  const propose = (nowIso, notice, fullDays) => vm.runInNewContext(block + '; rczProposal', {
+    window: win, Intl, Math, Number, Object, Array, RCZ_PARTNER_ID: '7fe075ea-60b1-44af-8f83-a18cd269e445',
+    Date: class extends Date { static now() { return Date.parse(nowIso); } },
+    loc: {country: 'North Cyprus'}, duration: {fullDays}, apiUnavailable: [notice]});
+  const rcz = {partner_id: '7fe075ea-60b1-44af-8f83-a18cd269e445', provider: 'rentacarzone', reasons: ['min_rental_days', 'min_lead_time'],
+    min_rental_days: 3, min_lead_hours: 3};
+  // 15:20 in North Cyprus (winter, UTC+2): earliest pickup 18:20 -> next full hour 19:00; 1-day request -> 3 days.
+  assert.deepEqual({...propose('2026-12-08T13:20:00Z', rcz, 1)},
+    {pickup_date: '2026-12-08', pickup_time: '19:00', drop_date: '2026-12-11', drop_time: '19:00'});
+  // Summer (UTC+3) and a longer request keeps its length.
+  assert.deepEqual({...propose('2027-07-08T12:20:00Z', {...rcz, reasons: ['min_lead_time']}, 5)},
+    {pickup_date: '2027-07-08', pickup_time: '19:00', drop_date: '2027-07-13', drop_time: '19:00'});
+  // Late evening rolls over to the next day.
+  assert.equal(propose('2026-12-08T21:30:00Z', rcz, 3).pickup_date, '2026-12-09');
+  assert.equal(propose('2026-12-08T13:20:00Z', {...rcz, partner_id: 'other'}, 1), null, 'other partners unchanged');
+  // Shown with the customer's language; applied only by the button.
+  const ui = results.slice(results.indexOf('if (rczProposal) {'), results.indexOf('// A short rental is a restriction'));
+  for (const text of ['Najbliższy możliwy termin: odbiór ', 'Nearest available dates: pick-up ', 'Ustaw ten termin i wyszukaj', 'Use these dates and search'])
+    assert.ok(ui.includes(text), text);
+  assert.match(ui, /adjust\.addEventListener\("click", \(\) => \{\s*localStorage\.setItem\("searchParams"/);
+  assert.match(results, /n\?\.provider === "kayfleet" \|\| \(n\?\.partner_id === RCZ_PARTNER_ID && !rczProposal\)/, 'RCZ minimum uses the Fast notice');
+  // Server: the same rule in search, booking and payment (shared module); RCZ minimum notice like Fast.
+  const search = readFileSync(new URL('../supabase/functions/search-api/index.ts', import.meta.url), 'utf8');
+  assert.match(search, /\} else if \(partnerId === RENTACARZONE_PARTNER_ID\) \{/);
+  assert.match(search, /provider: "rentacarzone",\s*reasons: leadOk \? \["min_rental_days"\] : \["min_rental_days", "min_lead_time"\]/);
+  for (const fn of ['create-booking-request', 'create_checkout_session', 'search-api'])
+    assert.match(readFileSync(new URL(`../supabase/functions/${fn}/index.ts`, import.meta.url), 'utf8'), /from "\.\.\/_shared\/booking-lead-time\.mjs"/, fn);
+});
