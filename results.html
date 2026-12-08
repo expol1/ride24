@@ -271,11 +271,11 @@
         <div class="header-bar">
             <div class="logo-group">
                 <img src="ride24-logo-green-20261019.png" alt="Ride24" class="logo-image" onerror="this.style.display='none'">
-                <h1>Znalezione samochody</h1>
+                <h1 data-pl="Znalezione samochody" data-en="Cars found">Znalezione samochody</h1>
             </div>
             <a href="index.html" class="btn-back">
                 <svg width="16" height="16"><use href="#icon-back"></use></svg>
-                Zmień daty
+                <span data-pl="Zmień daty" data-en="Change dates">Zmień daty</span>
             </a>
         </div>
         
@@ -297,7 +297,7 @@
             <div id="reg-terms-group" style="display:none; margin-bottom: 15px;">
                 <label style="display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: #CBD5E1; cursor: pointer; line-height: 1.4; text-align: left;">
                     <input type="checkbox" id="reg-terms-checkbox" style="width: 18px; height: 18px; margin-top: 2px;">
-                    <span>Akceptuję <a href="regulamin.html" target="_blank" style="color: white; font-weight: 800; text-decoration: underline;">Regulamin</a> oraz politykę prywatności.</span>
+                    <span><span data-pl="Akceptuję" data-en="I accept the">Akceptuję</span> <a href="regulamin.html" target="_blank" style="color: white; font-weight: 800; text-decoration: underline;" data-pl="Regulamin" data-en="Terms">Regulamin</a> <span data-pl="oraz politykę prywatności." data-en="and the privacy policy.">oraz politykę prywatności.</span></span>
                 </label>
             </div>
 
@@ -585,7 +585,12 @@ async function getExchangeRate(currency, requireLive = false) {
                 // ---------------------------------------------------------
 
                 // Nagłówek wyników (Szlif UX: "Dostępne auta w: ...")
-                document.querySelector("h1").innerText = `${(localStorage.getItem("lang") || "pl") === "pl" ? "Dost\u0119pne auta w:" : "Available cars in:"} ${loc.name}`;
+                // Heading in the selected language; data-pl/data-en keep it right when setLang() runs again (e.g. login window).
+                const heading = document.querySelector("h1");
+                const placeName = l => window.Ride24LocationNames?.displayName?.(loc, l) || loc.name || "";
+                heading.dataset.pl = "Dost\u0119pne auta w: " + escapeHtmlValue(placeName("pl"));
+                heading.dataset.en = "Available cars in: " + escapeHtmlValue(placeName("en"));
+                heading.innerText = (initialLang === "en" ? "Available cars in: " : "Dost\u0119pne auta w: ") + placeName(initialLang);
 
                 // Shared day rules: charge each started 24-hour rental period.
                 const duration = window.Ride24RentalDuration.calculate(
