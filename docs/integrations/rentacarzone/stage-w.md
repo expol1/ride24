@@ -1,8 +1,10 @@
 # Etap W – webhook Rent a Car Zone (do osobnej akceptacji właściciela)
 
-Status: **w toku – krok 1 (migracja) i 3 (sekret, wprowadzony przez właściciela) wykonane 8.12.2026, weryfikacja kroku 2 PASS (HANDOVER 7c);
+Status: **ZAKOŃCZONY POMYŚLNIE 8.12.2026 (zatwierdzone przez właściciela).** Krok 6: rzeczywisty ping partnera odebrany i zapisany
+(`delivery_id 26e7f31ebdd24b3da9fb5bc13bb87261`, `disposition=ping`, 10:22:38 UTC; HANDOVER 7d).
+Przebieg: krok 1 (migracja) i 3 (sekret, wprowadzony przez właściciela) wykonane 8.12.2026, weryfikacja kroku 2 PASS (HANDOVER 7c);
 krok 4 (wdrożenie funkcji) wykonany 8.12.2026 za zgodą; krok 5 PASS po poprawieniu sekretu: GET 405, POST bez podpisu /
-błędny podpis / nieaktualny timestamp / zły format → 401, brak zapisów (HANDOVER 7d); krok 6: czekamy na ping od partnera.** Wcześniej: przygotowany do akceptacji (8.12.2026: API TEST partnera spełnia warunki – HANDOVER 7b; krok 0 sprawdzony odczytem
+błędny podpis / nieaktualny timestamp / zły format → 401, brak zapisów (HANDOVER 7d); krok 6 PASS. Wcześniej: przygotowany do akceptacji (8.12.2026: API TEST partnera spełnia warunki – HANDOVER 7b; krok 0 sprawdzony odczytem
 na produkcji: `true, true, false`). Wymaga: (1) sekretu `whsec_…` od Rent a Car Zone przekazanego bezpiecznym kanałem,
 (2) osobnej, wyraźnej zgody właściciela na każdy krok oznaczony **[PRODUKCJA]**.
 

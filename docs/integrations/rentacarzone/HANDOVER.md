@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026, etap W: migracja i funkcja wdrożone, testy bezpieczeństwa PASS; czekamy na ping partnera) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W zakończony pomyślnie**; etap A przygotowany, czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -10,8 +10,8 @@ Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium**
 Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feature/rentacarzone-integration`, **Draft PR #231**
 (`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
 0 rezerwacji). **Etap W, krok 1 wykonany 8.12.2026:** migracja `20261207120000_rentacarzone_webhook_inbox` jest na produkcji
-(sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d); po poprawieniu sekretu wszystkie testy bezpieczeństwa PASS –
-czekamy na testowy ping od partnera. Sekrety `RENTACARZONE_API_LIVE_KEY`
+(sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d); testy bezpieczeństwa PASS, **rzeczywisty ping partnera odebrany i zapisany – etap W
+zakończony pomyślnie (8.12.2026)**. Następny: etap A (SQL część A) – przygotowany, czeka na osobną zgodę. Sekrety `RENTACARZONE_API_LIVE_KEY`
 i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela. **API TEST partnera spełnia już uzgodnione warunki**
 (sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
 opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
@@ -131,7 +131,11 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 
   Odpowiedź 401 (a nie 503) potwierdza, że funkcja widzi sekret w poprawnym formacie. Po testach: `delivery` = 0, `booking_state` = 0,
   `partners` bez zmian, **Rent a Car Zone `api_enabled=false`**. Wartości sekretu nie odczytywano.
-- **Następny krok:** partner rejestruje URL i wysyła `ping`; weryfikacja: podpis zaakceptowany (200) i wiersz `ping` w `rentacarzone.delivery`.
+- **Rzeczywisty ping od Rent a Car Zone (krok 6) – PASS.** Odczyt `rentacarzone.delivery`: jeden wiersz – `delivery_id`
+  `26e7f31ebdd24b3da9fb5bc13bb87261`, `event_type=ping`, `disposition=ping`, utworzony u partnera 2026-12-08 10:22:38.115 UTC, odebrany
+  10:22:38.443 UTC. Wiersz powstaje dopiero po weryfikacji podpisu HMAC, okna czasu i nagłówków, więc podpis partnera jest poprawny
+  (odpowiedź 200). Żądania testowe Ride24 nie zapisały niczego. `booking_state` = 0.
+- **Etap W zakończony pomyślnie (8.12.2026)** – zatwierdzone przez właściciela.
 - Wycofanie: `stage-w.md`, sekcja „Wycofanie” (`functions delete rentacarzone-webhook`).
 
 ## 7c. Etap W – migracja na produkcji (8.12.2026, za zgodą właściciela)

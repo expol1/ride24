@@ -1,6 +1,7 @@
 # Rent a Car Zone – kolejność końcowego wdrożenia
 
-Status: **przygotowane, nic nie wykonano.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
+Status (8.12.2026): **krok 1 (etap W) zakończony pomyślnie; klucz LIVE zapisany jako sekret (krok 8, właściciel);
+krok 2 (SQL część A) przygotowany i sprawdzony odczytem – czeka na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
 Partner pozostaje publicznie wyłączony (`partners.api_enabled=false`) aż do kroku 12.
 
 Stałe zasady (każdy krok):
@@ -14,14 +15,14 @@ Stałe zasady (każdy krok):
 
 | # | Krok | Zależy od | Zgoda | Wpływ na klientów |
 |---|---|---|---|---|
-| 1 | Etap W – migracja webhooka + funkcja `rentacarzone-webhook` ([stage-w.md](stage-w.md)) | sekret `whsec_` od Cristiana | **[ZGODA]** | brak (nowe obiekty) |
+| 1 | Etap W – migracja webhooka + funkcja `rentacarzone-webhook` ([stage-w.md](stage-w.md)) – **wykonany 8.12.2026, ping partnera PASS** | sekret `whsec_` od Cristiana | **[ZGODA]** | brak (nowe obiekty) |
 | 2 | SQL część A ([production-config-proposal.sql](production-config-proposal.sql)): prowizja 0 %, `rentacarzone_environment=test`, wiersz `partner_api_credentials` | – | **[ZGODA]** | brak (partner niepublikowany) |
 | 3 | Merge PR #231 do `main` | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
 | 4 | Sekret `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED`) | 3 | **[ZGODA]** | brak |
 | 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej, z `main` | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
 | 6 | Partner usuwa niezgodności (CDW/udział 200, 24 h, `confirmed`, FULL_INSURANCE, lokalizacje, bagaże) – **wykonane, potwierdzone 8.12.2026 na API TEST** (HANDOVER 7b) | Cristian | – | – |
 | 7 | Jedno ręczne sprawdzenie API TEST (`tests/rentacarzone-live-test.mjs`) – **wykonane 8.12.2026: 35/36 PASS na rzeczywistym API (11 był nieaktualny – zaktualizowany, sprawdzony lokalnie), [live-test-20261208.json](live-test-20261208.json)** | 6 + zgoda na zapytania API | **[ZGODA]** | brak |
-| 8 | Klucz LIVE: sekret `RENTACARZONE_API_LIVE_KEY` (`rcz_live_…`) od partnera | 6 | **[ZGODA]** | brak |
+| 8 | Klucz LIVE: sekret `RENTACARZONE_API_LIVE_KEY` (`rcz_live_…`) od partnera – **zapisany przez właściciela 8.12.2026** (potwierdzenie ręczne w Dashboard) | 6 | **[ZGODA]** | brak |
 | 9 | SQL część B (LIVE + `rentacarzone_controlled_live=true`) + sekrety trybu kontrolowanego + `RENTACARZONE_ENABLED=true` + `RENTACARZONE_LIVE_FULFILLMENT_APPROVED=true`; w panelu admin „Test połączenia” + „Synchronizuj” | 5, 8 | **[ZGODA]** | widzi tylko konto właściciela |
 | 10 | Jedna kontrolowana rezerwacja LIVE ([live-controlled-booking.md](live-controlled-booking.md)) | 9 + uzgodnienie z partnerem | **[ZGODA]** | tylko konto właściciela, prawdziwa płatność |
 | 11 | SQL część C – znacznik certyfikacji (zamyka tryb kontrolowany) | 10 zaliczone | **[ZGODA]** | brak |
@@ -42,6 +43,14 @@ transakcję, jeśli stan jest inny niż odczytany 7.12.2026. Oczekiwany wynik we
 `0 | 0 | false | draft | test | https://api.rentacarzone.com/partner/v1 | bearer | {} | 9000 | true`.
 Opłata rezerwacyjna Ride24 (globalna marża 2 % od najmu, minus rabat lojalnościowy, płatna online w PLN) **nie zmienia się** –
 `partners.commission` nie jest czytane przez żaden kod cenowy (sprawdzone).
+
+**Ponowny odczyt produkcji 8.12.2026 (przed zgodą):** stan identyczny jak 7.12 – `commission=15`, `discount_percent=0`, `api_enabled=false`,
+`api_status=draft`, `api_settings={"status":"draft","configured":false}`; `partner_api_credentials`: 1 wiersz, `api_url=null`,
+`auth_type=custom_headers`, szablonowe `endpoints`, `timeout_ms=10000`, brak sekretów w bazie; 0 klas, 0 lokalizacji, 0 rezerwacji;
+globalna marża 2 %. Wyzwalacze na `partners` (`guard_direct_partner_agreement_mutation` – tylko role anon/authenticated,
+`trg_preserve_arvent_api_settings` – tylko Arvent) nie dotyczą tej zmiany; ograniczenia: `api_url` https, `timeout_ms` 1000–30000 – spełnione.
+W bazie słowo `commission` występuje tylko jako zmienna lokalna `calculate_booking_price` (marża globalna) i w widoku admin
+`v_inactive_partners` (wyświetlanie); w kodzie: `pricing.commission` z wyniku tej funkcji – nie pole partnera.
 
 ### 3. Merge do `main` – automatyczne wdrożenie frontendu
 - Cloudflare Pages publikuje `main` automatycznie: `assets/helper/bookingExtras.js` i `klient.html` (`?v=20261207-rentacarzone-2`).
