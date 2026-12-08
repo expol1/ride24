@@ -34,13 +34,33 @@ const CLASS_CODES = Object.freeze({
   midsize: 'C', suv: 'D', premium: 'E', luxury: 'E', van: 'F', minivan: 'F',
 });
 
+// Partner-confirmed (Cristian, 8.12.2026): ONE physical office (Alsancak); every other
+// place is served by delivery and collection of the car. `name` stays the search key
+// (matched against the Ride24 location autocomplete); pl/en are the client labels.
+// Delivery points never get the office address (or any invented address/coordinates).
 const PLACES = Object.freeze({
-  ECN: {name: 'Ercan Airport (ECN)', city: 'Nicosia', region: 'Nicosia (Lefkoşa)', type: 'airport', iata: 'ECN'},
-  ALSANCAK: {name: 'Alsancak – Rent a Car Zone office', city: 'Alsancak', region: 'Kyrenia (Girne)', type: 'office'},
-  KYRENIA: {name: 'Kyrenia (Girne)', city: 'Kyrenia', region: 'Kyrenia (Girne)', type: 'city'},
-  NICOSIA: {name: 'Nicosia (Lefkoşa)', city: 'Nicosia', region: 'Nicosia (Lefkoşa)', type: 'city'},
-  FAMAGUSTA: {name: 'Famagusta (Gazimağusa)', city: 'Famagusta', region: 'Famagusta (Gazimağusa)', type: 'city'},
+  ALSANCAK: {name: 'Alsancak – Rent a Car Zone office', city: 'Alsancak', region: 'Kyrenia (Girne)', type: 'office', service: 'office',
+    pl: 'Alsancak – biuro Rent a Car Zone', en: 'Alsancak – Rent a Car Zone office',
+    note_pl: 'Odbiór i zwrot w biurze wypożyczalni.', note_en: 'Pick-up and return at the rental office.'},
+  ECN: {name: 'Ercan Airport (ECN)', city: 'Nicosia', region: 'Nicosia (Lefkoşa)', type: 'airport', iata: 'ECN', service: 'airport_delivery',
+    pl: 'Lotnisko Ercan (ECN) – podstawienie auta', en: 'Ercan Airport (ECN) – car delivery',
+    note_pl: 'Samochód zostanie podstawiony na lotnisko Ercan i tam odebrany po wynajmie.',
+    note_en: 'The car is delivered to Ercan Airport and collected there after the rental.'},
+  KYRENIA: {name: 'Kyrenia (Girne)', city: 'Kyrenia', region: 'Kyrenia (Girne)', type: 'city', service: 'city_delivery',
+    pl: 'Kyrenia (Girne) – dostawa na terenie miasta', en: 'Kyrenia (Girne) – delivery within the city',
+    note_pl: 'Dostawa i odbiór samochodu pod uzgodniony adres na terenie miasta.',
+    note_en: 'The car is delivered to and collected from an agreed address within the city.'},
+  NICOSIA: {name: 'Nicosia (Lefkoşa)', city: 'Nicosia', region: 'Nicosia (Lefkoşa)', type: 'city', service: 'city_delivery',
+    pl: 'Nikozja (Lefkoşa) – dostawa na terenie miasta', en: 'Nicosia (Lefkoşa) – delivery within the city',
+    note_pl: 'Dostawa i odbiór samochodu pod uzgodniony adres na terenie miasta.',
+    note_en: 'The car is delivered to and collected from an agreed address within the city.'},
+  FAMAGUSTA: {name: 'Famagusta (Gazimağusa)', city: 'Famagusta', region: 'Famagusta (Gazimağusa)', type: 'city', service: 'city_delivery',
+    pl: 'Famagusta (Gazimağusa) – dostawa na terenie miasta', en: 'Famagusta (Gazimağusa) – delivery within the city',
+    note_pl: 'Dostawa i odbiór samochodu pod uzgodniony adres na terenie miasta.',
+    note_en: 'The car is delivered to and collected from an agreed address within the city.'},
 });
+export const RCZ_LOCATION_LABELS = Object.freeze(Object.fromEntries(Object.entries(PLACES).map(([code, p]) =>
+  [code, Object.freeze({service: p.service, pl: p.pl, en: p.en, note_pl: p.note_pl, note_en: p.note_en})])));
 export const RCZ_COUNTRY = 'North Cyprus';
 
 // Extras the partner may never be asked for, even if still listed.
@@ -72,6 +92,8 @@ export function rczLocations(payload) {
       // Agreed and documented (v1.117.0): place fees are already inside the
       // offer/quote total (price.locationFees). Never a second Ride24 location fee.
       extra_fee: false, extra_fee_amount: 0, return_fee_amount: 0,
+      // City delivery: the client agrees the delivery address with the partner.
+      contact_required: known?.service === 'city_delivery',
       active: true, return_only: false,
     }];
   });
@@ -79,16 +101,28 @@ export function rczLocations(payload) {
 
 // Address, hours and contact of each place as the partner reports them (null
 // stays null; nothing is invented). Fees are informational: inside the total.
+// Delivery points: no physical address (the partner's office address is never
+// shown as one); an airport meeting point only if it is not the office address.
 export function rczLocationDetails(payload) {
   const rows = Array.isArray(payload?.locations) ? payload.locations : [];
   const hour = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(text(v, 5)) ? text(v, 5) : null;
   const coord = (v, lim) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= lim ? v : null;
+  const office = rows.find(row => PLACES[text(row?.code, 40)]?.service === 'office');
+  const officeAddress = text(office?.address, 200).toLowerCase();
   return Object.fromEntries(rows.flatMap(row => {
     const code = text(row?.code, 40);
     if (!/^[A-Z0-9_-]{2,40}$/.test(code)) return [];
+    const known = PLACES[code];
+    const delivery = known?.service === 'airport_delivery' || known?.service === 'city_delivery';
+    const reported = text(row.address, 200) || null;
+    const meeting = known?.service === 'airport_delivery' && reported && reported.toLowerCase() !== officeAddress ? reported : null;
     return [[code, {
-      address: text(row.address, 200) || null, city: text(row.city, 80) || null, postal_code: text(row.postalCode, 20) || null,
-      latitude: coord(row.latitude, 90), longitude: coord(row.longitude, 180), phone: text(row.phone, 40) || null,
+      service: known?.service ?? null, name_pl: known?.pl ?? null, name_en: known?.en ?? null,
+      note_pl: known?.note_pl ?? null, note_en: known?.note_en ?? null,
+      address: delivery ? null : reported, meeting_point: meeting,
+      city: known ? known.city : (text(row.city, 80) || null), postal_code: delivery ? null : (text(row.postalCode, 20) || null),
+      latitude: delivery ? null : coord(row.latitude, 90), longitude: delivery ? null : coord(row.longitude, 180),
+      phone: text(row.phone, 40) || null,
       open_24_hours: row.open24Hours === true, opens: hour(row.opens), closes: hour(row.closes),
       pickup_note: text(row.pickupNote, 500) || null, return_note: text(row.returnNote, 500) || null,
       pickup_fee_included: money(row.pickupFee) ? row.pickupFee : null, return_fee_included: money(row.returnFee) ? row.returnFee : null,
@@ -98,10 +132,15 @@ export function rczLocationDetails(payload) {
 }
 
 // Fields the partner has still left empty (for the integration report).
+// The office needs address, city and phone; delivery points need only hours
+// (no own address, no coordinates). Coordinates are never required or invented.
 export function rczLocationGaps(payload) {
   const details = rczLocationDetails(payload);
   return Object.entries(details).flatMap(([code, d]) => {
-    const missing = ['address', 'city', 'phone', 'latitude', 'longitude'].filter(k => d[k] === null);
+    const required = d.service === 'airport_delivery' || d.service === 'city_delivery' ? []
+      : d.service === 'office' ? ['address', 'city', 'phone'] : ['address', 'city', 'phone', 'latitude', 'longitude'];
+    const missing = required.filter(k => d[k] === null);
+    if (!d.service) missing.push('unknown_location');
     if (!d.open_24_hours && (!d.opens || !d.closes)) missing.push('hours');
     return missing.length ? [{code, missing}] : [];
   });

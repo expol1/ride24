@@ -105,6 +105,11 @@ Pełnego zestawu 36 kontroli **nie uruchomiono** – zgodnie z poleceniem właś
 | Bagażnik | PASS | `car.bags` 1 (economy) / 2 (family); `terms.classes[].bags` |
 | Kaucja 0, podatki, dodatkowy kierowca, foteliki | PASS | `deposit=0` (oferta, wycena, rezerwacja, terms); `taxesIncluded=true`; `additionalDriverName="Jan Testowy"`, cena bez zmian; foteliki 0 EUR |
 
+Aktualizacja tego samego dnia: Cristian potwierdził **jedno fizyczne biuro (ALSANCAK)**, pozostałe punkty to dostawa/odbiór auta.
+Lokalizacje znormalizowane wyłącznie dla RCZ (nazwy PL/EN, bez adresu biura w punktach dostawy, bez wymyślonych adresów i współrzędnych,
+opłaty z API bez zmian) – opis w README, test na prawdziwej odpowiedzi `tests/fixtures/rentacarzone/locations-20261208.json`.
+Po normalizacji jedyny brak w lokalizacjach: **telefon biura ALSANCAK**. Nadal blokuje: `includedExtras` „FULL_INSURANCE / Full Insurance”.
+
 Ceny bez zmian (np. ECN 7 dni economy 242.69 EUR). Etap W pozostaje przygotowany (`stage-w.md`), nadal brak sekretu `whsec_`.
 
 ## 7. Stan API partnera (pomiar 7.12.2026, API TEST, `tests/rentacarzone-live-test.mjs`)

@@ -31,8 +31,24 @@ nie są dodawane drugi raz (są w `price.total` partnera; suma pozycji wyceny mu
 Reguły zgodności oferty (adapter, API v1.117.0): CDW + udział własny maks. 200 EUR muszą być podane przez partnera w `insurance` lub
 `includedExtras` (inaczej oferta jest wstrzymana: `CDW_NOT_CONFIRMED` / `EXCESS_NOT_CONFIRMED`); tekst o zerowym udziale/„full insurance” →
 wstrzymanie; `taxesIncluded=true` wymagane (`vat:null` akceptowane); `deposit:null` nigdy nie jest traktowane jako 0 (oferta, wycena,
-rezerwacja). Lokalizacje: adres/godziny/telefon mapowane tak, jak je poda partner (null zostaje null), opłaty lokalizacyjne tylko
-informacyjnie (`extra_fee=false`), bagaże z `car.bags`, a gdy brak – z `terms.classes[].bags`.
+rezerwacja). Bagaże z `car.bags`, a gdy brak – z `terms.classes[].bags`.
+
+Lokalizacje (potwierdzone przez partnera 8.12.2026: jedno fizyczne biuro, pozostałe punkty = dostawa i odbiór auta):
+
+| Kod | Rodzaj | PL | EN |
+|---|---|---|---|
+| ALSANCAK | biuro (`office`) | Alsancak – biuro Rent a Car Zone | Alsancak – Rent a Car Zone office |
+| ECN | dostawa na lotnisko (`airport_delivery`) | Lotnisko Ercan (ECN) – podstawienie auta | Ercan Airport (ECN) – car delivery |
+| KYRENIA | dostawa w mieście (`city_delivery`) | Kyrenia (Girne) – dostawa na terenie miasta | Kyrenia (Girne) – delivery within the city |
+| NICOSIA | dostawa w mieście | Nikozja (Lefkoşa) – dostawa na terenie miasta | Nicosia (Lefkoşa) – delivery within the city |
+| FAMAGUSTA | dostawa w mieście | Famagusta (Gazimağusa) – dostawa na terenie miasta | Famagusta (Gazimağusa) – delivery within the city |
+
+`RCZ_LOCATION_LABELS` / `rczLocationDetails` (`rentacarzone-catalog.mjs`): adres, kod pocztowy i współrzędne tylko dla biura (tak jak poda partner);
+punkty dostawy nigdy nie dostają adresu biura ani wymyślonego adresu/współrzędnych, miasto z mapy Ride24 (nie „Kyrenia” z API); dla ECN
+tylko miejsce spotkania z API („Ercan Airport, arrivals hall”). `location_name` bez zmian (klucz dopasowania wyszukiwarki). Dostawa w mieście:
+`contact_required=true` → istniejący komunikat o kontakcie z partnerem przed odbiorem. Opłaty lokalizacyjne: wartości z API bez zmian
+(`null` zostaje `null`), tylko informacyjnie, zawarte w sumie partnera, nigdy druga opłata Ride24 (`extra_fee=false`, kwoty 0).
+Raport braków (`rczLocationGaps`): biuro – adres, miasto, telefon, godziny; punkty dostawy – tylko godziny.
 
 Dodatkowy kierowca (bezpłatny, tylko RCZ): pola imię, nazwisko, data urodzenia, opcjonalnie nr prawa jazdy w podsumowaniu rezerwacji
 (`bookingExtras.js`, gdy `quote.rentacarzone.additional_driver.allowed` i cena 0). Serwer (`create-booking-request`) sprawdza dane i wiek

@@ -13,7 +13,7 @@ import {rczClient, rczRateLimiter, RczError} from '../supabase/functions/_shared
 import {
   rczComplianceIssues, rczOfferPublishable, rczGroups, rczCatalogue, rczLocations, rczSearchQuery, rczQuoteItems,
   rczStaticExtras, rczBookingRequest, rczReceipt, rczAgeAt, RCZ_INSURANCE_TEXT, RCZ_NEVER_SOLD,
-  rczLocationDetails, rczLocationGaps, rczAdditionalDriver, rczAdditionalDriverOffered,
+  rczLocationDetails, rczLocationGaps, rczAdditionalDriver, rczAdditionalDriverOffered, RCZ_LOCATION_LABELS,
 } from '../supabase/functions/_shared/rentacarzone-catalog.mjs';
 import {prepareRcz, createRcz, readRcz, cancelRcz} from '../supabase/functions/_shared/rentacarzone-fulfillment.mjs';
 import {verifyRczWebhook, rczSignature} from '../supabase/functions/_shared/rentacarzone-webhook.mjs';
@@ -679,11 +679,20 @@ test('quote: CDW/taxes/location fees never added again; included or forbidden ex
 
 test('locations v1.117.0: details mapped as reported (null stays null), fees inside the total, gaps reported', () => {
   const real = fixture('locations-v1117.json');
+  // 7.12 capture: no address and no hours anywhere -> every place reported.
   assert.deepEqual(rczLocationGaps(real).map(g => g.code), ['ALSANCAK', 'ECN', 'KYRENIA', 'NICOSIA', 'FAMAGUSTA'], 'partner still sends no address/hours');
-  const filled = {locations: [{code: 'ECN', kind: 'airport', name: 'Ercan Airport', address: 'Ercan Airport Arrivals', city: 'Nicosia', latitude: 35.15, longitude: 33.5,
-    phone: '+905330000000', open24Hours: false, opens: '08:00', closes: '22:00', pickupFee: 15, returnFee: 15, currency: 'EUR'}]};
-  assert.equal(rczLocationDetails(filled).ECN.address, 'Ercan Airport Arrivals');
-  assert.equal(rczLocationDetails(filled).ECN.pickup_fee_included, 15);
+  const filled = {locations: [
+    {code: 'ALSANCAK', name: 'MAIN OFFICE', address: 'Office street 1', city: 'Kyrenia', latitude: 35.35, longitude: 33.2,
+      phone: '+905330000000', open24Hours: false, opens: '08:00', closes: '22:00', currency: 'EUR'},
+    {code: 'ECN', kind: 'airport', name: 'Ercan Airport', address: 'Ercan Airport Arrivals', city: 'Nicosia', latitude: 35.15, longitude: 33.5,
+      phone: null, open24Hours: false, opens: '08:00', closes: '22:00', pickupFee: 15, returnFee: 15, currency: 'EUR'}]};
+  const details = rczLocationDetails(filled);
+  assert.equal(details.ALSANCAK.address, 'Office street 1', 'the one physical office keeps its address');
+  assert.equal(details.ALSANCAK.latitude, 35.35);
+  assert.equal(details.ECN.address, null, 'delivery point: no physical address');
+  assert.equal(details.ECN.meeting_point, 'Ercan Airport Arrivals', 'airport meeting point as reported');
+  assert.equal(details.ECN.latitude, null, 'no coordinates for a delivery point');
+  assert.equal(details.ECN.pickup_fee_included, 15, 'real API fee kept (informational, inside the total)');
   assert.deepEqual(rczLocationGaps(filled), []);
   const row = rczLocations(filled)[0];
   assert.equal(row.extra_fee, false); assert.equal(row.extra_fee_amount, 0); assert.equal(row.return_fee_amount, 0, 'never a second Ride24 location fee');
@@ -782,4 +791,39 @@ test('admin activation: Rent a Car Zone cannot be published without LIVE, certif
     /RENTACARZONE_LIVE_FULFILLMENT_APPROVED"\) !== "true"/, /RENTACARZONE_LIVE_PUBLIC_SALES"\) !== "true"/, /sk_live_/, /throw new Error\("Rent a Car Zone: aktywacja/])
     assert.match(gate, rule);
   assert.ok(src.indexOf('await activatePartner(admin, partner)') > 0);
+});
+
+test('locations 8.12.2026 (real): one office, four delivery points; office address never shown for delivery; PL/EN labels', () => {
+  const real = fixture('locations-20261208.json');
+  const details = rczLocationDetails(real);
+  const office = 'Karaoğlanoğlu Cad. 173/C';
+  assert.equal(details.ALSANCAK.service, 'office');
+  assert.equal(details.ALSANCAK.address, office);
+  for (const code of ['ECN', 'KYRENIA', 'NICOSIA', 'FAMAGUSTA']) {
+    assert.match(details[code].service, /_delivery$/, code);
+    assert.equal(details[code].address, null, code + ': no physical address');
+    assert.notEqual(details[code].meeting_point, office, code + ': office address never reused');
+    assert.equal(details[code].latitude, null); assert.equal(details[code].longitude, null);
+    assert.equal(details[code].postal_code, null, code + ': office postal code not reused');
+  }
+  assert.equal(details.NICOSIA.city, 'Nicosia', 'API city "Kyrenia" (office) not shown for Nicosia');
+  assert.equal(details.FAMAGUSTA.city, 'Famagusta');
+  assert.equal(details.ECN.city, 'Nicosia');
+  assert.equal(details.ECN.meeting_point, 'Ercan Airport, arrivals hall');
+  assert.equal(details.ECN.service, 'airport_delivery');
+  assert.deepEqual([details.NICOSIA.name_pl, details.NICOSIA.name_en],
+    ['Nikozja (Lefkoşa) – dostawa na terenie miasta', 'Nicosia (Lefkoşa) – delivery within the city']);
+  assert.deepEqual([details.ECN.name_pl, details.ECN.name_en], ['Lotnisko Ercan (ECN) – podstawienie auta', 'Ercan Airport (ECN) – car delivery']);
+  assert.deepEqual([details.ALSANCAK.name_pl, details.ALSANCAK.name_en], ['Alsancak – biuro Rent a Car Zone', 'Alsancak – Rent a Car Zone office']);
+  assert.deepEqual(Object.keys(RCZ_LOCATION_LABELS), ['ALSANCAK', 'ECN', 'KYRENIA', 'NICOSIA', 'FAMAGUSTA']);
+  // Fees: null from the API stays null (never 0 invented, never a second Ride24 fee).
+  assert.ok(Object.values(details).every(d => d.pickup_fee_included === null && d.return_fee_included === null));
+  const rows = rczLocations(real);
+  assert.ok(rows.every(r => r.extra_fee === false && r.extra_fee_amount === 0 && r.return_fee_amount === 0));
+  // Search keys unchanged (autocomplete matching); city delivery asks the client to agree the address.
+  assert.deepEqual(rows.map(r => [r.external_id, r.location_name, r.type, r.contact_required]), [
+    ['ALSANCAK', 'Alsancak – Rent a Car Zone office', 'office', false], ['ECN', 'Ercan Airport (ECN)', 'airport', false],
+    ['KYRENIA', 'Kyrenia (Girne)', 'city', true], ['NICOSIA', 'Nicosia (Lefkoşa)', 'city', true], ['FAMAGUSTA', 'Famagusta (Gazimağusa)', 'city', true]]);
+  // Only the office phone is still missing; delivery points need no own address or coordinates.
+  assert.deepEqual(rczLocationGaps(real), [{code: 'ALSANCAK', missing: ['phone']}]);
 });

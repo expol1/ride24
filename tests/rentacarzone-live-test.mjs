@@ -217,7 +217,7 @@ await check(32, 'child and baby seats free (catalogue and quote)', async () => {
   ok(journey.priced.items.filter(i => i.kind === 'extra').every(i => i.total_cents === 0), 'quote lines');
   return 'CHILD_SEAT, BABY_SEAT: 0 EUR';
 });
-await check(33, 'locations: address, hours and fees filled (ECN, KYRENIA, ALSANCAK, NICOSIA, FAMAGUSTA)', async () => {
+await check(33, 'locations: office address/phone, hours for all; delivery points need no own address', async () => {
   const gaps = rczLocationGaps((await api.locations()).data);
   ok(!gaps.length, gaps.map(g => g.code + ':' + g.missing.join('/')).join('; '));
   return 'all filled';
