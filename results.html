@@ -160,15 +160,6 @@
             padding: 6px 12px; border: 1px solid #FCA5A5;
             border-radius: 999px; line-height: 1.35;
         }
-        /* Rent a Car Zone only: office vs car delivery, PL/EN place label, partner contact. */
-        .r24-rcz-place { margin-top: 8px; padding: 8px 12px; border: 1px solid #CBD5E1; border-radius: 12px;
-            background: #F8FAFC; color: #1E293B; font-size: 12px; line-height: 1.45; max-width: 100%; }
-        .r24-rcz-kind { display: inline-block; font-weight: 800; padding: 2px 8px; border-radius: 999px; margin-right: 4px; }
-        .r24-rcz-kind--office { background: #DCFCE7; color: #166534; }
-        .r24-rcz-kind--delivery { background: #FEF3C7; color: #92400E; }
-        .r24-rcz-note { margin-top: 4px; color: #475569; }
-        .r24-rcz-phone { margin-top: 2px; color: #475569; }
-        .r24-rcz-phone a { color: inherit; font-weight: 700; }
         /* SEKACJA CENY */
         .car-price-box { 
             width: 220px; min-width: 220px; background: var(--bg-price);
@@ -234,14 +225,13 @@
     
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
     <script src="assets/helper/supabaseConfig.js"></script>
-<script src="assets/js/location-names.js?v=20261118dictionary1"></script>
+<script src="assets/js/location-names.js?v=20261208-rcz-public1"></script>
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
-<script src="assets/js/booking-lead-time.js?v=20261201-lead"></script>
+<script src="assets/js/booking-lead-time.js?v=20261208-north-cyprus"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/results-location-pricing.js?v=20261110a"></script>
 <script src="assets/js/car-location-scope.js?v=20261118"></script>
     <script src="assets/js/location-contact-notice.js?v=20261031a"></script>
-    <script src="assets/helper/rentacarzoneLocations.js?v=20261208-rcz-places-1"></script>
     <script src="assets/helper/turnstileWidget.js?v=20261127a" defer></script>
 <link rel="stylesheet" href="assets/css/brand-logo.css?v=20261019b">
 <style>.ride24-turnstile{display:block;width:100%;min-height:65px;margin:12px auto 0 auto;}</style>
@@ -879,10 +869,49 @@ let query = db
                     const link=document.createElement("a");link.href="index.html";
                     link.textContent=initialLang==="en"?" Change pickup date":" Zmień termin odbioru";notice.append(link);container.before(notice);
                 }
+                // RCZ partner: lead time (server rule, local North Cyprus time) – propose the nearest valid
+                // pickup and return; the dates change only when the customer confirms with the button.
+                const RCZ_PARTNER_ID = "7fe075ea-60b1-44af-8f83-a18cd269e445";
+                document.getElementById("rcz-lead-notice")?.remove();
+                const rczLead = apiUnavailable.find(n => n?.partner_id === RCZ_PARTNER_ID && Array.isArray(n.reasons)
+                    && n.reasons.includes("min_lead_time") && Number.isInteger(n.min_lead_hours) && n.min_lead_hours > 0 && n.min_lead_hours <= 720);
+                const rczProposal = rczLead && window.Ride24LeadTime ? (() => {
+                    const zone = window.Ride24LeadTime.zoneForCountry(loc.country);
+                    const earliest = Math.ceil((Date.now() + rczLead.min_lead_hours * 3600000) / 3600000) * 3600000;
+                    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: zone, year: "numeric", month: "2-digit",
+                        day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(earliest)).map(p => [p.type, p.value]));
+                    const pickupDate = parts.year + "-" + parts.month + "-" + parts.day, pickupTime = parts.hour + ":" + parts.minute;
+                    const minDays = Number.isInteger(rczLead.min_rental_days) && rczLead.min_rental_days > 1 ? rczLead.min_rental_days : 1;
+                    const days = Math.min(366, Math.max(minDays, duration.fullDays, 1));
+                    return { pickup_date: pickupDate, pickup_time: pickupTime,
+                        drop_date: window.Ride24RentalDuration.dateAfter(pickupDate, days), drop_time: pickupTime };
+                })() : null;
+                if (rczProposal) {
+                    const notice = document.createElement("div");
+                    notice.id = "rcz-lead-notice";
+                    notice.setAttribute("role", "status");
+                    notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    const description = document.createElement("p");
+                    description.textContent = (initialLang === "en"
+                        ? "Some offers require at least " + rczLead.min_lead_hours + " hours' advance booking (local time). Nearest available dates: pick-up "
+                        : "Część ofert wymaga rezerwacji z co najmniej " + rczLead.min_lead_hours + "-godzinnym wyprzedzeniem (czas lokalny). Najbliższy możliwy termin: odbiór ")
+                        + rczProposal.pickup_date + " " + rczProposal.pickup_time
+                        + (initialLang === "en" ? ", return " : ", zwrot ") + rczProposal.drop_date + " " + rczProposal.drop_time + ".";
+                    const adjust = document.createElement("button");
+                    adjust.type = "button";
+                    adjust.textContent = initialLang === "en" ? "Use these dates and search" : "Ustaw ten termin i wyszukaj";
+                    adjust.style.cssText = "padding:10px 16px;border:0;border-radius:8px;background:#76c900;color:#15390a;font-weight:700;cursor:pointer";
+                    adjust.addEventListener("click", () => {
+                        localStorage.setItem("searchParams", JSON.stringify({ ...filters, ...rczProposal }));
+                        window.location.reload();
+                    });
+                    notice.append(description, adjust);
+                    container.before(notice);
+                }
                 // A short rental is a restriction, not a supplier inventory failure.
                 document.getElementById("kayfleet-minimum-notice")?.remove();
                 const fastMinimum = apiUnavailable.find(n =>
-                    n?.provider === "kayfleet" && Array.isArray(n.reasons) &&
+                    (n?.provider === "kayfleet" || (n?.partner_id === RCZ_PARTNER_ID && !rczProposal)) && Array.isArray(n.reasons) &&
                     n.reasons.includes("min_rental_days") &&
                     Number.isInteger(n.min_rental_days) && n.min_rental_days > 1 &&
                     n.min_rental_days <= 366 &&
@@ -1015,9 +1044,9 @@ let query = db
 
                     container.innerHTML = `
                         <div style="text-align:center; color:white; padding:50px; background: rgba(0,0,0,0.4); border-radius: 16px; border: 1px solid rgba(255,255,255,0.1);">
-                            <h3 style="font-size: 24px; margin-bottom: 10px;">${fastLead ? (lang === "en" ? "Choose a later pickup in:" : "Wybierz późniejszy odbiór w:") : fastMinimum ? (lang === "en" ? "Extend your rental period in:" : "Wydłuż okres wynajmu w:") : apiSearchIncomplete ? "Nie udało się potwierdzić dostępności w:" : "Brak dostępnych aut w:"} ${escapeHtmlValue(loc.name)}</h3>
+                            <h3 style="font-size: 24px; margin-bottom: 10px;">${fastLead || rczProposal ? (lang === "en" ? "Choose a later pickup in:" : "Wybierz późniejszy odbiór w:") : fastMinimum ? (lang === "en" ? "Extend your rental period in:" : "Wydłuż okres wynajmu w:") : apiSearchIncomplete ? (lang === "en" ? "We could not confirm availability in:" : "Nie udało się potwierdzić dostępności w:") : (lang === "en" ? "No cars available in:" : "Brak dostępnych aut w:")} ${escapeHtmlValue(loc.name)}</h3>
                             <p style="color: #94A3B8; font-size: 16px; margin-bottom: 20px;">${suggestion}</p>
-                            <a href="index.html" style="color: var(--blue); font-weight: 700; text-decoration: underline;">Wróć i zmień lokalizację</a>
+                            <a href="index.html" style="color: var(--blue); font-weight: 700; text-decoration: underline;">${lang === "en" ? "Go back and change the location or dates" : "Wróć i zmień lokalizację lub termin"}</a>
                         </div>`;
                     return;
                 }
@@ -1029,18 +1058,7 @@ let query = db
                     const minAge = Number(car.min_driver_age ?? car.partners?.min_driver_age ?? 21);
                     const maxAge = car.partners?.max_driver_age == null ? null : Number(car.partners.max_driver_age);
                     // Pickup contact guidance follows the selected location type, not the legacy partner toggle.
-                    // Rent a Car Zone only: its own office/delivery block replaces the generic contact chip.
-                    const rczPlaces = car.rentacarzone_location && window.Ride24RentACarZoneLocations
-                        && window.Ride24RentACarZoneLocations.isPartner(car.partners && car.partners.id)
-                        ? car.rentacarzone_location : null;
-                    const rczPlaceHtml = rczPlaces && rczPlaces.pickup
-                        ? window.Ride24RentACarZoneLocations.cardHtml(rczPlaces.pickup, lang)
-                          + (rczPlaces.dropoff && rczPlaces.dropoff.code !== rczPlaces.pickup.code
-                            ? '<div class="r24-rcz-place r24-rcz-return"><strong>' + (lang === "en" ? "Return: " : "Zwrot: ") + '</strong>'
-                              + escapeHtmlValue(window.Ride24RentACarZoneLocations.label(rczPlaces.dropoff, lang)) + "</div>"
-                            : "")
-                        : "";
-                    const contactBadgeHtml = window.Ride24LocationContact.showForPickup(car, loc) && !rczPlaceHtml
+                    const contactBadgeHtml = window.Ride24LocationContact.showForPickup(car, loc)
                         ? '<span class="r24-contact-chip">'
                             + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none"'
                             + ' stroke="currentColor" stroke-width="2" stroke-linecap="round"'
@@ -1057,7 +1075,7 @@ let query = db
                                 ? "Odbiór poza lotniskiem – skontaktuj się z wypożyczalnią"
                                 : "Non-airport pickup – contact the rental company")
                             + "</span></span>"
-                        : rczPlaceHtml;
+                        : "";
                     // 🛡️ 1️⃣ WALIDACJA DANYCH (Safe Prices)
                     // --- LOGIKA SEZONOWA RIDE24 ---
 

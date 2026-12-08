@@ -49,8 +49,16 @@ test("exact boundaries: 48 h allowed, 1 minute less refused; invalid input refus
   // UTC+14 wall clock is the earliest instant, so an unknown country never gets a shorter lead.
   assert.ok(lead.pickupEpoch("2027-07-03", "10:00", lead.UNKNOWN_COUNTRY_ZONE) <= lead.pickupEpoch("2027-07-03", "10:00", "Europe/Athens"));
   for (const c of ["Albania","Bosnia and Herzegovina","Bulgaria","Croatia","Cyprus","Egypt","Georgia","Greece","Italy","Jordan",
-    "Montenegro","Morocco","North Macedonia","Oman","Portugal","Serbia","Spain","Turkey","Zanzibar","Kosovo"])
+    "Montenegro","Morocco","North Macedonia","Oman","Portugal","Serbia","Spain","Turkey","Zanzibar","Kosovo","North Cyprus"])
     assert.notEqual(lead.zoneForCountry(c), lead.UNKNOWN_COUNTRY_ZONE, c + " must have an explicit zone");
+  // North Cyprus (Rent a Car Zone): local time with DST – EET (UTC+2) in winter, EEST (UTC+3) in summer.
+  assert.equal(lead.zoneForCountry("North Cyprus"), "Asia/Famagusta");
+  assert.equal(new Date(lead.pickupEpoch("2026-12-08", "18:00", lead.zoneForCountry("North Cyprus"))).toISOString(), "2026-12-08T16:00:00.000Z");
+  assert.equal(new Date(lead.pickupEpoch("2027-07-08", "18:00", lead.zoneForCountry("North Cyprus"))).toISOString(), "2027-07-08T15:00:00.000Z");
+  const rcz = { id: "7fe075ea-60b1-44af-8f83-a18cd269e445", provider_type: "api", min_booking_lead_hours: 3 };
+  const at1500 = Date.parse("2026-12-08T13:00:00Z"); // 15:00 in North Cyprus
+  assert.equal(lead.leadTimeAllowed(rcz, "North Cyprus", "2026-12-08", "17:59", at1500), false, "under 3 h");
+  assert.equal(lead.leadTimeAllowed(rcz, "North Cyprus", "2026-12-08", "18:00", at1500), true, "exactly 3 h");
   // DST: same wall time maps to the correct offset in winter and summer.
   assert.equal(new Date(lead.pickupEpoch("2027-01-15", "10:00", "Europe/Athens")).toISOString(), "2027-01-15T08:00:00.000Z");
 });

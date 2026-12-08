@@ -25,6 +25,7 @@ import { sharedCyprusAirportCriteria } from "../_shared/provider-normalization.m
 import { apiPriceTotals, apiQuoteContext, assertApiPricingCompatible } from "../_shared/api-quote-contract.mjs";
 
 type AdminClient = ReturnType<typeof serviceClient>;
+const RENTACARZONE_PARTNER_ID = "7fe075ea-60b1-44af-8f83-a18cd269e445";
 
 type SearchBody = {
   caravelDriverAge?: unknown;
@@ -1160,6 +1161,19 @@ serve(async (req) => {
           } catch (error) {
             providerErrors.push({ partner_id: partnerId, code: providerErrorCode(error) });
           }
+        } else if (partnerId === RENTACARZONE_PARTNER_ID) {
+          // Rent a Car Zone: the same minimum-rental notice as Fast; its lead time is
+          // reported here too (the partner leaves the search before the lead-time check).
+          const leadOk = leadTimeAllowed(location.partners, location.country, pickupDate.text, pickupTime);
+          const hours = effectiveLeadHours(location.partners);
+          unavailableNotices.push({
+            partner_id: partnerId,
+            provider: "rentacarzone",
+            reasons: leadOk ? ["min_rental_days"] : ["min_rental_days", "min_lead_time"],
+            min_rental_days: Number(location.partners.min_rental_days),
+            min_lead_hours: hours,
+            ...(leadOk ? {} : { message_pl: leadTimeMessage(hours).pl, message_en: leadTimeMessage(hours).en }),
+          });
         }
       }
     }

@@ -4,7 +4,7 @@
 
   // Emergency switch: false restores the previous map without changing any data.
   const ENABLED = true;
-  const VERSION = '20261117-islands1';
+  const VERSION = '20261208-north-cyprus2';
   const legacyRequested = new URLSearchParams(window.location.search).get('ride24Map') === 'legacy';
   if (!ENABLED || legacyRequested) return;
 
@@ -56,7 +56,7 @@
     const area = areas.find(item => item.id === shape.dataset.area);
     if (area) return label(area);
     const code = shape.dataset.country;
-    if (code === 'CY-NORTH') return text('Cypr północny', 'Northern Cyprus');
+    if (code === 'CY-NORTH') return text('Cypr Północny', 'Northern Cyprus');
     return countryLabelsByCode.get(code)?.[lang()] || shape.dataset.countryName || '';
   }
 
@@ -150,6 +150,7 @@
       if (has(/elba|capri|ischia|lampedusa|pantelleria|aeolian_islands|lipari|stromboli/)) return 'IT-ISLAND-UNSPECIFIED';
       return 'IT';
     }
+    if (country === 'North Cyprus') return 'CY-NORTH';
     if (country === 'Cyprus') {
       if (/north|northern|polnoc|kuzey/.test(region + '_' + city) || /^(kyrenia|girne|famagusta|gazimagusa|lefke)$/.test(city) || /ercan/.test(name)) return 'CY-NORTH';
       return 'CY';
@@ -364,9 +365,11 @@
 
   function appendAreaName(container, area, compact = false) {
     const code = countryCode(area.country);
-    if (/^[A-Z]{2}$/.test(code || '')) {
+    // North Cyprus has no ISO code: its own flag file; Cyprus (CY) keeps cy.svg.
+    const flagFile = area.id === 'CY-NORTH' ? 'cy-north' : /^[A-Z]{2}$/.test(code || '') ? code.toLowerCase() : '';
+    if (flagFile) {
       const flag = element('img', 'r24-map-flag');
-      flag.src = new URL('flags/' + code.toLowerCase() + '.svg', assetRoot).href;
+      flag.src = new URL('flags/' + flagFile + '.svg', assetRoot).href;
       flag.alt = '';
       flag.width = 22;
       flag.height = 16;
@@ -451,10 +454,12 @@
     count.append(element('strong', '', selectedArea.locations.length), element('span', '', countText(selectedArea.locations.length)));
     panel.append(count);
     const list = element('div', 'r24-map-location-list');
-    const rows = [...selectedArea.locations].sort((a, b) => String(a.location_name).localeCompare(String(b.location_name), lang()));
+    // Displayed (translated) names, sorted in the interface language; the stored location_name stays the booking key.
+    const shown = row => String(window.Ride24LocationNames?.displayName?.(row, lang()) || row.location_name || '');
+    const rows = [...selectedArea.locations].sort((a, b) => shown(a).localeCompare(shown(b), lang()));
     rows.slice(0, visibleLimit).forEach(row => {
       const item = button('country-location-item r24-map-location', undefined, () => selectLocation(row));
-      item.append(element('span', 'country-location-name', row.location_name));
+      item.append(element('span', 'country-location-name', shown(row)));
       item.append(element('span', 'country-location-type', window.getRide24LocationType(row, lang())));
       list.append(item);
     });
@@ -669,8 +674,9 @@
     try {
       const db = window.getRide24SupabaseClient();
       if (!db) throw new Error('Location client unavailable');
-      const [data, result] = await Promise.all([
+      const [data, , result] = await Promise.all([
         loadAssets(),
+        window.Ride24LocationNames?.loadDictionary?.(db).catch(() => {}),
         db.from('partner_locations').select('id,country,region,city,location_name,type').eq('active', true)
       ]);
       if (id !== requestId) return;

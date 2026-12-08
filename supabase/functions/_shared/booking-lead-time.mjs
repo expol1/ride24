@@ -24,7 +24,7 @@ const PARTNER_DEFAULTS = Object.freeze({
 
 // IANA zone of the pickup country (wall-clock pickup time); every active country is listed.
 const COUNTRY_ZONES = Object.freeze({
-  greece: "Europe/Athens", cyprus: "Asia/Nicosia", turkey: "Europe/Istanbul", türkiye: "Europe/Istanbul",
+  greece: "Europe/Athens", cyprus: "Asia/Nicosia", "north cyprus": "Asia/Famagusta", "northern cyprus": "Asia/Famagusta", turkey: "Europe/Istanbul", türkiye: "Europe/Istanbul",
   kosovo: "Europe/Belgrade", montenegro: "Europe/Podgorica", albania: "Europe/Tirane", croatia: "Europe/Zagreb",
   serbia: "Europe/Belgrade", "bosnia and herzegovina": "Europe/Sarajevo", "north macedonia": "Europe/Skopje",
   bulgaria: "Europe/Sofia", italy: "Europe/Rome", spain: "Europe/Madrid", portugal: "Europe/Lisbon",

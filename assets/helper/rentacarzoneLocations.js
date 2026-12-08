@@ -1,4 +1,4 @@
-/* Rent a Car Zone only: PL/EN place labels, office vs car delivery, partner contact number.
+/* Rent a Car Zone only, after booking (client panel): PL/EN place labels, office vs car delivery, partner contact number.
  * Display only: stored location names, ids and search matching stay unchanged.
  * Mirror of supabase/functions/_shared/rentacarzone-locations.mjs (a test keeps both identical). */
 (function (root) {
@@ -31,11 +31,6 @@
         phone: { pl: "Kontakt i numer alarmowy Rent a Car Zone", en: "Rent a Car Zone contact and emergency number" }
     };
     function norm(v) { return String(v == null ? "" : v).trim().toLowerCase(); }
-    function esc(v) {
-        return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
-            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-        });
-    }
     function isPartner(partnerId) { return norm(partnerId) === PARTNER_ID; }
     // By partner code (ECN) or the stored internal name ("Ercan Airport (ECN)"); unknown -> null.
     function info(codeOrName) {
@@ -70,20 +65,8 @@
     function kind(i, lang) { return i ? KIND[i.delivery ? "delivery" : "office"][lng(lang)] : ""; }
     function note(i, lang) { return i ? i["note_" + lng(lang)] : ""; }
     function phoneLine(i, lang) { return i ? KIND.phone[lng(lang)] + ": " + i.phone : ""; }
-    // Card block for search results: place label, office/delivery badge, note, contact number.
-    function cardHtml(i, lang) {
-        if (!i) return "";
-        var l = lng(lang);
-        var tel = "tel:" + i.phone.replace(/\s+/g, "");
-        return '<div class="r24-rcz-place" data-rcz-service="' + esc(i.service) + '">'
-            + '<span class="r24-rcz-kind r24-rcz-kind--' + (i.delivery ? "delivery" : "office") + '">' + esc(kind(i, l)) + "</span> "
-            + '<strong class="r24-rcz-label">' + esc(i[l]) + "</strong>"
-            + '<div class="r24-rcz-note">' + esc(note(i, l)) + "</div>"
-            + '<div class="r24-rcz-phone">' + esc(KIND.phone[l]) + ': <a href="' + esc(tel) + '">' + esc(i.phone) + "</a></div>"
-            + "</div>";
-    }
     root.Ride24RentACarZoneLocations = Object.freeze({
         PARTNER_ID: PARTNER_ID, CONTACT_PHONE: CONTACT_PHONE, PLACES: PLACES, KIND: KIND,
-        isPartner: isPartner, info: info, label: label, displayName: displayName, detailText: detailText, kind: kind, note: note, phoneLine: phoneLine, cardHtml: cardHtml
+        isPartner: isPartner, info: info, label: label, displayName: displayName, detailText: detailText, kind: kind, note: note, phoneLine: phoneLine
     });
 })(typeof window !== "undefined" ? window : globalThis);

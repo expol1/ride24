@@ -103,22 +103,6 @@ test('booking details (PL/EN): labels only for Rent a Car Zone bookings; other p
     'Rental office – Pick-up and return at the Rent a Car Zone office. Rent a Car Zone contact and emergency number: +90 533 885 55 33.');
 });
 
-test('search card (PL/EN): office and delivery are visibly different, text escaped, tel: link', async () => {
-  const h = await browserHelper();
-  const delivery = h.cardHtml(rczLocationInfo('FAMAGUSTA'), 'pl');
-  assert.match(delivery, /r24-rcz-kind--delivery">Dostawa samochodu</);
-  assert.match(delivery, /Famagusta \(Gazimağusa\) – dostawa na terenie miasta/);
-  assert.match(delivery, /Miejsce odbioru i zwrotu uzgodnij z Rent a Car Zone/);
-  assert.match(delivery, /href="tel:\+905338855533">\+90 533 885 55 33</);
-  const office = h.cardHtml(rczLocationInfo('ALSANCAK'), 'en');
-  assert.match(office, /r24-rcz-kind--office">Rental office</);
-  assert.match(office, /Alsancak – Rent a Car Zone office/);
-  assert.doesNotMatch(office, /delivery/i);
-  assert.equal(h.cardHtml(null, 'pl'), '');
-  const hostile = h.cardHtml({...rczLocationInfo('ECN'), en: '<img src=x onerror=alert(1)>'}, 'en');
-  assert.doesNotMatch(hostile, /<img/);
-});
-
 test('voucher notice page (PL/EN): place, office/delivery, agree-the-place note and contact number', () => {
   const b = {partner_id: RCZ, pickupLocation: {location_name: 'Ercan Airport (ECN)', display_name: 'Ercan Airport (ECN)'},
     dropoffLocation: {location_name: 'Nicosia (Lefkoşa)'}};
@@ -167,11 +151,9 @@ test('wiring: search-api, results, client panel and voucher change only Rent a C
   assert.match(search, /\.\.\.\(rentACarZoneLocation \? \{ rentacarzone_location: rentACarZoneLocation \} : \{\}\)/);
   assert.match(search, /location_name: location\.location_name,/, 'returned location names unchanged');
   const results = await src('results.html');
-  assert.match(results, /<script src="assets\/helper\/rentacarzoneLocations\.js\?v=/);
-  assert.match(results, /isPartner\(car\.partners && car\.partners\.id\)/);
-  assert.match(results, /const contactBadgeHtml = window\.Ride24LocationContact\.showForPickup\(car, loc\) && !rczPlaceHtml/,
-    'generic contact chip unchanged for every other partner (rczPlaceHtml is "" for them)');
-  assert.match(results, /: rczPlaceHtml;/);
+  // Results: the standard Ride24 card for every partner; no RCZ block, name or contact before booking.
+  assert.match(results, /const contactBadgeHtml = window\.Ride24LocationContact\.showForPickup\(car, loc\)\r?\n/);
+  assert.doesNotMatch(results, /rentacarzoneLocations\.js|rczPlaceHtml|rczTermsHtml|r24-rcz-|Rent a Car Zone|\+90 533/);
   const client = await src('klient.html');
   assert.match(client, /<script src="assets\/helper\/rentacarzoneLocations\.js\?v=/);
   assert.match(client, /displayName\(booking && booking\.partner_id, storedName, lang\)/);
