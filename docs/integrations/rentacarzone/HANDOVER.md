@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), **RCZ AKTYWNY PUBLICZNIE od 8.12.2026** (P0–P7 zaliczone; frontend PR #234–#236 i poprawka wyszukiwania „na dzisiaj” wdrożone – 7k; zapisani kierowcy z datą urodzenia i dodatkowy kierowca RCZ – PR #237, 7l; rezerwacja właściciela P8 oczekuje, certyfikacja nieustawiona) – 7j) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), **RCZ AKTYWNY PUBLICZNIE od 8.12.2026** (P0–P7 zaliczone; wiek zamiast daty urodzenia – PR #239, 7m, czeka na test TEST; frontend PR #234–#236 i poprawka wyszukiwania „na dzisiaj” wdrożone – 7k; zapisani kierowcy z datą urodzenia i dodatkowy kierowca RCZ – PR #237, 7l; rezerwacja właściciela P8 oczekuje, certyfikacja nieustawiona) – 7j) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -126,6 +126,43 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 `name_en` Alsancak = zapisany klucz „Alsancak – Rent a Car Zone office” – **nie zmieniać** (dopasowanie lokalizacji); publiczna etykieta pochodzi z `assets/js/location-names.js`.
 
 **P8 – po rezerwacji testowej właściciela (lista kontrolna):** płatność Stripe; przekazanie do API RCZ; **bezpłatne dodatki (drugi kierowca, foteliki) przekazane do API i widoczne na potwierdzeniu i voucherze**; potwierdzenie; webhook i synchronizacja statusu; voucher PDF z danymi partnera; e-mail i push; anulowanie; zwrot opłaty rezerwacyjnej; po zaliczeniu – SQL część C (`rentacarzone_certified`). Ceny dodatków i aplikacja Android – bez zmian (Android zweryfikowany wizualnie przez właściciela).
+
+## 7m. Wiek kierowców zamiast daty urodzenia (API 1.0 z 8.12.2026, PR #239) – KOD GOTOWY, CZEKA NA TEST API TEST
+
+**Stan (8.12.2026 wieczorem):** PR #239 `fix/rcz-driver-age-no-dob` (draft), CI 7/7 zielone. **Nic nie wdrożono, nic nie scalono, baza bez zmian.**
+Powód: test API TEST nie mógł być wykonany z sesji asystenta (brak dostępu sieciowego do `api.rentacarzone.com`, klucz TEST tylko u właściciela).
+
+- **Zmiana partnera:** `driver.driverAge`, `additionalDriver.driverAge` (całe lata w dniu odbioru, 16–100); gdy wysłane razem z `dateOfBirth`,
+  liczy się data urodzenia → Ride24 nigdy jej nie wysyła. Wiek z wyszukiwania nie przechodzi do rezerwacji.
+- **Backend:** `rczDriverAge`, `rczAdditionalDriver({first_name,last_name,age})`, `rczBookingRequest(driver.age)`; `prepareRcz` – wiek z
+  `bookings.main_driver_age`/`add_driver_age` + kontrola zgodności z wyceną (`ACCEPTED_QUOTE_MISMATCH`); `create-booking-request` – bez
+  `birth_date`, drugi kierowca tylko zapisany (`RCZ_ADDITIONAL_DRIVER_SAVED_REQUIRED` dla wpisanych pól), `license_since` zapisywane dla RCZ;
+  `booking-options` – `birth_date_required:false`. Usunięte kody: `RCZ_BIRTH_DATE_REQUIRED`, `RCZ_ADDITIONAL_DRIVER_BIRTH_DATE_REQUIRED`,
+  `RCZ_ADDITIONAL_DRIVER_AMBIGUOUS`. Inni partnerzy bez zmian (Premtimi zachowuje własne pole daty urodzenia w oknie rezerwacji).
+- **WWW:** usunięte pola daty urodzenia (profil, zapisani kierowcy), `assets/js/driver-birth-date.js` usunięty, standardowy wiek; okno RCZ:
+  główny i dodatkowy kierowca z zapisanych (dodatkowy pod głównym), foteliki w oknie dodatków, brak wieku / < 25 → „Przejdź do profilu”.
+- **Android:** APK nie wysyła daty urodzenia RCZ (nie zna pól `rentacarzone_*`); dotąd rezerwacja RCZ z APK była niemożliwa (serwer v79 wymagał
+  daty urodzenia). Po wdrożeniu serwer używa zapisanego wieku – bez nowej wersji APK. **Niezweryfikowane w APK:** czy aplikacja obsługuje
+  ścieżkę `booking-options` + `api_quote_id` dla partnera API (wymaga testu na telefonie).
+- **Testy lokalne:** `rentacarzone.test.mjs` 54/54 (test usuniętego helpera daty usunięty), zestaw CI `api-compatibility` 738/0, pozostałe
+  workflow PASS; różnicowo wszystkie `tests/*.test.mjs` + `backend-hardening/test-*.mjs`: lista PASS/FAIL identyczna z `main` (96/168, błędy
+  wcześniejsze – brak zależności lokalnych).
+
+**Kolejność (każdy krok dopiero po poprzednim):**
+1. Właściciel: `RENTACARZONE_API_TEST_KEY=rcz_test_… node tests/rentacarzone-driverage-test.mjs` (gałąź PR #239) → wynik 12/12 (ping test,
+   30 lat bez daty, +dodatkowy 30, granica 25/25, odmowa 24 głównego i dodatkowego, foteliki 0, total = expectedTotal, price_changed, wiek wymagany,
+   anulowanie wszystkich T-…). Wynik JSON do asystenta.
+2. Kopie produkcji (CLI, z `Desktop\Ride24-RCZ-deploy`): `supabase functions download <fn> --project-ref zwyerdeuvyzgkgwglowr` do
+   `backup-prod-age-20261208\<fn>-v<wersja>` dla: `stripe-webhook` v134, `api-booking-dispatch` v80, `api-booking-status-sync` v72,
+   `create_checkout_session` v142, `create-booking-request` v79, `booking-options` v57.
+3. Stage: `node tools/rcz-deploy/stage-age.cjs <kopia> <stage>` (kopia produkcji + tylko pliki PR; STOP gdy produkcja różni się od `main`).
+4. Wdrożenie pojedynczo w tej kolejności (najpierw odbiorcy płatności, potem wejście): `stripe-webhook`, `api-booking-dispatch`,
+   `api-booking-status-sync`, `create_checkout_session` (wszystkie `--no-verify-jwt`), `create-booking-request`, `booking-options` (z JWT);
+   po każdej: wersja +1, ACTIVE, OPTIONS 200, logi bez 5xx; regresja `reg-search.cjs` (6 partnerów).
+   Rollback: deploy z kopii (`--workdir …\backup-prod-age-20261208\<fn>-v<wersja> --use-api`, te same flagi JWT).
+5. Merge PR #239 (Cloudflare: WWW bez daty urodzenia).
+6. Baza: kontrola pustych kolumn, potem `apply_migration` `drop column birth_date` w `profiles` i `drivers` (nigdy `db push`).
+7. P8 – rezerwacja właściciela.
 
 ## 7l. Zapisani kierowcy z datą urodzenia, bezpłatny dodatkowy kierowca RCZ, korekta terminów, PL/EN (PR #237, 8.12.2026, za zgodą właściciela)
 
