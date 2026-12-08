@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; następny: krok 5 (funkcje Edge) – przygotowany (7g, 7h), czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (funkcje Edge) w toku – 6/10 wdrożonych (7i)) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -94,6 +94,28 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7i. Krok 5 – wdrażanie funkcji Edge (8.12.2026, za zgodą właściciela) – W TOKU: 6/10
+
+- **Warunek wstępny:** obecność `RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_API_LIVE_KEY`, `RENTACARZONE_WEBHOOK_SECRET` potwierdzona ręcznie przez właściciela (Dashboard).
+- **Lokalne testy zgodności (różnicowe, cały zestaw `tests/backend-hardening/test-*.mjs` + `tests/*.test.mjs`):**
+  zestaw B (main + katalog Premtimi 1.12) vs produkcja B0 (`e818edd4` + katalog 1.12): 1409 / 1344 testów, nieudane 46 = 46 (identyczna lista),
+  0 testów przechodzących na produkcji, a nie w zestawie; zestaw A (katalog 5.12) vs A0: nieudane 45 = 45 (identyczna lista), 0 regresji; +65 nowych testów RCZ – PASS.
+  Nieudane testy występują identycznie w wersji produkcyjnej (środowisko lokalne). `test-push-e2e-isolated.mjs` – **niewykonany** (zawiesza się lokalnie we wszystkich 4 wersjach; pominięty za zgodą właściciela).
+- **Wdrożone (CLI `--use-api`, `--workdir stage-20261208/<f>`), kontrola po każdej (`check-after.sh`: kod = zestaw, pliki niezmienione przez merge = produkcja; status; verify_jwt; OPTIONS; logi):**
+
+| # | Funkcja | wersja | verify_jwt | wynik | kontrole dodatkowe |
+|---|---|---|---|---|---|
+| 1 | api-partner-admin | 61 → 62 | true | PASS | – |
+| 2 | generate-voucher | 164 → 165 | false | PASS | – |
+| 3 | api-booking-status-sync | 66 → 67 | false | PASS | cron 13:05 UTC `succeeded`, HTTP 200, brak błędów |
+| 4 | api-booking-dispatch | 74 → 75 | false | PASS | – |
+| 5 | client-cancel-booking | 59 → 60 | true | PASS | – |
+| 6 | stripe-webhook | 128 → 129 | false | PASS | POST bez podpisu / zły podpis → 400 (jak dotąd) |
+
+- Bundle zawierają wyłącznie pliki produkcji + pliki RCZ (`rentacarzone-*`); katalog Premtimi bez zmian. RCZ `api_enabled=false`; brak 5xx i nowych błędów w logach.
+- **Wstrzymane przed 7–10** (`create_checkout_session`, `create-booking-request`, `booking-options`, `search-api`): kontrola funkcjonalna rezerwacji Arvent/Premtimi wymaga zalogowania właściciela w panelu przeglądarki.
+- Kopie produkcji i zestawy rollback: `DesktopRide24-RCZ-deploy` (zachować do końca integracji).
 
 ## 7h. Krok 5 – rozwiązanie Premtimi, kopie produkcji, rollback, CLI (8.12.2026, bez wdrożeń)
 

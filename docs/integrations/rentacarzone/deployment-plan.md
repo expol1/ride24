@@ -19,7 +19,7 @@ Stałe zasady (każdy krok):
 | 2 | SQL część A ([production-config-proposal.sql](production-config-proposal.sql)): prowizja 0 %, `rentacarzone_environment=test`, wiersz `partner_api_credentials` – **wykonany 8.12.2026, weryfikacja PASS** | – | **[ZGODA]** | brak (partner niepublikowany) |
 | 3 | Merge PR #231 do `main` – **wykonany 8.12.2026: merge `1a1631a7`, Cloudflare Pages OK, brak regresji (HANDOVER 7f)** | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
 | 4 | Sekret `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED`) | 3 | **[ZGODA]** | brak |
-| 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej, z `main` | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
+| 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej – **w toku 8.12.2026: 6/10 wdrożonych, PASS (HANDOVER 7i)** | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
 | 6 | Partner usuwa niezgodności (CDW/udział 200, 24 h, `confirmed`, FULL_INSURANCE, lokalizacje, bagaże) – **wykonane, potwierdzone 8.12.2026 na API TEST** (HANDOVER 7b) | Cristian | – | – |
 | 7 | Jedno ręczne sprawdzenie API TEST (`tests/rentacarzone-live-test.mjs`) – **wykonane 8.12.2026: 35/36 PASS na rzeczywistym API (11 był nieaktualny – zaktualizowany, sprawdzony lokalnie), [live-test-20261208.json](live-test-20261208.json)** | 6 + zgoda na zapytania API | **[ZGODA]** | brak |
 | 8 | Klucz LIVE: sekret `RENTACARZONE_API_LIVE_KEY` (`rcz_live_…`) od partnera – **zapisany przez właściciela 8.12.2026** (potwierdzenie ręczne w Dashboard) | 6 | **[ZGODA]** | brak |
