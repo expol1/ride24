@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W i etap A (SQL część A) wykonane pomyślnie**; następny: merge PR #231 – czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; następny: krok 4/5 – czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -94,6 +94,33 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7f. Krok 3 – merge PR #231 do `main` i weryfikacja frontendu (8.12.2026, za zgodą właściciela)
+
+- **Przed merge:** CI PR dla commita `32283cc9` – 10/10 PASS; brak konfliktów (gałąź 0 commitów za `main`).
+- **Commit produkcyjny `main` przed merge (do wycofania):** `e818edd45c1c44fc4c1ae96336094537ccdcbc0f`.
+- **Merge:** `1a1631a7e2d590b83c734d9f1b016a490fdc97c7` (`merge_method: merge`). CI na `main`: 4/4 success, w tym „Cloudflare Pages” (wdrożenie zakończone).
+- **Frontend na produkcji = `main`:** `klient.html`, `results.html` i `assets/helper/rentacarzoneLocations.js` (`?v=20261208-rcz-places-1`)
+  pobrane z ride24.pl są identyczne z `origin/main`; skrypty inline bez błędów składni; w `klient.html` 6 wywołań `rczPlaceName` z zabezpieczeniem `typeof`.
+- **Weryfikacja działania (przeglądarka, bez logowania, bez rezerwacji):**
+
+| Sprawdzenie | Wynik |
+|---|---|
+| Strona główna (formularz, autouzupełnianie, kontrola min. czasu do odbioru) | OK, brak błędów JS |
+| Wyszukiwarka – Arvent (API), Lotnisko Antalya | OK, 20 ofert |
+| Premtimi (API), Prisztina | OK, 14 ofert |
+| Caravel (API), Heraklion | OK, 8 ofert |
+| KayFleet / Fast Rent a Car (API), Larnaka | OK, 18 ofert (odpowiedź po ok. 20 s – jak dotąd) |
+| Renteon / Avia (API), Pula | OK, 20 ofert |
+| LOCAL: Pafos (m.in. Laima's), Kutaisi (m.in. Car Rent Deme) | OK, 18 i 20 ofert |
+| Panel klienta `klient.html` | bez sesji przekierowuje na stronę główną (zachowanie dotychczasowe); kod sprawdzony statycznie (wyżej) |
+| Szczegóły rezerwacji Arvent | produkcyjne `rczPlaceName` + helper dla ostatnich rezerwacji Arvent zwracają niezmienione nazwy miejsc (PL i EN) |
+| Rent a Car Zone publicznie | niewidoczny: `api_enabled=false`, 0 lokalizacji, brak ofert/nazwy w wynikach |
+| Konsola JS (strona główna, wyniki, panel) | brak błędów |
+
+- **Nie wykonano:** funkcji Edge, sekretów, Stripe, zmian w bazie, `supabase db push`, przełączenia na LIVE, aktywacji ofert. Bazę tylko odczytywano.
+- **Wycofanie (gdyby było potrzebne):** `git revert -m 1 1a1631a7e2d590b83c734d9f1b016a490fdc97c7` na `main` → Cloudflare publikuje stan `e818edd4`.
+- **Następny krok:** 4 (sekret `RENTACARZONE_API_TEST_KEY`, bez `RENTACARZONE_ENABLED`) i 5 (10 funkcji RCZ, po jednej) – każdy wymaga osobnej zgody.
 
 ## 7e. Etap A – SQL część A na produkcji (8.12.2026, za zgodą właściciela)
 
