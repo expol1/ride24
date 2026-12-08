@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W zakończony pomyślnie**; etap A przygotowany, czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W i etap A (SQL część A) wykonane pomyślnie**; następny: merge PR #231 – czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -11,7 +11,8 @@ Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feat
 (`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
 0 rezerwacji). **Etap W, krok 1 wykonany 8.12.2026:** migracja `20261207120000_rentacarzone_webhook_inbox` jest na produkcji
 (sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d); testy bezpieczeństwa PASS, **rzeczywisty ping partnera odebrany i zapisany – etap W
-zakończony pomyślnie (8.12.2026)**. Następny: etap A (SQL część A) – przygotowany, czeka na osobną zgodę. Sekrety `RENTACARZONE_API_LIVE_KEY`
+zakończony pomyślnie (8.12.2026)**. **Etap A (SQL część A) wykonany 8.12.2026** (sekcja 7e): prowizja 0 %,
+środowisko TEST, poświadczenia wyrównane; partner nadal `api_enabled=false`, `draft`. Sekrety `RENTACARZONE_API_LIVE_KEY`
 i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela. **API TEST partnera spełnia już uzgodnione warunki**
 (sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
 opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
@@ -93,6 +94,29 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7e. Etap A – SQL część A na produkcji (8.12.2026, za zgodą właściciela)
+
+- **Wykonanie:** jedno wywołanie SQL przez Supabase MCP – dokładnie część A z `production-config-proposal.sql` (`begin;` + blok `DO` z warunkami
+  wstępnymi + A1 + A2 + `commit;`), bez błędów. Bez `db push`, bez innych zmian.
+- **Zmienione (wyłącznie Rent a Car Zone `7fe075ea-…`):**
+
+| Pole | Przed | Po |
+|---|---|---|
+| `partners.commission` | 15 | **0** |
+| `partners.api_settings` | `{"status":"draft","configured":false}` | `{"status":"draft","configured":false,"rentacarzone_environment":"test"}` |
+| `partner_api_credentials.api_url` | null | `https://api.rentacarzone.com/partner/v1` |
+| `auth_type` | `custom_headers` | `bearer` |
+| `endpoints` | szablon (9 pozycji) | `{}` |
+| `timeout_ms` | 10000 | 9000 |
+| `last_error` | null | null |
+
+- **Weryfikacja:** `0 | 0 | false | draft | test | https://api.rentacarzone.com/partner/v1 | bearer | {} | 9000 | true` – zgodne z oczekiwanym;
+  brak sekretów w bazie; 0 klas, 0 lokalizacji (bez synchronizacji katalogu).
+- **Bez zmian (sumy kontrolne przed = po):** pozostałych 40 partnerów (`252bf4ac…`), ich 5 wierszy `partner_api_credentials` (`19799758…`),
+  ustawienia opłaty rezerwacyjnej Ride24 `ride24_pricing_settings` (`912d23ab…`, marża globalna 2,00 %). `discount_percent` = 0,
+  `api_enabled` = false, `api_status` = draft. Zero zapytań do API partnera, koszt zero.
+- Wycofanie: `production-config-proposal.sql`, „Rollback of Part A”.
 
 ## 7d. Etap W – wdrożenie funkcji `rentacarzone-webhook` (8.12.2026, za zgodą właściciela)
 

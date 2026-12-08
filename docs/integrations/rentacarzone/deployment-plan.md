@@ -1,7 +1,7 @@
 # Rent a Car Zone – kolejność końcowego wdrożenia
 
 Status (8.12.2026): **krok 1 (etap W) zakończony pomyślnie; klucz LIVE zapisany jako sekret (krok 8, właściciel);
-krok 2 (SQL część A) przygotowany i sprawdzony odczytem – czeka na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
+krok 2 (SQL część A) wykonany 8.12.2026 (HANDOVER 7e). Następny: krok 3 (merge) – czeka na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
 Partner pozostaje publicznie wyłączony (`partners.api_enabled=false`) aż do kroku 12.
 
 Stałe zasady (każdy krok):
@@ -16,7 +16,7 @@ Stałe zasady (każdy krok):
 | # | Krok | Zależy od | Zgoda | Wpływ na klientów |
 |---|---|---|---|---|
 | 1 | Etap W – migracja webhooka + funkcja `rentacarzone-webhook` ([stage-w.md](stage-w.md)) – **wykonany 8.12.2026, ping partnera PASS** | sekret `whsec_` od Cristiana | **[ZGODA]** | brak (nowe obiekty) |
-| 2 | SQL część A ([production-config-proposal.sql](production-config-proposal.sql)): prowizja 0 %, `rentacarzone_environment=test`, wiersz `partner_api_credentials` | – | **[ZGODA]** | brak (partner niepublikowany) |
+| 2 | SQL część A ([production-config-proposal.sql](production-config-proposal.sql)): prowizja 0 %, `rentacarzone_environment=test`, wiersz `partner_api_credentials` – **wykonany 8.12.2026, weryfikacja PASS** | – | **[ZGODA]** | brak (partner niepublikowany) |
 | 3 | Merge PR #231 do `main` | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
 | 4 | Sekret `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED`) | 3 | **[ZGODA]** | brak |
 | 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej, z `main` | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
