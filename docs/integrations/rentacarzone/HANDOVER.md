@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 7.12.2026) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026, po teście „One more test”) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -8,10 +8,11 @@ Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium**
 ## 1. Stan w jednym akapicie
 
 Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feature/rentacarzone-integration`, **Draft PR #231**
-(`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, prowizja 15, 0 klas, 0 lokalizacji,
-0 rezerwacji, brak schematu `rentacarzone`). Publikację blokuje głównie **API partnera**: nie potwierdza w ofertach CDW z udziałem
-maks. 200 EUR (adapter celowo wstrzymuje takie oferty), anulowanie 0 h zamiast 24 h, rezerwacje `pending` zamiast `confirmed`,
-FULL_INSURANCE nadal sprzedawane, puste dane lokalizacji, `bags=null`. Czekamy na Cristiana (Rent a Car Zone) i na sekret webhooka.
+(`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
+0 rezerwacji, brak schematu `rentacarzone` – sprawdzone odczytem 8.12.2026). **API TEST partnera spełnia już uzgodnione warunki**
+(sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
+opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
+i zgody właściciela na kolejne kroki wdrożenia.
 
 ## 2. Partner i warunki umowy (nie zmieniać)
 
@@ -89,6 +90,31 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7b. Test „One more test” 8.12.2026 (API TEST) – warunki spełnione
+
+Kontrole wstępne (8 zapytań odczytu, bez rezerwacji, adapter ścisły – bez `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS`):
+
+| Punkt | Wynik | Dane z API |
+|---|---|---|
+| FULL_INSURANCE / „Full Insurance” usunięte | **PASS** | brak w `includedExtras` ofert, w `/terms` i w `/extras`; `/quote` z FULL_INSURANCE → `400 unknown_extra` |
+| CDW, udział maks. 200 EUR | **PASS** | `insurance` = "CDW included, maximum excess EUR 200"; `includedExtras` = `[{code:"CDW", name:"CDW, maximum excess EUR 200"}]` (oferty i `/terms`); brak „zero excess” |
+| Opłaty za dostawę/odbiór | **PASS** | `pickupFee=0`, `returnFee=0` we wszystkich 5 miejscach (wcześniej `null`); `price.locationFees=null`, `total = rental` (np. ECN/KYRENIA/ALSANCAK/FAMAGUSTA→NICOSIA 7 dni economy 242.69 EUR); brak podwójnego naliczania |
+| Adapter przepuszcza zgodne oferty | **PASS** | ECN, KYRENIA, ALSANCAK, FAMAGUSTA→NICOSIA: po 5 ofert, **5 publikowalnych**, 0 wstrzymanych, 0 problemów zgodności; `rczLocationGaps` = `[]` |
+
+Pełny zestaw 36 kontroli (`tests/rentacarzone-live-test.mjs`, wynik: [`live-test-20261208.json`](live-test-20261208.json)):
+**35/36 PASS**.
+- 1–10, 12–18, 20–36 PASS – m.in. CDW/200 (22, 23), kaucja 0 (24), `taxesIncluded` (25), anulowanie 24 h i `cancelUntil` = odbiór − 24 h (26, 27),
+  `confirmed` od razu (27), bezpłatny dodatkowy kierowca (28), kierowca < 25 odrzucony (29), brak podwójnego CDW (30), FULL_INSURANCE usunięte (31),
+  foteliki 0 EUR (32), lokalizacje (33), bagażnik 1/2 (34), sumy (35).
+- 19 (wygasła oferta → `409 offer_expired`) PASS w osobnym pojedynczym wywołaniu z `offerId` z 7.12.2026 (pełny przebieg uruchomiono bez tego argumentu).
+- **11 FAIL – oczekiwany, test nieaktualny:** sprawdza stary stan („FULL_INSURANCE sprzedawane przez dostawcę”); API odpowiada `400 unknown_extra`,
+  co jest dokładnie wymaganym stanem z testu 31. Testu nie zmieniono (bez zgody właściciela).
+- Uwaga (nie blokuje): test 4 raportuje `vat=null` w `/terms`; VAT potwierdzony przez `taxesIncluded=true`.
+- Rezerwacje testowe: **T-AKDBPV** i **T-EVVD5S** (`test=true`) – anulowane, odczyt potwierdza `status=cancelled`. Test 29 nie tworzy rezerwacji.
+- Łącznie kilkadziesiąt zapytań do API TEST (8 kontrolnych + pełny zestaw + 1 + 2 odczyty statusu), bez 403. Bez Stripe (płatność sprawdzimy przy kontrolowanej rezerwacji LIVE), bez bazy, bez e-maili.
+
+Kod nie wymagał zmian. Etap W gotowy do akceptacji ([`stage-w.md`](stage-w.md)); krok 0 sprawdzony odczytem 8.12.2026: `true, true, false`.
 
 ## 7a. Ponowna weryfikacja 8.12.2026 (po informacji Cristiana z 06:15) – ograniczone zapytania kontrolne
 

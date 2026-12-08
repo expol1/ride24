@@ -19,8 +19,8 @@ Stałe zasady (każdy krok):
 | 3 | Merge PR #231 do `main` | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
 | 4 | Sekret `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED`) | 3 | **[ZGODA]** | brak |
 | 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej, z `main` | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
-| 6 | Partner usuwa niezgodności (CDW/udział 200, 24 h, `confirmed`, FULL_INSURANCE, lokalizacje, bagaże) | Cristian | – | – |
-| 7 | Jedno ręczne sprawdzenie API TEST (`tests/rentacarzone-live-test.mjs`) | 6 + zgoda na zapytania API | **[ZGODA]** | brak |
+| 6 | Partner usuwa niezgodności (CDW/udział 200, 24 h, `confirmed`, FULL_INSURANCE, lokalizacje, bagaże) – **wykonane, potwierdzone 8.12.2026 na API TEST** (HANDOVER 7b) | Cristian | – | – |
+| 7 | Jedno ręczne sprawdzenie API TEST (`tests/rentacarzone-live-test.mjs`) – **wykonane 8.12.2026: 35/36 PASS (11 nieaktualny), [live-test-20261208.json](live-test-20261208.json)** | 6 + zgoda na zapytania API | **[ZGODA]** | brak |
 | 8 | Klucz LIVE: sekret `RENTACARZONE_API_LIVE_KEY` (`rcz_live_…`) od partnera | 6 | **[ZGODA]** | brak |
 | 9 | SQL część B (LIVE + `rentacarzone_controlled_live=true`) + sekrety trybu kontrolowanego + `RENTACARZONE_ENABLED=true` + `RENTACARZONE_LIVE_FULFILLMENT_APPROVED=true`; w panelu admin „Test połączenia” + „Synchronizuj” | 5, 8 | **[ZGODA]** | widzi tylko konto właściciela |
 | 10 | Jedna kontrolowana rezerwacja LIVE ([live-controlled-booking.md](live-controlled-booking.md)) | 9 + uzgodnienie z partnerem | **[ZGODA]** | tylko konto właściciela, prawdziwa płatność |
