@@ -62,7 +62,7 @@ const base = {car_class_id: car.id, api_quote_id: car.api_quote_id, start_date: 
 const o = await fn('booking-options', base, token);
 ok(o.status === 200, 'options ' + o.text.slice(0, 200));
 const b = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: o.json.fingerprint,
-  terms_accepted: true, rentacarzone_birth_date: '1990-01-01'}, token);
+  terms_accepted: true}, token);
 ok([200, 201].includes(b.status), 'booking ' + b.text.slice(0, 200));
 const bookingId = b.json.booking_id ?? b.json.id ?? b.json.booking?.id;
 console.log(`    ${car.example_model ?? car.model}; rezerwacja Ride24 ${bookingId}; opłata ${one(`select online_payment_pln from public.bookings where id='${bookingId}'`)} PLN`);

@@ -29,7 +29,8 @@ export async function rentacarzoneOptions({admin, user, car, body, ages, api, ex
   const selections = body.extras ?? [];
   if (!Array.isArray(selections) || selections.length > Object.keys(RCZ_SELLABLE_EXTRAS).length) throw invalid();
   // The second driver is free (agreed): it is not an extra and never changes
-  // the price. Name and date of birth are entered at booking (create-booking-request).
+  // the price. It is chosen from the customer's saved drivers (create-booking-request);
+  // only saved ages are sent to the partner, never a date of birth.
   const extras = selections.map(x => ({code: x?.id, quantity: x?.quantity}));
   if (new Set(extras.map(x => x.code)).size !== extras.length ||
       extras.some(x => !Object.hasOwn(RCZ_SELLABLE_EXTRAS, x.code) || !Number.isInteger(x.quantity) || x.quantity < 1 || x.quantity > 3))
@@ -80,8 +81,8 @@ export async function rentacarzoneOptions({admin, user, car, body, ages, api, ex
     .select('id').single();
   if (saveError || !saved?.id) throw invalid();
   return {enabled: true, api_quote_id: saved.id, fingerprint, catalog,
-    rentacarzone: {birth_date_required: true, price_changed: priceChanged,
-      additional_driver: {allowed: true, price_cents: 0, min_age: RCZ_AGREED_TERMS.minDriverAge, birth_date_required: true,
+    rentacarzone: {birth_date_required: false, price_changed: priceChanged,
+      additional_driver: {allowed: true, price_cents: 0, min_age: RCZ_AGREED_TERMS.minDriverAge, birth_date_required: false,
         free: RCZ_AGREED_TERMS.additionalDriverFree},
       previous_partner_cents: priceChanged ? previousCents : null,
       insurance: original.terms_confirmed === true ? RCZ_INSURANCE_TEXT : null,

@@ -2326,11 +2326,6 @@ async>
                                 <small data-pl="Data pierwszego uzyskania uprawnień (nie data wydania obecnego dokumentu). Wymagana przez część wypożyczalni." data-en="The original entitlement date, not the date your current card was printed. Required by some rental companies.">Data pierwszego uzyskania uprawnień (nie data wydania obecnego dokumentu). Wymagana przez część wypożyczalni.</small>
                             </div>
                             <div class="form-group" style="grid-column: span 2;">
-                                <label for="profile-birth-date" data-pl="Data urodzenia" data-en="Date of birth">Data urodzenia</label>
-                                <input type="date" id="profile-birth-date" value="" autocomplete="bday" min="1900-01-01">
-                                <small data-pl="Opcjonalnie. Wymagana przez część wypożyczalni – wiek obliczymy z niej automatycznie." data-en="Optional. Required by some rental companies – your age is calculated from it automatically.">Opcjonalnie. Wymagana przez część wypożyczalni – wiek obliczymy z niej automatycznie.</small>
-                            </div>
-                            <div class="form-group" style="grid-column: span 2;">
                                 <label for="profile-country" data-pl="Kraj zamieszkania *" data-en="Country of residence *">Kraj zamieszkania *</label>
                                 <input type="text" id="profile-country" value="" placeholder="PL" autocomplete="country-name" maxlength="80" required>
                             </div>
@@ -2516,7 +2511,6 @@ Dodaj opinię w Trustpilot
     <script src="assets/helper/bookingItemBreakdown.js"></script>
     <script src="assets/helper/caravelBookingDetails.js?v=20261120-booked-snapshot1"></script>
     <script src="assets/helper/rentacarzoneLocations.js?v=20261208-rcz-public-1"></script>
-    <script src="assets/js/driver-birth-date.js?v=20261208-rcz-drivers1"></script>
     <script>
     // Rent a Car Zone bookings: stored location name -> PL/EN label; any other booking unchanged.
     function rczPlaceName(booking, storedName, en) {
@@ -2528,7 +2522,7 @@ Dodaj opinię w Trustpilot
     </script>
     <script src="assets/caravel-consent.js?v=20261120-extras-label-1"></script>
     <script type="module">
-    import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261208-rcz-drivers1";
+    import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261208-rcz-age1";
     import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
@@ -3495,7 +3489,7 @@ document.addEventListener("click", async function(e) {
            const driverRow=target
                ?[...document.querySelectorAll("#drivers-list .driver-entry")].find(row=>row.dataset.id===target)
                :null;
-           const field=driverRow?.querySelector(".driver-birth-date")||document.getElementById("profile-birth-date");
+           const field=driverRow?.querySelector(".driver-age")||document.getElementById("profile-age");
            field?.scrollIntoView({block:"center"});
            field?.focus();
        };
@@ -3526,7 +3520,7 @@ document.addEventListener("click", async function(e) {
     window.r24IsArventBooking = false;
     window.r24IsRczBooking = false;
     window.r24RczDriverProblem = null;
-    const rczNotice = document.getElementById("rczProfileBirthNotice");
+    const rczNotice = document.getElementById("rczProfileDriverNotice");
     if (rczNotice) rczNotice.hidden = true;
     const rczInfo = document.getElementById("rczAdditionalDriverInfo");
     if (rczInfo) rczInfo.hidden = true;
@@ -3550,7 +3544,7 @@ document.addEventListener("click", async function(e) {
         const isEn = localStorage.getItem("client_lang") === "en";
         const { data: profileCheck } = await db
             .from("profiles")
-            .select("name, phone, age, license_since, birth_date")
+            .select("name, phone, age, license_since")
             .eq("id", currentUser.id)
             .maybeSingle();
 
@@ -3598,10 +3592,10 @@ document.addEventListener("click", async function(e) {
         const prefillLicense=()=>window.ride24ArventLicenceCheck?.();
         prefillLicense();
 
-        // RCZ: both drivers come from the saved profile data (date of birth
-        // saved once in Profile, never retyped here). Server checks the same.
+        // RCZ: both drivers come from the saved profile data (saved age, never
+        // retyped here; no date of birth). Server checks the same.
         window.ride24RczDriverCheck = () => {
-            const notice=document.getElementById("rczProfileBirthNotice");
+            const notice=document.getElementById("rczProfileDriverNotice");
             const info=document.getElementById("rczAdditionalDriverInfo");
             if(info) info.hidden=!window.r24IsRczBooking;
             if(!window.r24IsRczBooking){
@@ -3610,23 +3604,23 @@ document.addEventListener("click", async function(e) {
                 return null;
             }
             const en=localStorage.getItem("client_lang")==="en";
-            const pickup=localStorage.getItem("bookingStartDate")||"";
             const main=select.value?(myDrivers||[]).find(d=>d.id===select.value):profileCheck;
             const extra=addSelect.value&&addSelect.value!=="none"?(myDrivers||[]).find(d=>d.id===addSelect.value):null;
-            const ageMain=window.Ride24BirthDate.ageOn(main?.birth_date,pickup);
+            const savedAge=v=>Number.isInteger(Number(v))&&Number(v)>0&&Number(v)<=120?Number(v):null;
+            const ageMain=savedAge(main?.age);
             let problem=null;
-            if(ageMain===null) problem={target:select.value||"",pl:"Uzupełnij w Profilu datę urodzenia głównego kierowcy.",en:"Add the main driver's date of birth in Profile."};
-            else if(ageMain<25) problem={target:select.value||"",pl:"Główny kierowca musi mieć co najmniej 25 lat w dniu odbioru.",en:"The main driver must be at least 25 on the pick-up day."};
+            if(ageMain===null) problem={target:select.value||"",pl:"Uzupełnij w Profilu wiek głównego kierowcy.",en:"Add the main driver's age in Profile."};
+            else if(ageMain<25) problem={target:select.value||"",pl:"Główny kierowca musi mieć co najmniej 25 lat.",en:"The main driver must be at least 25."};
             else if(extra){
-                const ageExtra=window.Ride24BirthDate.ageOn(extra.birth_date,pickup);
-                if(ageExtra===null) problem={target:extra.id,pl:"Uzupełnij w Profilu datę urodzenia dodatkowego kierowcy.",en:"Add the additional driver's date of birth in Profile."};
-                else if(ageExtra<25) problem={target:extra.id,pl:"Dodatkowy kierowca musi mieć co najmniej 25 lat w dniu odbioru.",en:"The additional driver must be at least 25 on the pick-up day."};
+                const ageExtra=savedAge(extra.age);
+                if(ageExtra===null) problem={target:extra.id,pl:"Uzupełnij w Profilu wiek dodatkowego kierowcy.",en:"Add the additional driver's age in Profile."};
+                else if(ageExtra<25) problem={target:extra.id,pl:"Dodatkowy kierowca musi mieć co najmniej 25 lat.",en:"The additional driver must be at least 25."};
                 else if(String(extra.name||"").trim().split(/\s+/).length<2) problem={target:extra.id,pl:"Uzupełnij w Profilu imię i nazwisko dodatkowego kierowcy.",en:"Add the additional driver's first and last name in Profile."};
             }
             window.r24RczDriverProblem=problem;
             if(notice){
                 notice.hidden=!problem;
-                const text=document.getElementById("rczProfileBirthText");
+                const text=document.getElementById("rczProfileDriverText");
                 if(problem&&text){text.dataset.pl=problem.pl;text.dataset.en=problem.en;text.textContent=en?problem.en:problem.pl;}
             }
             const confirm=document.getElementById("confirmBookingBtn");
@@ -3864,7 +3858,7 @@ document.addEventListener("click", async function(e) {
                             : "Uzupełnij w Profilu datę pierwszego uzyskania prawa jazdy głównego kierowcy.");
                     }
                 }
-                // RCZ: never continue to payment without the saved dates of birth.
+                // RCZ: never continue to payment without valid saved drivers (age 25+).
                 if (window.r24IsRczBooking) {
                     const rczProblem = window.ride24RczDriverCheck?.();
                     if (rczProblem) throw new Error(isEn ? rczProblem.en : rczProblem.pl);
@@ -4754,19 +4748,8 @@ function calculateRefundPercent(pickupDate) {
                 .eq("id", currentUser.id) // Używamy "id", bo tak jest w Twojej bazie
                 .maybeSingle();
             if (error) throw error;
-            // A saved date of birth decides the stored age (kept for the Android app).
-            // One write only when they differ, e.g. after a birthday.
-            const birthAge = profile ? window.Ride24BirthDate?.ageOn(profile.birth_date) ?? null : null;
-            if (birthAge !== null) {
-                if (profile.age !== birthAge) {
-                    const { error: ageError } = await db.from("profiles").update({
-                        age: birthAge, age_updated_at: window.Ride24BirthDate.today()
-                    }).eq("id", currentUser.id);
-                    if (!ageError) profile.age = birthAge;
-                }
-            }
                 // 🔥 PSEUDO-AUTO AGE LOGIC (Premium SaaS)
-            else if(profile && profile.age && profile.age_updated_at) {
+            if(profile && profile.age && profile.age_updated_at) {
                 const today = new Date();
                 const lastUpdate = new Date(profile.age_updated_at);
                 const yearsPassed = today.getFullYear() - lastUpdate.getFullYear();
@@ -4798,12 +4781,6 @@ function calculateRefundPercent(pickupDate) {
                     if(licenseInput._flatpickr)licenseInput._flatpickr.setDate(profile.license_since || "",false,"Y-m-d");
                     else window.r24SetupLicenseCalendar(licenseInput);
                 }
-                const birthInput=document.getElementById("profile-birth-date");
-                if(birthInput){
-                    birthInput.max=window.Ride24BirthDate.today();
-                    birthInput.value=profile.birth_date || "";
-                    if(!birthInput.dataset.r24AgeBound){window.Ride24BirthDate.bind(birthInput,document.getElementById("profile-age"));birthInput.dataset.r24AgeBound="1";}
-                }
                 // Never assume residence country for incomplete accounts.
                 if(document.getElementById("profile-country")) document.getElementById("profile-country").value = profile.country || "";
 
@@ -4832,17 +4809,8 @@ function calculateRefundPercent(pickupDate) {
                 list.querySelectorAll(".driver-license-since").forEach(input=>input._flatpickr?.destroy());
                 list.innerHTML = "";
                 if(driversData && driversData.length > 0) {
-                    for (const driver of driversData) {
-                        const driverBirthAge = window.Ride24BirthDate?.ageOn(driver.birth_date) ?? null;
-                        if (driverBirthAge !== null && driver.age !== driverBirthAge) {
-                            const { error: ageError } = await db.from("drivers").update({
-                                age: driverBirthAge, age_updated_at: window.Ride24BirthDate.today()
-                            }).eq("id", driver.id).eq("user_id", currentUser.id);
-                            if (!ageError) driver.age = driverBirthAge;
-                        }
-                    }
                     driversData.forEach(driver => {
-                        window.addDriverRow(driver.name, driver.age, driver.phone, driver.id, driver.license_since || "", driver.birth_date || "");
+                        window.addDriverRow(driver.name, driver.age, driver.phone, driver.id, driver.license_since || "");
 
                     });
                 }
@@ -5152,18 +5120,8 @@ function calculateRefundPercent(pickupDate) {
                 age_updated_at: new Date().toISOString().slice(0, 10),
                 phone: document.getElementById("profile-phone").value.trim(),
                 country: document.getElementById("profile-country").value.trim(),
-                license_since: document.getElementById("profile-license-since")?.value || null,
-                birth_date: document.getElementById("profile-birth-date")?.value || null
+                license_since: document.getElementById("profile-license-since")?.value || null
             };
-            if (profileData.birth_date) {
-                const birthAge = window.Ride24BirthDate.ageOn(profileData.birth_date);
-                if (birthAge === null || birthAge < 18 || birthAge > 120) {
-                    document.getElementById("profile-birth-date")?.focus();
-                    window.showToast(isEn ? "Check the date of birth." : "Sprawdź datę urodzenia.", "error");
-                    return;
-                }
-                profileData.age = birthAge;
-            }
             const problems = clientProfileErrors(profileData, currentUser.email);
             if (problems.length) {
                 window.r24ClientProfileProblems = problems;
@@ -5179,7 +5137,7 @@ function calculateRefundPercent(pickupDate) {
                 // Only a fully validated profile is sent. A successful write alone does not unlock the panel.
                 const { data: persisted, error } = await db.from("profiles")
                     .upsert(profileData, { onConflict: "id" })
-                    .select("id,name,age,phone,country,license_since,birth_date")
+                    .select("id,name,age,phone,country,license_since")
                     .single();
                 if (error || !persisted || persisted.id !== currentUser.id) {
                     throw error || new Error("The profile write was not confirmed.");
@@ -5212,7 +5170,7 @@ function calculateRefundPercent(pickupDate) {
 
 
         // Each driver saves separately. Never overwrite or remove other rows on a single-row save.
-        window.addDriverRow = function(name="",age="",phone="",driverId="",licenseSince="",birthDate="") {
+        window.addDriverRow = function(name="",age="",phone="",driverId="",licenseSince="") {
             const list=document.getElementById("drivers-list");
             if(!list)return;
             const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>
@@ -5238,11 +5196,6 @@ function calculateRefundPercent(pickupDate) {
                     <input type="date" class="driver-license-since" required autocomplete="off" value="${esc(window.ride24LicenseDate(licenseSince)||"")}">
                     <small data-pl="Podaj datę pierwszego uzyskania uprawnień, nie datę wydania nowego dokumentu." data-en="Enter the original entitlement date, not the date a replacement card was issued.">Podaj datę pierwszego uzyskania uprawnień, nie datę wydania nowego dokumentu.</small>
                 </div>
-                <div class="form-group" style="margin-bottom:0">
-                    <label data-pl="Data urodzenia" data-en="Date of birth">Data urodzenia</label>
-                    <input type="date" class="driver-birth-date" autocomplete="off" min="1900-01-01" max="${esc(window.Ride24BirthDate.today())}" value="${esc(window.Ride24BirthDate.valid(birthDate)?birthDate:"")}">
-                    <small data-pl="Opcjonalnie. Wymagana przez część wypożyczalni – wiek obliczymy automatycznie." data-en="Optional. Required by some rental companies – the age is calculated automatically.">Opcjonalnie. Wymagana przez część wypożyczalni – wiek obliczymy automatycznie.</small>
-                </div>
                 <div class="r24-driver-actions">
                     <button type="button" class="btn-primary r24-driver-action" onclick="r24ToggleDriverAction(this)" data-pl="Zapisz kierowcę" data-en="Save driver">Zapisz kierowcę</button>
                     <button type="button" class="btn-icon-remove" onclick="removeDriver(this)" data-pl="🗑 Usuń kierowcę" data-en="🗑 Remove driver">🗑 Usuń kierowcę</button>
@@ -5250,7 +5203,6 @@ function calculateRefundPercent(pickupDate) {
             `;
             list.appendChild(row);
             window.r24SetupLicenseCalendar(row.querySelector(".driver-license-since"));
-            window.Ride24BirthDate.bind(row.querySelector(".driver-birth-date"),row.querySelector(".driver-age"));
             // Legacy partial drivers must not look successfully completed; keep them ready for correction.
             window.r24SetDriverMode(row,!!driverId && additionalDriverErrors({name,age,phone,license_since:licenseSince}).length===0);
             window.applyClientLanguage(row);
@@ -5293,16 +5245,6 @@ function calculateRefundPercent(pickupDate) {
                     phone:row.querySelector(".driver-phone")?.value.trim()||"",
                     license_since:row.querySelector(".driver-license-since")?.value||""
                 };
-                const birthDate=row.querySelector(".driver-birth-date")?.value||"";
-                if(birthDate){
-                    const birthAge=window.Ride24BirthDate.ageOn(birthDate);
-                    if(birthAge===null||birthAge<18||birthAge>120){
-                        row.querySelector(".driver-birth-date")?.focus();
-                        window.showToast(isEn?"Check the driver's date of birth.":"Sprawdź datę urodzenia kierowcy.","error");
-                        return false;
-                    }
-                    candidate.age=String(birthAge);
-                }
                 const errors=additionalDriverErrors(candidate);
                 if(errors.length){
                     const field=row.querySelector(selectors[errors[0].field]);
@@ -5314,7 +5256,7 @@ function calculateRefundPercent(pickupDate) {
                 if(btn)btn.disabled=true;
                 try{
                     const driverId=row.dataset.id||crypto.randomUUID();
-                    const payload={id:driverId,user_id:currentUser.id,name:candidate.name,age:Number(candidate.age),phone:candidate.phone,age_updated_at:new Date().toISOString().slice(0,10),license_since:candidate.license_since,birth_date:birthDate||null};
+                    const payload={id:driverId,user_id:currentUser.id,name:candidate.name,age:Number(candidate.age),phone:candidate.phone,age_updated_at:new Date().toISOString().slice(0,10),license_since:candidate.license_since};
                     const {data,error}=await db.from("drivers").upsert(payload,{onConflict:"id"}).select("id").single();
                     if(error || data?.id!==driverId)throw error||new Error("Driver write unconfirmed");
                     row.dataset.id=driverId;
@@ -6209,12 +6151,12 @@ window.closeReviewModal = function() {
                     <label style="font-size: 13px; font-weight: 700; color: var(--gray); margin-bottom: 6px; display: block;" data-pl="Dodatkowy kierowca (opcjonalnie)" data-en="Additional driver (optional)">Dodatkowy kierowca (opcjonalnie)</label>
                     <select id="additionalDriverSelect" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border); font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; outline: none; background: white;"></select>
                     <small id="rczAdditionalDriverInfo" hidden style="display:block;margin-top:6px;font-size:12px;color:#475569"
-                        data-pl="Bezpłatnie. Wybierz zapisanego kierowcę (min. 25 lat w dniu odbioru)."
-                        data-en="Free of charge. Choose a saved driver (minimum age 25 on the pick-up day).">Bezpłatnie. Wybierz zapisanego kierowcę (min. 25 lat w dniu odbioru).</small>
+                        data-pl="Bezpłatnie. Wybierz zapisanego kierowcę (min. 25 lat)."
+                        data-en="Free of charge. Choose a saved driver (minimum age 25).">Bezpłatnie. Wybierz zapisanego kierowcę (min. 25 lat).</small>
                 </div>
-                <p id="rczProfileBirthNotice" role="alert" hidden
+                <p id="rczProfileDriverNotice" role="alert" hidden
                    style="margin:0;padding:10px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;color:#991b1b;font-size:13px">
-                   <span id="rczProfileBirthText"></span>
+                   <span id="rczProfileDriverText"></span>
                    <button type="button" onclick="window.ride24RczGoToProfile()"
                        data-pl="Przejdź do profilu" data-en="Open profile"
                        style="display:block;margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid #fecaca;background:white;color:#991b1b;font-weight:700;cursor:pointer">

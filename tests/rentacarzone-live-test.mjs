@@ -112,8 +112,8 @@ const prepared = (additionalDriver = null) => {
   const id = randomUUID();
   return {provider: environment.provider, environment: 'test', ride24_booking_id: id, group: journey.accepted.group, query, driver_age: 35,
     request: rczBookingRequest({offerId: journey.offerId, partnerReference: rczPartnerReference(environment, id), expectedTotal: journey.priced.totalCents / 100,
-      driver: {name: 'Test Ride24', email: 'rcz-test@example.invalid', phone: '+48500000000', date_of_birth: '1990-01-01'},
-      extras: journey.accepted.extras, reservationCode: 'TEST-' + id.slice(0, 8), pickupAt: query.pickupAt, language: 'en', additionalDriver})};
+      driver: {name: 'Test Ride24', email: 'rcz-test@example.invalid', phone: '+48500000000', age: 35},
+      extras: journey.accepted.extras, reservationCode: 'TEST-' + id.slice(0, 8), language: 'en', additionalDriver})};
 };
 let booked, bookedPrep;
 await check(12, 'booking: test=true, number T-, expectedTotal, partnerReference', async () => {
@@ -188,7 +188,7 @@ await check(26, 'free cancellation 24 h before pick-up (terms and booking cancel
 });
 let second, secondPrep;
 await check(27, 'POST /bookings answers "confirmed" at once; cancelUntil = pick-up − 24 h', async () => {
-  secondPrep = prepared({first_name: 'Jan', last_name: 'Testowy', date_of_birth: '1988-02-02'});
+  secondPrep = prepared({first_name: 'Jan', last_name: 'Testowy', age: 38});
   second = await createRcz(api, secondPrep, tolerant); made.add(second.reference);
   const raw = (await api.booking(second.reference)).data;
   const expectedUntil = new Date(Date.parse(query.pickupAt + ':00Z') - 24 * 3600000).toISOString().slice(0, 16);
@@ -209,8 +209,7 @@ await check(28, 'free additional driver: allowed in terms at 0, name on the book
 });
 await check(29, 'additional driver under 25 refused (driver_too_young), no booking made', async () => {
   const p = prepared(null);
-  const young = new Date(Date.parse(query.pickupAt) - 24 * 365.25 * 86400000).toISOString().slice(0, 10);
-  try { await api.createBooking({...p.request, additionalDriver: {firstName: 'Jan', lastName: 'Mlody', dateOfBirth: young}}); }
+  try { await api.createBooking({...p.request, additionalDriver: {firstName: 'Jan', lastName: 'Mlody', driverAge: 24}}); }
   catch (e) { ok(e instanceof RczError && e.code === 'driver_too_young', `${e.status} ${e.code}`); return `${e.status} ${e.code}`; }
   throw Error('booking accepted for a 24-year-old additional driver');
 });

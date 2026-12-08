@@ -326,35 +326,32 @@ function names(full) {
   return {firstName: parts.slice(0, -1).join(' ').slice(0, 100), lastName: parts.at(-1).slice(0, 100)};
 }
 
-function validDate(date) {
-  return typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) &&
-    new Date(date).toISOString().slice(0, 10) === date;
-}
-
-export function rczAgeAt(dateOfBirth, pickupAt) {
-  const day = String(pickupAt ?? '').slice(0, 10);
-  if (!validDate(dateOfBirth) || !validDate(day) || dateOfBirth >= day) throw Error('RCZ_DRIVER_BIRTH_DATE_INVALID');
-  return Number(day.slice(0, 4)) - Number(dateOfBirth.slice(0, 4)) - Number(day.slice(5) < dateOfBirth.slice(5));
+// Driver age (API 1.0, 8.12.2026): whole years on the pick-up day, 16-100.
+// Ride24 keeps the saved age only (no date of birth is collected or sent);
+// the saved age is never raised on the assumption of a birthday before pick-up.
+export function rczDriverAge(age) {
+  const n = typeof age === 'string' && /^\d{1,3}$/.test(age.trim()) ? Number(age) : age;
+  if (!Number.isInteger(n) || n < 16 || n > 100) throw Error('RCZ_DRIVER_AGE_INVALID');
+  return n;
 }
 
 // Free second driver (agreed; GET terms: driver.additionalDriver {allowed, price 0}).
-// Same age rule as the main driver. Returns null when none was entered.
+// Same age rule as the main driver. Returns null when none was given.
 const PERSON_NAME = /^[\p{L}][\p{L}\p{M} .'’-]{0,99}$/u;
-export function rczAdditionalDriver(input, pickupAt) {
+export function rczAdditionalDriver(input) {
   if (input === null || input === undefined) return null;
   if (typeof input !== 'object' || Array.isArray(input)) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
   const firstName = text(input.first_name ?? input.firstName, 100).replace(/\s+/g, ' ');
   const lastName = text(input.last_name ?? input.lastName, 100).replace(/\s+/g, ' ');
-  const dateOfBirth = input.date_of_birth ?? input.dateOfBirth;
+  const rawAge = input.age ?? input.driverAge;
   const licence = text(input.licence_number ?? input.licenceNumber, 40).replace(/\s+/g, '');
-  if (!firstName && !lastName && !dateOfBirth && !licence) return null;
+  if (!firstName && !lastName && (rawAge === undefined || rawAge === null || rawAge === '') && !licence) return null;
   if (!PERSON_NAME.test(firstName) || !PERSON_NAME.test(lastName)) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
   if (licence && !/^[A-Za-z0-9/-]{3,40}$/.test(licence)) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
-  let age;
-  try { age = rczAgeAt(dateOfBirth, pickupAt); } catch { throw Error('RCZ_ADDITIONAL_DRIVER_INVALID'); }
-  if (age > 99) throw Error('RCZ_ADDITIONAL_DRIVER_INVALID');
-  if (age < RCZ_AGREED_TERMS.minDriverAge) throw Error('RCZ_ADDITIONAL_DRIVER_TOO_YOUNG');
-  return {firstName, lastName, dateOfBirth, ...(licence ? {licenceNumber: licence} : {})};
+  let driverAge;
+  try { driverAge = rczDriverAge(rawAge); } catch { throw Error('RCZ_ADDITIONAL_DRIVER_INVALID'); }
+  if (driverAge < RCZ_AGREED_TERMS.minDriverAge) throw Error('RCZ_ADDITIONAL_DRIVER_TOO_YOUNG');
+  return {firstName, lastName, driverAge, ...(licence ? {licenceNumber: licence} : {})};
 }
 
 // Only the partner's own free, allowed second driver is used.
@@ -365,14 +362,15 @@ export function rczAdditionalDriverOffered(terms) {
 
 // POST /bookings body. expectedTotal is the total the customer accepted.
 /** @param {{offerId: string, partnerReference: string, expectedTotal: number, driver: any, extras?: any[], reservationCode?: string | null,
- *   pickupAt: string, language?: string, flightNumber?: string | null, additionalDriver?: any}} args */
+ *   language?: string, flightNumber?: string | null, additionalDriver?: any}} args */
 export function rczBookingRequest({offerId, partnerReference, expectedTotal, driver, extras = [], reservationCode = null,
-  pickupAt, language = 'en', flightNumber = null, additionalDriver = null}) {
+  language = 'en', flightNumber = null, additionalDriver = null}) {
   const {firstName, lastName} = names(driver?.name);
   const phone = String(driver?.phone ?? '').replace(/[\s()-]/g, '');
   if (typeof driver?.email !== 'string' || !/^[^\s@]{1,64}@[^\s@]{1,255}$/.test(driver.email) || !/^\+[1-9]\d{6,14}$/.test(phone))
     throw Error('RCZ_DRIVER_DETAILS_REQUIRED');
-  if (rczAgeAt(driver.date_of_birth, pickupAt) < RCZ_AGREED_TERMS.minDriverAge) throw Error('RCZ_DRIVER_TOO_YOUNG');
+  // Age only: no date of birth is ever sent (the API would count it before driverAge).
+  if (rczDriverAge(driver.age) < RCZ_AGREED_TERMS.minDriverAge) throw Error('RCZ_DRIVER_TOO_YOUNG');
   if (!money(expectedTotal) || expectedTotal <= 0) throw Error('RCZ_EXPECTED_TOTAL_REQUIRED');
   if (typeof offerId !== 'string' || !offerId) throw Error('RCZ_OFFER_REQUIRED');
   const cleanExtras = extras.map(({code, quantity}) => {
@@ -380,10 +378,10 @@ export function rczBookingRequest({offerId, partnerReference, expectedTotal, dri
     return {code, quantity};
   });
   const flight = text(flightNumber, 20).replace(/[^A-Za-z0-9 ]/g, '');
-  const second = rczAdditionalDriver(additionalDriver, pickupAt);
+  const second = rczAdditionalDriver(additionalDriver);
   return {
     offerId, partnerReference, expectedTotal: cents(expectedTotal) / 100,
-    driver: {firstName, lastName, email: driver.email.trim(), phone, dateOfBirth: driver.date_of_birth},
+    driver: {firstName, lastName, email: driver.email.trim(), phone, driverAge: rczDriverAge(driver.age)},
     extras: cleanExtras,
     ...(second ? {additionalDriver: second} : {}),
     ...(flight ? {flightNumber: flight} : {}),
