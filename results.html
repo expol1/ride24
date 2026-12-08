@@ -160,7 +160,7 @@
             padding: 6px 12px; border: 1px solid #FCA5A5;
             border-radius: 999px; line-height: 1.35;
         }
-        /* Rent a Car Zone only: office vs car delivery, PL/EN place label, partner contact. */
+        /* Rent a Car Zone only: office vs car delivery, PL/EN place label (local partner; contact after booking). */
         .r24-rcz-place { margin-top: 8px; padding: 8px 12px; border: 1px solid #CBD5E1; border-radius: 12px;
             background: #F8FAFC; color: #1E293B; font-size: 12px; line-height: 1.45; max-width: 100%; }
         .r24-rcz-kind { display: inline-block; font-weight: 800; padding: 2px 8px; border-radius: 999px; margin-right: 4px; }
@@ -235,14 +235,14 @@
     
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
     <script src="assets/helper/supabaseConfig.js"></script>
-<script src="assets/js/location-names.js?v=20261118dictionary1"></script>
+<script src="assets/js/location-names.js?v=20261208-rcz-public1"></script>
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
 <script src="assets/js/booking-lead-time.js?v=20261201-lead"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/results-location-pricing.js?v=20261110a"></script>
 <script src="assets/js/car-location-scope.js?v=20261118"></script>
     <script src="assets/js/location-contact-notice.js?v=20261031a"></script>
-    <script src="assets/helper/rentacarzoneLocations.js?v=20261208-rcz-places-1"></script>
+    <script src="assets/helper/rentacarzoneLocations.js?v=20261208-rcz-public-1"></script>
     <script src="assets/helper/turnstileWidget.js?v=20261127a" defer></script>
 <link rel="stylesheet" href="assets/css/brand-logo.css?v=20261019b">
 <style>.ride24-turnstile{display:block;width:100%;min-height:65px;margin:12px auto 0 auto;}</style>
@@ -1047,7 +1047,7 @@ let query = db
                         ? window.Ride24RentACarZoneLocations.cardHtml(rczPlaces.pickup, lang)
                           + (rczPlaces.dropoff && rczPlaces.dropoff.code !== rczPlaces.pickup.code
                             ? '<div class="r24-rcz-place r24-rcz-return"><strong>' + (lang === "en" ? "Return: " : "Zwrot: ") + '</strong>'
-                              + escapeHtmlValue(window.Ride24RentACarZoneLocations.label(rczPlaces.dropoff, lang)) + "</div>"
+                              + escapeHtmlValue(window.Ride24RentACarZoneLocations.publicLabel(rczPlaces.dropoff, lang)) + "</div>"
                             : "")
                           + rczTermsHtml
                         : "";

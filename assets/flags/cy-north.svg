@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="flag-icons-cy-north" viewBox="0 0 640 480">
+  <path fill="#fff" d="M0 0h640v480H0z"/>
+  <path fill="#e30a17" d="M0 32h640v32H0zm0 384h640v32H0z"/>
+  <circle cx="288" cy="240" r="100" fill="#e30a17"/>
+  <circle cx="314" cy="240" r="80" fill="#fff"/>
+  <path fill="#e30a17" d="M310.0 240.0L339.0 230.6L339.0 200.1L357.0 224.7L386.0 215.3L368.0 240.0L386.0 264.7L357.0 255.3L339.0 279.9L339.0 249.4z"/>
+</svg>

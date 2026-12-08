@@ -103,19 +103,30 @@ test('booking details (PL/EN): labels only for Rent a Car Zone bookings; other p
     'Rental office – Pick-up and return at the Rent a Car Zone office. Rent a Car Zone contact and emergency number: +90 533 885 55 33.');
 });
 
-test('search card (PL/EN): office and delivery are visibly different, text escaped, tel: link', async () => {
+test('search card (PL/EN): office and delivery are visibly different, local partner only, contact after booking, text escaped', async () => {
   const h = await browserHelper();
   const delivery = h.cardHtml(rczLocationInfo('FAMAGUSTA'), 'pl');
   assert.match(delivery, /r24-rcz-kind--delivery">Dostawa samochodu</);
   assert.match(delivery, /Famagusta \(Gazimağusa\) – dostawa na terenie miasta/);
-  assert.match(delivery, /Miejsce odbioru i zwrotu uzgodnij z Rent a Car Zone/);
-  assert.match(delivery, /href="tel:\+905338855533">\+90 533 885 55 33</);
+  assert.match(delivery, /Miejsce odbioru i zwrotu uzgodnisz z lokalnym partnerem po rezerwacji\./);
+  assert.match(delivery, /Dane kontaktowe lokalnego partnera otrzymasz po rezerwacji\./);
   const office = h.cardHtml(rczLocationInfo('ALSANCAK'), 'en');
   assert.match(office, /r24-rcz-kind--office">Rental office</);
-  assert.match(office, /Alsancak – Rent a Car Zone office/);
+  assert.match(office, /Alsancak – local partner office/);
+  assert.match(office, /You will receive the local partner&#39;s contact details after booking\./);
   assert.doesNotMatch(office, /delivery/i);
+  // Before booking: no partner name, phone number or tel: link on any public card (PL/EN).
+  for (const code of ['ALSANCAK', 'ECN', 'KYRENIA', 'NICOSIA', 'FAMAGUSTA']) {
+    for (const lang of ['pl', 'en']) {
+      const card = h.cardHtml(rczLocationInfo(code), lang);
+      assert.doesNotMatch(card, /Rent a Car Zone|tel:|\+90|533/, code + ' ' + lang);
+      assert.ok(h.publicLabel(rczLocationInfo(code), lang).length > 0);
+      assert.doesNotMatch(h.publicLabel(rczLocationInfo(code), lang), /Rent a Car Zone/);
+    }
+  }
+  assert.equal(h.publicLabel({code: 'UNKNOWN', pl: 'X – Rent a Car Zone', en: 'X – Rent a Car Zone'}, 'pl'), 'Miejsce lokalnego partnera');
   assert.equal(h.cardHtml(null, 'pl'), '');
-  const hostile = h.cardHtml({...rczLocationInfo('ECN'), en: '<img src=x onerror=alert(1)>'}, 'en');
+  const hostile = h.cardHtml({...rczLocationInfo('ECN'), service: '"><img src=x onerror=alert(1)>'}, 'en');
   assert.doesNotMatch(hostile, /<img/);
 });
 
