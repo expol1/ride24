@@ -140,7 +140,13 @@
     try { return root.localStorage?.getItem("lang") === "en" ? "en" : "pl"; }
     catch (_) { return "pl"; }
   }
+  // Public labels without the partner's name; the stored key (booking/search) stays unchanged.
+  const publicPartnerPlaces = {
+    "alsancak – rent a car zone office": { pl: "Alsancak – biuro lokalnego partnera", en: "Alsancak – local partner office" }
+  };
   function displayName(location, language = currentLang()) {
+    const publicPlace = publicPartnerPlaces[String(location?.location_name || "").trim().toLowerCase()];
+    if (publicPlace) return language === "en" ? publicPlace.en : publicPlace.pl;
     const dictionaryMatch = dictionaryLocation(location);
     if (dictionaryMatch) return language === "en" ? dictionaryMatch.name_en : dictionaryMatch.name_pl;
     const key = String(location?.location_name || "").trim();

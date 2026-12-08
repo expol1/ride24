@@ -858,16 +858,35 @@ test('booking summary: Rent a Car Zone states free cancellation 24 h and no trav
     assert.ok(block.includes(text), text);
 });
 
-test('results card and homepage: RCZ terms before booking, North Cyprus on the map, no "full insurance" slogan', () => {
+test('results card standard (terms in booking summary and rental terms), North Cyprus on the map, no "full insurance" slogan', () => {
   const results = readFileSync(new URL('../results.html', import.meta.url), 'utf8');
-  const card = results.slice(results.indexOf('const rczTermsHtml'), results.indexOf('const contactBadgeHtml'));
-  for (const text of ['car.features.insurance_text_pl', 'car.features.insurance_text_en', 'Bezpłatne anulowanie do 24 godzin przed odbiorem.',
-    'Free cancellation up to 24 hours before pick-up.', 'Zakaz wjazdu na południową część Cypru', 'The car may not be taken to South Cyprus', '+ rczTermsHtml'])
-    assert.ok(card.includes(text), text);
+  assert.doesNotMatch(results, /rczTermsHtml|rczPlaceHtml|rentacarzone_location|Rent a Car Zone/);
   const map = readFileSync(new URL('../assets/js/world-map-regions.js', import.meta.url), 'utf8');
   assert.match(map, /if \(country === 'North Cyprus'\) return 'CY-NORTH';/);
   const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(index, /"North Cyprus": \{ code: null, pl: "Cypr Północny", en: "Northern Cyprus"/);
   assert.doesNotMatch(index, /Pełne ubezpieczenie w cenie|Full insurance included|with Full Insurance|full insurance included/);
   assert.match(index, /data-pl="Ubezpieczenie w cenie – jasne warunki wynajmu" data-en="Insurance included – clear rental terms"/);
+});
+
+test('public labels: no partner name before booking (location names, map list, travel guide); North Cyprus flag', async () => {
+  const vm = await import('node:vm');
+  const ctx = {window: {}, localStorage: {getItem: () => 'pl'}};
+  ctx.globalThis = ctx;
+  vm.runInNewContext(readFileSync(new URL('../assets/js/location-names.js', import.meta.url), 'utf8'), ctx);
+  const names = ctx.window.Ride24LocationNames || ctx.Ride24LocationNames;
+  const stored = {country: 'North Cyprus', location_name: 'Alsancak – Rent a Car Zone office'};
+  assert.equal(names.displayName(stored, 'pl'), 'Alsancak – biuro lokalnego partnera');
+  assert.equal(names.displayName(stored, 'en'), 'Alsancak – local partner office');
+  assert.equal(stored.location_name, 'Alsancak – Rent a Car Zone office', 'stored booking key unchanged');
+  assert.equal(names.displayName({country: 'North Cyprus', location_name: 'Ercan Airport (ECN)'}, 'en'), 'Ercan Airport (ECN)');
+  const map = readFileSync(new URL('../assets/js/world-map-regions.js', import.meta.url), 'utf8');
+  assert.match(map, /area\.id === 'CY-NORTH' \? 'cy-north'/);
+  assert.match(map, /item\.append\(element\('span', 'country-location-name', shown\(row\)\)\);/);
+  assert.match(map, /sort\(\(a, b\) => shown\(a\)\.localeCompare\(shown\(b\), lang\(\)\)\)/);
+  const flag = readFileSync(new URL('../assets/flags/cy-north.svg', import.meta.url), 'utf8');
+  assert.match(flag, /^<svg [^>]*viewBox="0 0 640 480"/);
+  assert.ok(readFileSync(new URL('../assets/flags/cy.svg', import.meta.url), 'utf8').includes('flag-icons-cy"'), 'Cyprus flag unchanged');
+  const guide = readFileSync(new URL('../travel-guides/cyprpln.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(guide, /Rent a Car Zone/);
 });
