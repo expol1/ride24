@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), wstrzymany do akceptacji minimalnej poprawki `api-partner-admin` (7j)) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), P0–P5 wykonane i zaliczone 8.12.2026, przed P6 (publiczna aktywacja) – 7j) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -95,7 +95,24 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
 
-## 7j. Zmiana decyzji: publikacja przed rezerwacją kontrolną (8.12.2026) – WSTRZYMANE przed P0
+## 7j. Zmiana decyzji: publikacja przed rezerwacją kontrolną (8.12.2026) – P0–P5 ZALICZONE, przed P6
+
+### Wykonanie (za zgodą właściciela na zakres P0–P7)
+
+| Krok | Wynik |
+|---|---|
+| P0 kopia | v62 = zestaw `stage-20261208` (zgodność pobranej produkcji PASS), kopia: `Desktop/Ride24-RCZ-deploy/rollback-v62` |
+| P0 PR #233 | CI 3/3 success; merge do `main` `8bd9211c` |
+| P0 wdrożenie | tylko `api-partner-admin` 62 → 63, `verify_jwt=true`; kod produkcji = poprawka (44/44 plików); OPTIONS 200, POST bez JWT 401; panel admin `get` Premtimi/KayFleet/Caravel/RCZ – 200 |
+| P1/P5 regresja | ustawienia, status, liczba lokalizacji i klas Premtimi, KayFleet, Caravel, Avia, Arvent – identyczne przed i po (skróty md5); wyszukiwanie anonimowe: Prisztina 14, Agia Napa 9, Heraklion 8 – jak wcześniej; brak 5xx i ostrzeżeń w logach od 14:05 UTC |
+| P2 baza | `rentacarzone_environment=live`, `rentacarzone_controlled_live=true` (tymczasowy podgląd), `rentacarzone_publication_consent` {scope `publish_before_controlled_booking`, decided_by `owner`, decided_at 2026-12-08T14:15Z, controlled_booking `pending`}; `rentacarzone_certified` – **brak**; `api_enabled=false` |
+| P3 sekrety | dodane przez właściciela: `RENTACARZONE_ENABLED`, `RENTACARZONE_LIVE_FULFILLMENT_APPROVED`, `RENTACARZONE_CONTROLLED_ACCESS_ENABLED`, `RENTACARZONE_CONTROLLED_USER_ID` |
+| P4 test LIVE | PASS (`last_test_ok=true`); po teście środowisko nadal LIVE, zgoda zachowana (poprawka działa) |
+| P4 synchronizacja | 5 lokalizacji (Alsancak – biuro, Ercan ECN, Famagusta, Kyrenia, Nicosia; bez dopłat), 5 klas: Nissan March, Mazda Demio 2, Toyota Passo (A), Nissan Note, Nissan AD (B); każda: CDW, udział maks. 200 EUR, kaucja 0, bez blokady karty, płatność przy odbiorze, bez limitu km, 25+, marża Ride24 2 %, rabat 0 % |
+| P5 oferty LIVE (właściciel, 10–14.02.2027) | 5/5 lokalizacji × 5 ofert; cena/dzień 34,67–39,45 EUR (+2 % Ride24); anonimowo 0 ofert RCZ (izolacja); 2 dni → 0 ofert (min. 3 dni) |
+| P5 `booking-options` | Nissan March ECN 4 dni: 138,68 EUR partner + 2,77 EUR Ride24 = 141,45 EUR, online 12,29 PLN, przy odbiorze 138,68 EUR; Nissan AD Kyrenia z fotelikiem dziecięcym i niemowlęcym: foteliki 0 EUR, suma 160,96 EUR; dodatkowy kierowca dozwolony, 0 EUR, 25+; tekst ubezpieczenia PL/EN dokładnie zgodny; kaucja 0 |
+| Anulowanie / wjazd na południe | 24 h i zakaz wjazdu na południe – warunki umowy i regulaminu partnera (PDF w `rental_terms_url` dostępny, HTTP 200); nie są osobnymi polami API – do potwierdzenia w rezerwacji właściciela (P8) |
+
 
 - **Zgoda właściciela (odrębna):** publikacja RCZ po teście LIVE, synchronizacji i weryfikacji ofert; rzeczywistą rezerwację, płatność,
   voucher, anulowanie i zwrot właściciel wykona sam jako zwykły klient po aktywacji. Tryb kontrolowany (stage-b.md) zastąpiony.
