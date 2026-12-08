@@ -1,7 +1,7 @@
 # Rent a Car Zone – kolejność końcowego wdrożenia
 
 Status (8.12.2026): **krok 1 (etap W) zakończony pomyślnie; klucz LIVE zapisany jako sekret (krok 8, właściciel);
-krok 2 (SQL część A) wykonany 8.12.2026 (HANDOVER 7e). Następny: krok 3 (merge) – czeka na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
+krok 2 (SQL część A) wykonany 8.12.2026 (HANDOVER 7e); krok 3 (merge PR #231) wykonany 8.12.2026, frontend zweryfikowany (HANDOVER 7f). Następny: kroki 4–5 – czekają na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
 Partner pozostaje publicznie wyłączony (`partners.api_enabled=false`) aż do kroku 12.
 
 Stałe zasady (każdy krok):
@@ -17,18 +17,24 @@ Stałe zasady (każdy krok):
 |---|---|---|---|---|
 | 1 | Etap W – migracja webhooka + funkcja `rentacarzone-webhook` ([stage-w.md](stage-w.md)) – **wykonany 8.12.2026, ping partnera PASS** | sekret `whsec_` od Cristiana | **[ZGODA]** | brak (nowe obiekty) |
 | 2 | SQL część A ([production-config-proposal.sql](production-config-proposal.sql)): prowizja 0 %, `rentacarzone_environment=test`, wiersz `partner_api_credentials` – **wykonany 8.12.2026, weryfikacja PASS** | – | **[ZGODA]** | brak (partner niepublikowany) |
-| 3 | Merge PR #231 do `main` | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
+| 3 | Merge PR #231 do `main` – **wykonany 8.12.2026: merge `1a1631a7`, Cloudflare Pages OK, brak regresji (HANDOVER 7f)** | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
 | 4 | Sekret `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED`) | 3 | **[ZGODA]** | brak |
-| 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej, z `main` | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
+| 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej – **wykonany 8.12.2026: 10/10 PASS, brak regresji (HANDOVER 7i)** | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
 | 6 | Partner usuwa niezgodności (CDW/udział 200, 24 h, `confirmed`, FULL_INSURANCE, lokalizacje, bagaże) – **wykonane, potwierdzone 8.12.2026 na API TEST** (HANDOVER 7b) | Cristian | – | – |
 | 7 | Jedno ręczne sprawdzenie API TEST (`tests/rentacarzone-live-test.mjs`) – **wykonane 8.12.2026: 35/36 PASS na rzeczywistym API (11 był nieaktualny – zaktualizowany, sprawdzony lokalnie), [live-test-20261208.json](live-test-20261208.json)** | 6 + zgoda na zapytania API | **[ZGODA]** | brak |
 | 8 | Klucz LIVE: sekret `RENTACARZONE_API_LIVE_KEY` (`rcz_live_…`) od partnera – **zapisany przez właściciela 8.12.2026** (potwierdzenie ręczne w Dashboard) | 6 | **[ZGODA]** | brak |
-| 9 | SQL część B (LIVE + `rentacarzone_controlled_live=true`) + sekrety trybu kontrolowanego + `RENTACARZONE_ENABLED=true` + `RENTACARZONE_LIVE_FULFILLMENT_APPROVED=true`; w panelu admin „Test połączenia” + „Synchronizuj” | 5, 8 | **[ZGODA]** | widzi tylko konto właściciela |
+| 9 | SQL część B (LIVE + `rentacarzone_controlled_live=true`) + sekrety trybu kontrolowanego + `RENTACARZONE_ENABLED=true` + `RENTACARZONE_LIVE_FULFILLMENT_APPROVED=true`; w panelu admin „Test połączenia” + „Synchronizuj” – **przygotowany do akceptacji: [stage-b.md](stage-b.md)** | 5, 8 | **[ZGODA]** | widzi tylko konto właściciela |
 | 10 | Jedna kontrolowana rezerwacja LIVE ([live-controlled-booking.md](live-controlled-booking.md)) | 9 + uzgodnienie z partnerem | **[ZGODA]** | tylko konto właściciela, prawdziwa płatność |
 | 11 | SQL część C – znacznik certyfikacji (zamyka tryb kontrolowany) | 10 zaliczone | **[ZGODA]** | brak |
 | 12 | Publikacja: sekret `RENTACARZONE_LIVE_PUBLIC_SALES=true`, panel admin „Aktywuj” | 11 | **[ZGODA]** | **oferty publiczne** |
 
 Kroki 1 i 2 są niezależne od siebie i od merge; mogą być wykonane wcześniej.
+
+> **Stan 8.12.2026: RCZ aktywny publicznie (etap P, P0–P7 zaliczone); rezerwacja właściciela i certyfikacja – oczekują.**
+>
+> **Zmiana decyzji właściciela 8.12.2026:** kroki 9–12 zastępuje etap P – [stage-p.md](stage-p.md): publikacja po teście LIVE,
+> synchronizacji i weryfikacji ofert, a rzeczywista rezerwacja właściciela jako zwykłego klienta **po** publikacji. Wymaga minimalnej poprawki
+> `api-partner-admin` (zachowanie `api_settings` RCZ + zapisana zgoda właściciela jako alternatywa certyfikacji). Certyfikacja (SQL C) dopiero po zaliczonej rezerwacji.
 
 ## Szczegóły
 
@@ -61,6 +67,9 @@ W bazie słowo `commission` występuje tylko jako zmienna lokalna `calculate_boo
 - Przed merge: `git fetch && git log origin/main..feature/rentacarzone-integration` i `git merge-tree` – gałąź musi łączyć się bez konfliktów
   (7.12.2026: 0 commitów za `main`). Po merge: sprawdzić stronę główną, wyszukiwarkę, panel klienta (ctrl+F5).
 - Wycofanie: `git revert -m 1 <merge>` na `main` (Cloudflare publikuje poprzednią wersję).
+- **Wykonano 8.12.2026:** `main` przed merge `e818edd45c1c44fc4c1ae96336094537ccdcbc0f`, merge `1a1631a7e2d590b83c734d9f1b016a490fdc97c7`;
+  faktycznie opublikowane pliki: `results.html`, `klient.html`, `assets/helper/bookingExtras.js`, `assets/helper/rentacarzoneLocations.js`, CSS panelu klienta.
+  Wycofanie: `git revert -m 1 1a1631a7e2d590b83c734d9f1b016a490fdc97c7`. Wyniki weryfikacji: HANDOVER 7f.
 
 ### 4. Sekret TEST
 `RENTACARZONE_API_TEST_KEY` w Dashboard. **Nie** ustawiać `RENTACARZONE_ENABLED` – bez niego wszystkie ścieżki RCZ zwracają pusto/odmawiają.
@@ -85,6 +94,54 @@ produkcji: Dashboard → funkcja → Details). `stripe-webhook` i `rentacarzone-
 **Nie wdrażać** (bundlują zmienione moduły, ale nie obsługują RCZ – 10): `admin-create-partner`, `arvent-admin-confirm`,
 `avia-live-quote-audit`, `avia-one-time-catalog-sync`, `caravel-admin`, `caravel-booking-request`, `caravel-production-webhook`,
 `premtimi-sandbox-certification`, `renteon-aggregator-demo`, `renteon-demo-booking-acceptance`.
+
+
+**Gotowość (sprawdzone 8.12.2026, tylko odczyt – HANDOVER 7g):**
+- Kod produkcyjny każdej z 10 funkcji (pobrany przez MCP) = `main` sprzed merge (`e818edd4`), plik po pliku. Jedyny wyjątek:
+  w 7 funkcjach (`api-booking-status-sync`, `api-booking-dispatch`, `client-cancel-booking`, `stripe-webhook`, `create_checkout_session`,
+  `create-booking-request`, `booking-options`) działa starsza wersja `_shared/premtimi-catalog.mjs` (commit `61f01e68`, 1.12.2026).
+  `main` ma wersję z 5.12.2026 (`e39f0ad3`, `bc3cc659`: klasy modeli i nazwy lokalizacji Premtimi), której `search-api` używa już na produkcji.
+  Wdrożenie z `main` wyrówna więc ścieżkę rezerwacji Premtimi do wyszukiwarki – to zmiana spoza RCZ; po tych 7 funkcjach sprawdzić Premtimi.
+- **`verify_jwt` – CLI NIE może brać wartości z `config.toml` dla 5 funkcji** (brak wpisu = domyślnie `true`). Wartości produkcyjne:
+
+| Funkcja | verify_jwt (produkcja) | wpis w config.toml | flaga przy wdrożeniu |
+|---|---|---|---|
+| api-partner-admin | true | brak | – (domyślnie true) |
+| generate-voucher | false | false | `--no-verify-jwt` |
+| api-booking-status-sync | **false** (cron co 5 min) | **brak** | **`--no-verify-jwt` (obowiązkowo)** |
+| api-booking-dispatch | **false** | **brak** | **`--no-verify-jwt` (obowiązkowo)** |
+| client-cancel-booking | true | brak | – |
+| stripe-webhook | false | false | `--no-verify-jwt` |
+| create_checkout_session | false | false | `--no-verify-jwt` |
+| create-booking-request | true | brak | – |
+| booking-options | true | true | – |
+| search-api | false | false | `--no-verify-jwt` |
+
+- Bez sekretu `RENTACARZONE_ENABLED` nowy kod RCZ w tych funkcjach jest nieaktywny (puste wyniki / odmowa dla RCZ).
+- Wdrażać z czystej kopii `main` (`git worktree add C:24-deploy-main 1a1631a7e2d590b83c734d9f1b016a490fdc97c7`), przez CLI zalogowane
+  w terminalu właściciela, z `--use-api` (bez Dockera), np.:
+  `supabase functions deploy api-booking-status-sync --project-ref zwyerdeuvyzgkgwglowr --no-verify-jwt --use-api`.
+  MCP nie nadaje się do tych funkcji (30–42 pliki, do 600 KB na funkcję).
+
+**Rozwiązanie Premtimi i rollback (8.12.2026, HANDOVER 7h) – obowiązuje zamiast wdrażania „z czystego `main`”:**
+- wdrażane drzewo = `main` po merge + każdy plik niezmieniony przez merge nadpisany bajtami z produkcji tej funkcji – katalog Premtimi zostaje dokładnie taki jak dziś
+  (7 funkcji: wersja 1.12; `search-api`, `api-partner-admin`, `generate-voucher`: wersja 5.12); zmieniają się wyłącznie pliki RCZ z PR #231;
+- kopie produkcji (kod + verify_jwt + import_map + SHA-256 plików) i drzewa wycofania leżą poza repozytorium:
+  `DesktopRide24-RCZ-deploy` (RUNBOOK.md); wycofanie przywraca faktyczny kod produkcji, nie commit;
+- polecenie: `supabase functions deploy <f> --project-ref zwyerdeuvyzgkgwglowr --workdir <stage><f> --use-api [--no-verify-jwt]`;
+- po każdej funkcji `node verify-deployed.cjs <f> stage` (pobranie z produkcji przez CLI i porównanie plik po pliku).
+
+**Kontrola po każdej funkcji (zanim wdroży się następną):**
+1. lista funkcji (MCP): wersja +1, `ACTIVE`, `verify_jwt` jak w tabeli;
+2. `OPTIONS` z `Origin: https://ride24.pl` – kod jak w stanie bazowym (wszystkie 200, `stripe-webhook` 400);
+3. logi funkcji (Dashboard / MCP `get_logs`) – brak nowych 5xx i błędów startu (boot error);
+4. dodatkowo wg funkcji:
+   - `api-booking-status-sync`: następne uruchomienie crona `ride24-api-booking-status-sync` – `succeeded`, odpowiedź HTTP 200 (stan bazowy: 24/24, 104× 200 w 2 h);
+   - `booking-options`, `create-booking-request`, `create_checkout_session`: na ride24.pl wybór oferty Arvent i Premtimi aż do strony płatności, **bez płacenia**;
+   - `search-api`: wyszukiwanie dla 6 lokalizacji z HANDOVER 7f (Antalya 20, Prisztina 14, Heraklion 8, Larnaka 18, Pula 20, Pafos/Kutaisi) – liczby ofert bez spadku, brak RCZ;
+   - `stripe-webhook`, `client-cancel-booking`, `api-booking-dispatch`, `generate-voucher`, `api-partner-admin`: tylko punkty 1–3 (bez prawdziwych zdarzeń);
+5. RCZ: `partners.api_enabled=false`, brak ofert RCZ.
+W razie regresji: zatrzymać, ponownie wdrożyć tę funkcję z `e818edd4` (osobna kopia robocza), z tą samą flagą `verify_jwt`.
 
 Wycofanie funkcji: ponowne wdrożenie tej samej funkcji z commitu `main` sprzed merge (`git checkout <commit> -- supabase/functions` w osobnym
 katalogu roboczym) – wersje poprzednie są też widoczne w Dashboard.

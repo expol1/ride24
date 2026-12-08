@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W i etap A (SQL część A) wykonane pomyślnie**; następny: merge PR #231 – czeka na zgodę) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), **RCZ AKTYWNY PUBLICZNIE od 8.12.2026** (P0–P7 zaliczone; frontend PR #234–#236 i poprawka wyszukiwania „na dzisiaj” wdrożone – 7k; rezerwacja właściciela P8 oczekuje, certyfikacja nieustawiona) – 7j) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -94,6 +94,154 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7k. Po publikacji: frontend PR #234–#236 i poprawka wyszukiwania „na dzisiaj” (8.12.2026, za zgodą właściciela)
+
+| Element | Wynik |
+|---|---|
+| PR #234 `fix/rcz-terms-notice` (merge `a953ee9e`) | slogan „Ubezpieczenie w cenie – jasne warunki wynajmu”; Cypr Północny (CY-NORTH) na mapie osobno od Cypru; CDW / 24 h / zakaz wjazdu na południe w podsumowaniu rezerwacji przed płatnością (PL/EN) |
+| PR #235 `fix/rcz-public-labels` (merge `82a49631`, CI 13/13) | karty wyników RCZ = standardowa karta Ride24 (bez bloku dostawy, bez 3 punktów warunków, bez nazwy wypożyczalni, telefonu i kontaktu); etykieta Alsancak „biuro lokalnego partnera” / “local partner office” (klucz lokalizacji bez zmian); flaga `assets/flags/cy-north.svg`; lista miejsc na mapie – nazwy przetłumaczone, sortowanie w języku interfejsu; przewodnik `cyprpln` bez nazwy partnera; komunikat „brak aut” w PL/EN |
+| Wymagane informacje przed umową | CDW (dokładny tekst), anulowanie 24 h, zakaz wjazdu na południe – podsumowanie rezerwacji (`bookingExtras.js`) i regulamin partnera (`rental_terms_url`); dane partnera (nazwa, kontakt, numer alarmowy) – panel klienta (`rentacarzoneLocations.js`), voucher PDF i potwierdzenie – po rezerwacji |
+| PR #236 `fix/rcz-lead-time` (merge `7c5c76a6`, CI 6/6) | strefa „North Cyprus” → `Asia/Famagusta` (EET/EEST) we wspólnej regule wyprzedzenia (wyszukiwanie, rezerwacja, płatność) + lustro WWW; `search-api` – komunikat minimum 3 dni dla RCZ jak dla Fast; wyniki – propozycja najbliższego prawidłowego terminu (PL/EN), zmiana wyłącznie przyciskiem „Ustaw ten termin i wyszukaj” |
+| Wdrożenie funkcji (pojedynczo, `verify_jwt` zachowane, katalog Premtimi bez zmian – stage = kopia produkcji + tylko pliki PR #236) | `create_checkout_session` v141→**v142** (false), `create-booking-request` v77→**v78** (true), `search-api` v131→**v132** (false) – każda PASS (`verify-lead.cjs`: kod = stage, ACTIVE, OPTIONS 200) |
+| Konfiguracja | `partners.min_booking_lead_hours` RCZ: `NULL` → **3** (`min_rental_days` = 3 bez zmian) |
+| Regresja `search-api` (6 partnerów, +10 dni, 4 doby) | przed / po wdrożeniu / po zmianie bazy identycznie: Caravel 8 (43,59), Fast 9 (56,10), RCZ 5 (35,42), Arvent 37 (28,82), Renteon 23 (87,99), Premtimi 13 (38,75); 0 błędów; logi funkcji – tylko HTTP 200 |
+| RCZ – 5 lokalizacji (Alsancak, Ercan, Kyrenia, Nikozja, Famagusta) | odbiór za < 3 h → 0 ofert + komunikat `min_lead_time` (PL/EN); dziś za > 3 h, 3 doby → 5 ofert; 1 doba → komunikat `min_rental_days` (3) |
+
+**Uwaga (korekta pomiaru):** wcześniejszy pomiar „API RCZ wymaga ~2 h” był błędny – Git Bash nie zna strefy `Asia/Famagusta` i pokazywał UTC. Po korekcie: API RCZ przyjmuje odbiory krótko przed terminem; puste wyniki wynikały z (1) odbioru o godzinie, która w czasie Cypru (UTC+2) już minęła (strona sprawdza czas przeglądarki), (2) wynajmu < 3 dni bez komunikatu. Wyprzedzenie 3 h jest buforem operacyjnym zatwierdzonym przez właściciela (podstawienie auta, płatność), nie wymogiem API.
+
+**Rollback (dysk: `Desktop\Ride24-RCZ-deploy`):** kopie produkcji `backup-prod-lead-20261208\<funkcja>-v<wersja>` (MANIFEST, SHA-256), wdrożony zestaw `stage-lead-20261208`, kontrola `node verify-lead.cjs <funkcja> stage|rollback`, regresja `node reg-search.cjs <plik>`. Wycofanie funkcji: `supabase functions deploy <funkcja> --project-ref zwyerdeuvyzgkgwglowr --workdir "…\backup-prod-lead-20261208\<funkcja>-v<wersja>" --use-api` (+ `--no-verify-jwt` dla `search-api` i `create_checkout_session`). Wycofanie konfiguracji: `update partners set min_booking_lead_hours = null where id = '7fe075ea-60b1-44af-8f83-a18cd269e445';`
+
+**Zmiany w `locations_dictionary` (SQL, poza repozytorium) – wartości do rollbacku:**
+
+| Wiersz | Stara wartość | Nowa wartość |
+|---|---|---|
+| country North Cyprus `name_pl` | Cypr północny | Cypr Północny |
+| location Alsancak `name_pl` | Alsancak Biuro (później „Alsancak – biuro Rent a Car Zone”) | Alsancak – biuro lokalnego partnera |
+| location Ercan `name_pl` | Ercan Lotnisko (ECN) | Lotnisko Ercan (ECN) |
+| location/region Kyrenia `name_pl` | Kirenia ( Girne ) / Kirenia | Kirenia (Girne) |
+| location/region Nicosia `name_pl` | Nikozja ( Lefkozja ) | Nikozja (Lefkoşa) |
+| Famagusta (region, city, location) | brak | dodane (parent North Cyprus) |
+
+`name_en` Alsancak = zapisany klucz „Alsancak – Rent a Car Zone office” – **nie zmieniać** (dopasowanie lokalizacji); publiczna etykieta pochodzi z `assets/js/location-names.js`.
+
+**P8 – po rezerwacji testowej właściciela (lista kontrolna):** płatność Stripe; przekazanie do API RCZ; **bezpłatne dodatki (drugi kierowca, foteliki) przekazane do API i widoczne na potwierdzeniu i voucherze**; potwierdzenie; webhook i synchronizacja statusu; voucher PDF z danymi partnera; e-mail i push; anulowanie; zwrot opłaty rezerwacyjnej; po zaliczeniu – SQL część C (`rentacarzone_certified`). Ceny dodatków i aplikacja Android – bez zmian (Android zweryfikowany wizualnie przez właściciela).
+
+## 7j. Zmiana decyzji: publikacja przed rezerwacją kontrolną (8.12.2026) – P0–P7 ZALICZONE, RCZ AKTYWNY PUBLICZNIE; P8 (rezerwacja właściciela) oczekuje
+
+### Wykonanie (za zgodą właściciela na zakres P0–P7)
+
+| Krok | Wynik |
+|---|---|
+| P0 kopia | v62 = zestaw `stage-20261208` (zgodność pobranej produkcji PASS), kopia: `Desktop/Ride24-RCZ-deploy/rollback-v62` |
+| P0 PR #233 | CI 3/3 success; merge do `main` `8bd9211c` |
+| P0 wdrożenie | tylko `api-partner-admin` 62 → 63, `verify_jwt=true`; kod produkcji = poprawka (44/44 plików); OPTIONS 200, POST bez JWT 401; panel admin `get` Premtimi/KayFleet/Caravel/RCZ – 200 |
+| P1/P5 regresja | ustawienia, status, liczba lokalizacji i klas Premtimi, KayFleet, Caravel, Avia, Arvent – identyczne przed i po (skróty md5); wyszukiwanie anonimowe: Prisztina 14, Agia Napa 9, Heraklion 8 – jak wcześniej; brak 5xx i ostrzeżeń w logach od 14:05 UTC |
+| P2 baza | `rentacarzone_environment=live`, `rentacarzone_controlled_live=true` (tymczasowy podgląd), `rentacarzone_publication_consent` {scope `publish_before_controlled_booking`, decided_by `owner`, decided_at 2026-12-08T14:15Z, controlled_booking `pending`}; `rentacarzone_certified` – **brak**; `api_enabled=false` |
+| P3 sekrety | dodane przez właściciela: `RENTACARZONE_ENABLED`, `RENTACARZONE_LIVE_FULFILLMENT_APPROVED`, `RENTACARZONE_CONTROLLED_ACCESS_ENABLED`, `RENTACARZONE_CONTROLLED_USER_ID` |
+| P4 test LIVE | PASS (`last_test_ok=true`); po teście środowisko nadal LIVE, zgoda zachowana (poprawka działa) |
+| P4 synchronizacja | 5 lokalizacji (Alsancak – biuro, Ercan ECN, Famagusta, Kyrenia, Nicosia; bez dopłat), 5 klas: Nissan March, Mazda Demio 2, Toyota Passo (A), Nissan Note, Nissan AD (B); każda: CDW, udział maks. 200 EUR, kaucja 0, bez blokady karty, płatność przy odbiorze, bez limitu km, 25+, opłata rezerwacyjna Ride24 2 % (płacona przez klienta online; to nie prowizja od partnera – prowizja partnera 0 %), rabat 0 % |
+| P5 oferty LIVE (właściciel, 10–14.02.2027) | 5/5 lokalizacji × 5 ofert; cena/dzień 34,67–39,45 EUR (+2 % opłaty rezerwacyjnej Ride24); anonimowo 0 ofert RCZ (izolacja); 2 dni → 0 ofert (min. 3 dni) |
+| P5 `booking-options` | Nissan March ECN 4 dni: 138,68 EUR partner + 2,77 EUR opłaty rezerwacyjnej Ride24 = 141,45 EUR, online (opłata rezerwacyjna) 12,29 PLN, przy odbiorze 138,68 EUR; Nissan AD Kyrenia z fotelikiem dziecięcym i niemowlęcym: foteliki 0 EUR, suma 160,96 EUR; dodatkowy kierowca dozwolony, 0 EUR, 25+; tekst ubezpieczenia PL/EN dokładnie zgodny; kaucja 0 |
+| P6 aktywacja | sekret `RENTACARZONE_LIVE_PUBLIC_SALES` dodany przez właściciela; panel „Aktywuj” – 200 (bramka: LIVE + zgoda właściciela; certyfikacja **nieustawiona**); `api_enabled=true`, `api_status=active`, środowisko LIVE zachowane; podgląd administracyjny wyłączony (`rentacarzone_controlled_live=false`) |
+| P7 dostępność | `search-api` dla 5/5 lokalizacji (10–15.03.2027): anonimowo i zalogowany – po 5 ofert RCZ, ceny 35,36–40,24 EUR/dzień z opłatą; strona wyników PL i EN (anonimowo, Ercan): 5 ofert, 5 dni = 177–201 EUR, tłumaczenia, miejsce podstawienia i telefon partnera poprawne |
+| P7 regresja | pozostali partnerzy API: ustawienia, statusy, lokalizacje, klasy identyczne (md5); logi od 14:05 UTC: brak 5xx, jedyne błędy 3× 401 `api-partner-admin` (zapytania bez JWT, w tym moja próba); cron status-sync 200; 0 rezerwacji w 24 h (nie tworzono rezerwacji ani płatności) |
+| Uwagi do rozwiązania | 1) podsumowanie rezerwacji nie wymienia wprost anulowania 24 h i zakazu wjazdu na południe (są w regulaminie partnera PDF) – poprawka frontendu gotowa: gałąź `fix/rcz-terms-notice` (`947a0138`), **czeka na zgodę**; 2) regulamin partnera PDF ma nagłówek „Draft for supplier approval” – potrzebna wersja zatwierdzona przez partnera; 3) mapa świata na stronie głównej działa na poziomie krajów – „North Cyprus” nie ma kodu na mapie, lokalizacje RCZ dostępne przez wyszukiwarkę (autouzupełnianie „Ercan Lotnisko (ECN)” działa); 4) ogólny slogan strony „Pełne ubezpieczenie w cenie” nie dotyczy RCZ (CDW z udziałem maks. 200 EUR) |
+| Sekrety | do usunięcia: `RENTACARZONE_CONTROLLED_ACCESS_ENABLED`, `RENTACARZONE_CONTROLLED_USER_ID` (podgląd zakończony); pozostają: `RENTACARZONE_ENABLED`, `RENTACARZONE_LIVE_FULFILLMENT_APPROVED`, `RENTACARZONE_LIVE_PUBLIC_SALES`, `RENTACARZONE_API_LIVE_KEY`, `RENTACARZONE_WEBHOOK_SECRET`, `RENTACARZONE_API_TEST_KEY` (nieużywany na produkcji przy LIVE – może zostać usunięty po zaliczeniu P8) |
+| P8 – do sprawdzenia po rezerwacji właściciela | płatność Stripe, przekazanie do API RCZ, potwierdzenie, webhook i synchronizacja statusu, voucher PDF, e-mail i push, anulowanie, zwrot opłaty rezerwacyjnej; po zaliczeniu SQL część C (`rentacarzone_certified`) |
+| Anulowanie / wjazd na południe | 24 h i zakaz wjazdu na południe – warunki umowy i regulaminu partnera (PDF w `rental_terms_url` dostępny, HTTP 200); nie są osobnymi polami API – do potwierdzenia w rezerwacji właściciela (P8) |
+
+
+- **Zgoda właściciela (odrębna):** publikacja RCZ po teście LIVE, synchronizacji i weryfikacji ofert; rzeczywistą rezerwację, płatność,
+  voucher, anulowanie i zwrot właściciel wykona sam jako zwykły klient po aktywacji. Tryb kontrolowany (stage-b.md) zastąpiony.
+  Rezerwacja kontrolna **nie** jest oznaczana jako zaliczona – `rentacarzone_certified` dopiero po jej wykonaniu.
+- **Blokada:** `api-partner-admin` (prod v62) przy teście/synchronizacji/aktywacji/wyłączeniu nadpisuje `api_settings` RCZ
+  (kasuje `rentacarzone_environment=live` → TEST), a bramka aktywacji wymaga certyfikacji. Bez poprawki kodu etapu LIVE nie da się wykonać
+  bez obchodzenia bramki – nie obchodzono.
+- **Minimalna poprawka przygotowana (niewdrożona):** gałąź `fix/rcz-admin-settings-publication` (`363d8721`), szczegóły i plan P0–P8 w [stage-p.md](stage-p.md).
+- **Stan produkcji bez zmian:** RCZ `api_enabled=false`, środowisko TEST, brak sekretów aktywacyjnych; jedyne konto admin nie ma daty prawa jazdy (do uzupełnienia przed rezerwacją).
+
+## 7i. Krok 5 – wdrażanie funkcji Edge (8.12.2026, za zgodą właściciela) – WYKONANY: 10/10 PASS
+
+- **Warunek wstępny:** obecność `RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_API_LIVE_KEY`, `RENTACARZONE_WEBHOOK_SECRET` potwierdzona ręcznie przez właściciela (Dashboard).
+- **Lokalne testy zgodności (różnicowe, cały zestaw `tests/backend-hardening/test-*.mjs` + `tests/*.test.mjs`):**
+  zestaw B (main + katalog Premtimi 1.12) vs produkcja B0 (`e818edd4` + katalog 1.12): 1409 / 1344 testów, nieudane 46 = 46 (identyczna lista),
+  0 testów przechodzących na produkcji, a nie w zestawie; zestaw A (katalog 5.12) vs A0: nieudane 45 = 45 (identyczna lista), 0 regresji; +65 nowych testów RCZ – PASS.
+  Nieudane testy występują identycznie w wersji produkcyjnej (środowisko lokalne). `test-push-e2e-isolated.mjs` – **niewykonany** (zawiesza się lokalnie we wszystkich 4 wersjach; pominięty za zgodą właściciela).
+- **Wdrożone (CLI `--use-api`, `--workdir stage-20261208/<f>`), kontrola po każdej (`check-after.sh`: kod = zestaw, pliki niezmienione przez merge = produkcja; status; verify_jwt; OPTIONS; logi):**
+
+| # | Funkcja | wersja | verify_jwt | wynik | kontrole dodatkowe |
+|---|---|---|---|---|---|
+| 1 | api-partner-admin | 61 → 62 | true | PASS | – |
+| 2 | generate-voucher | 164 → 165 | false | PASS | – |
+| 3 | api-booking-status-sync | 66 → 67 | false | PASS | cron 13:05 UTC `succeeded`, HTTP 200, brak błędów |
+| 4 | api-booking-dispatch | 74 → 75 | false | PASS | – |
+| 5 | client-cancel-booking | 59 → 60 | true | PASS | – |
+| 6 | stripe-webhook | 128 → 129 | false | PASS | POST bez podpisu / zły podpis → 400 (jak dotąd) |
+| 7 | create_checkout_session | 135 → 136 | false | PASS | próby negatywne identyczne przed/po (nieznana rezerwacja → 404 `BOOKING_NOT_FOUND`, brak → 400 `INVALID_BOOKING`); CLI dołącza nieużywany `deno.json` |
+| 8 | create-booking-request | 71 → 72 | true | PASS | nieprawidłowe `car_class_id` → 400 „Nieprawidłowe dane rezerwacji” (identycznie przed/po) |
+| 9 | booking-options | 51 → 52 | true | PASS | Premtimi i Arvent (sesja właściciela): odpowiedź identyczna z bazową poza `api_quote_id`/`expires_at` (nowe przy każdym wywołaniu – zachowanie bazowe); katalog Premtimi bez zmian |
+| 10 | search-api | 125 → 126 | false | PASS | Antalya 20, Prisztina 14, Heraklion 8, Larnaka 18, Pula 20, Pafos 18, Kutaisi 20 – jak przed wdrożeniem; brak ofert RCZ; CLI dołącza nieużywany `deno.json` |
+
+- Bundle zawierają wyłącznie pliki produkcji + pliki RCZ (`rentacarzone-*`); katalog Premtimi bez zmian. RCZ `api_enabled=false`; brak 5xx i nowych błędów w logach.
+- **Kontrole funkcjonalne 7–10** wykonane po zalogowaniu właściciela, bez rzeczywistych rezerwacji i płatności (próby negatywne + `booking-options` wywołane w kontekście strony; profil właściciela nie ma daty prawa jazdy, więc formularz rezerwacji w UI jest zablokowany – danych osobowych nie uzupełniano).
+- **Końcowa kontrola produkcji (8.12.2026, po 10/10):** brak 5xx od 12:57 UTC; jedyne błędy = 7× „NO SIGNATURE” z moich prób `stripe-webhook`;
+  cron status-sync 8/8 `succeeded`, 40 odpowiedzi HTTP 200; 0 rezerwacji utworzonych dziś (żadna przez wdrożenie); partnerzy API włączeni bez zmian:
+  Fast Rent a Car (KayFleet), Arvent, Avia, Caravel, Premtimi. RCZ: `active=true`, `api_enabled=false`, `rentacarzone_environment=test`, 0 lokalizacji;
+  `RENTACARZONE_ENABLED` nieustawiony; Stripe i baza bez zmian; Supabase Free, 0 dodatkowych kosztów.
+- **Rollback (gotowy, nieużyty):** `supabase functions deploy <f> --project-ref zwyerdeuvyzgkgwglowr --workdir ".../Ride24-RCZ-deploy/rollback-20261208/<f>" --use-api [--no-verify-jwt]`, potem `node verify-deployed.cjs <f> rollback` (RUNBOOK.md).
+- Kopie produkcji i zestawy rollback: `Desktop/Ride24-RCZ-deploy` (zachować do końca integracji).
+
+## 7h. Krok 5 – rozwiązanie Premtimi, kopie produkcji, rollback, CLI (8.12.2026, bez wdrożeń)
+
+- **CLI:** token z `supabase login` (Menedżer poświadczeń Windows) działa w środowisku asystenta dla poleceń funkcji (`functions list`,
+  `functions download`), ale `secrets list` i `branches list` w CLI 2.102 zwracają „Access token not provided” (usterka wersji). Sekrety RCZ potwierdza właściciel (Dashboard).
+- **Kopie produkcji:** 10 funkcji (kod, verify_jwt, import_map, ezbr_sha256, SHA-256 plików) w `Desktop/Ride24-RCZ-deploy/backup-prod-20261208`;
+  skan wzorców kluczy: 0 trafień; `booking-options` potwierdzone drugim źródłem (CLI download = MCP, 29/29).
+- **Premtimi:** drzewa `stage-20261208` zachowują bajtowo każdy plik produkcji niezmieniony przez merge (w tym `premtimi-catalog.mjs` w wersji
+  danej funkcji). Graf modułów (`deno info`) każdej funkcji: pliki = produkcja + pliki zmienione przez PR #231 + `rentacarzone-*`; moduły nowo dołączane
+  (Caravel, `provider-adapters.ts`) identyczne z działającymi w innych funkcjach. `deno check`: brak nowych błędów (istniejące błędy typów identyczne jak w produkcji).
+- **Rollback:** `rollback-20261208` = `e818edd4` + pliki produkcji; graf modułów = dokładnie pliki produkcji (+ tylko importy typów, pomijane przy budowaniu).
+  `verify-deployed.cjs`: obecna produkcja vs kopia – PASS (search-api 41/41, api-booking-status-sync 38/38, booking-options 29/29); kontrola negatywna – FAIL zgodnie z oczekiwaniem.
+- **Ograniczenie:** ścieżka rezerwacji wymaga zalogowania – kontrola `booking-options`/`create-booking-request`/`create_checkout_session` w przeglądarce po zalogowaniu właściciela.
+
+## 7g. Przygotowanie kroku 5 – 10 funkcji Edge (8.12.2026, tylko odczyt, bez wdrożeń)
+
+- **CLI:** właściciel zalogował się w swoim terminalu (token w Menedżerze poświadczeń Windows). `supabase projects list` działa, ale
+  `supabase secrets list` zwraca „Access token not provided” – zarówno w środowisku asystenta, jak i w terminalu aplikacji. Obecność trzech sekretów
+  RCZ (`RENTACARZONE_API_TEST_KEY`, `RENTACARZONE_API_LIVE_KEY`, `RENTACARZONE_WEBHOOK_SECRET`) do potwierdzenia przez właściciela (Dashboard lub skrypt pokazujący tylko nazwy).
+- **Porównanie kodu:** patrz deployment-plan.md, krok 5 – „Gotowość”. Produkcja = `main` sprzed merge, poza starszym `premtimi-catalog.mjs` w 7 funkcjach.
+- **verify_jwt:** `api-booking-status-sync` i `api-booking-dispatch` muszą być wdrożone z `--no-verify-jwt` (brak wpisu w `config.toml`).
+- **Stan bazowy:** OPTIONS wszystkich 10 funkcji = 200 (`stripe-webhook` 400); cron status-sync 24/24 `succeeded` w 2 h, 104 odpowiedzi HTTP 200;
+  rezerwacje: 0 w 24 h, 11 w 7 dni; RCZ `api_enabled=false`.
+- Nic nie wdrożono; `RENTACARZONE_ENABLED` nieustawiony; bez zmian w bazie, Stripe i sekretach.
+
+## 7f. Krok 3 – merge PR #231 do `main` i weryfikacja frontendu (8.12.2026, za zgodą właściciela)
+
+- **Przed merge:** CI PR dla commita `32283cc9` – 10/10 PASS; brak konfliktów (gałąź 0 commitów za `main`).
+- **Commit produkcyjny `main` przed merge (do wycofania):** `e818edd45c1c44fc4c1ae96336094537ccdcbc0f`.
+- **Merge:** `1a1631a7e2d590b83c734d9f1b016a490fdc97c7` (`merge_method: merge`). CI na `main`: 4/4 success, w tym „Cloudflare Pages” (wdrożenie zakończone).
+- **Frontend na produkcji = `main`:** `klient.html`, `results.html` i `assets/helper/rentacarzoneLocations.js` (`?v=20261208-rcz-places-1`)
+  pobrane z ride24.pl są identyczne z `origin/main`; skrypty inline bez błędów składni; w `klient.html` 6 wywołań `rczPlaceName` z zabezpieczeniem `typeof`.
+- **Weryfikacja działania (przeglądarka, bez logowania, bez rezerwacji):**
+
+| Sprawdzenie | Wynik |
+|---|---|
+| Strona główna (formularz, autouzupełnianie, kontrola min. czasu do odbioru) | OK, brak błędów JS |
+| Wyszukiwarka – Arvent (API), Lotnisko Antalya | OK, 20 ofert |
+| Premtimi (API), Prisztina | OK, 14 ofert |
+| Caravel (API), Heraklion | OK, 8 ofert |
+| KayFleet / Fast Rent a Car (API), Larnaka | OK, 18 ofert (odpowiedź po ok. 20 s – jak dotąd) |
+| Renteon / Avia (API), Pula | OK, 20 ofert |
+| LOCAL: Pafos (m.in. Laima's), Kutaisi (m.in. Car Rent Deme) | OK, 18 i 20 ofert |
+| Panel klienta `klient.html` | bez sesji przekierowuje na stronę główną (zachowanie dotychczasowe); kod sprawdzony statycznie (wyżej) |
+| Szczegóły rezerwacji Arvent | produkcyjne `rczPlaceName` + helper dla ostatnich rezerwacji Arvent zwracają niezmienione nazwy miejsc (PL i EN) |
+| Rent a Car Zone publicznie | niewidoczny: `api_enabled=false`, 0 lokalizacji, brak ofert/nazwy w wynikach |
+| Konsola JS (strona główna, wyniki, panel) | brak błędów |
+
+- **Nie wykonano:** funkcji Edge, sekretów, Stripe, zmian w bazie, `supabase db push`, przełączenia na LIVE, aktywacji ofert. Bazę tylko odczytywano.
+- **Wycofanie (gdyby było potrzebne):** `git revert -m 1 1a1631a7e2d590b83c734d9f1b016a490fdc97c7` na `main` → Cloudflare publikuje stan `e818edd4`.
+- **Następny krok:** 4 (sekret `RENTACARZONE_API_TEST_KEY`, bez `RENTACARZONE_ENABLED`) i 5 (10 funkcji RCZ, po jednej) – każdy wymaga osobnej zgody.
 
 ## 7e. Etap A – SQL część A na produkcji (8.12.2026, za zgodą właściciela)
 
