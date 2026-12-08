@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); etap B (krok 9) przygotowany do akceptacji – [stage-b.md](stage-b.md)) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), wstrzymany do akceptacji minimalnej poprawki `api-partner-admin` (7j)) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -94,6 +94,17 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7j. Zmiana decyzji: publikacja przed rezerwacją kontrolną (8.12.2026) – WSTRZYMANE przed P0
+
+- **Zgoda właściciela (odrębna):** publikacja RCZ po teście LIVE, synchronizacji i weryfikacji ofert; rzeczywistą rezerwację, płatność,
+  voucher, anulowanie i zwrot właściciel wykona sam jako zwykły klient po aktywacji. Tryb kontrolowany (stage-b.md) zastąpiony.
+  Rezerwacja kontrolna **nie** jest oznaczana jako zaliczona – `rentacarzone_certified` dopiero po jej wykonaniu.
+- **Blokada:** `api-partner-admin` (prod v62) przy teście/synchronizacji/aktywacji/wyłączeniu nadpisuje `api_settings` RCZ
+  (kasuje `rentacarzone_environment=live` → TEST), a bramka aktywacji wymaga certyfikacji. Bez poprawki kodu etapu LIVE nie da się wykonać
+  bez obchodzenia bramki – nie obchodzono.
+- **Minimalna poprawka przygotowana (niewdrożona):** gałąź `fix/rcz-admin-settings-publication` (`363d8721`), szczegóły i plan P0–P8 w [stage-p.md](stage-p.md).
+- **Stan produkcji bez zmian:** RCZ `api_enabled=false`, środowisko TEST, brak sekretów aktywacyjnych; jedyne konto admin nie ma daty prawa jazdy (do uzupełnienia przed rezerwacją).
 
 ## 7i. Krok 5 – wdrażanie funkcji Edge (8.12.2026, za zgodą właściciela) – WYKONANY: 10/10 PASS
 

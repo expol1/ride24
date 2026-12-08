@@ -30,6 +30,10 @@ Stałe zasady (każdy krok):
 
 Kroki 1 i 2 są niezależne od siebie i od merge; mogą być wykonane wcześniej.
 
+> **Zmiana decyzji właściciela 8.12.2026:** kroki 9–12 zastępuje etap P – [stage-p.md](stage-p.md): publikacja po teście LIVE,
+> synchronizacji i weryfikacji ofert, a rzeczywista rezerwacja właściciela jako zwykłego klienta **po** publikacji. Wymaga minimalnej poprawki
+> `api-partner-admin` (zachowanie `api_settings` RCZ + zapisana zgoda właściciela jako alternatywa certyfikacji). Certyfikacja (SQL C) dopiero po zaliczonej rezerwacji.
+
 ## Szczegóły
 
 ### 1. Etap W

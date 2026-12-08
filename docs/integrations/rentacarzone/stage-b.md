@@ -1,5 +1,7 @@
 # Etap B – kontrolowany LIVE Rent a Car Zone (krok 9) – do akceptacji właściciela
 
+> **ZASTĄPIONY 8.12.2026 decyzją właściciela – patrz [stage-p.md](stage-p.md) (publikacja przed rezerwacją kontrolną).** Dokument zachowany jako opis trybu kontrolowanego.
+
 Stan na 8.12.2026: **przygotowany, nic nie wykonano.** Partner nieaktywowany, `RENTACARZONE_ENABLED` nieustawiony,
 `api_enabled=false`, `rentacarzone_environment=test`, `rentacarzone_controlled_live` nieustawione, 0 lokalizacji RCZ.
 
