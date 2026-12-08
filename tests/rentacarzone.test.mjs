@@ -793,6 +793,25 @@ test('admin activation: Rent a Car Zone cannot be published without LIVE, certif
   assert.ok(src.indexOf('await activatePartner(admin, partner)') > 0);
 });
 
+test('admin: owner publication consent is an explicit alternative to certification, never a certification', () => {
+  const src = readFileSync(new URL('../supabase/functions/api-partner-admin/index.ts', import.meta.url), 'utf8');
+  const start = src.indexOf('async function activatePartner(');
+  const gate = src.slice(start, src.indexOf('if (partner.api_provider === "kayfleet")', start));
+  assert.match(gate, /scope === "publish_before_controlled_booking"/);
+  assert.match(gate, /decided_by === "owner"/);
+  assert.match(gate, /!\(certified \|\| ownerConsent\)/);
+  // The consent never writes the certification marker.
+  assert.doesNotMatch(src, /rentacarzone_certified\s*:\s*true/);
+});
+
+test('admin: test, sync, failure, activation and deactivation keep Rent a Car Zone api_settings (LIVE environment)', () => {
+  const src = readFileSync(new URL('../supabase/functions/api-partner-admin/index.ts', import.meta.url), 'utf8');
+  assert.match(src, /keepsApiSettings = \(partnerId: string\) =>\s*partnerId === PREMTIMI_PARTNER_ID \|\| partnerId === RENTACARZONE_PARTNER_ID/);
+  assert.doesNotMatch(src, /partner\.id === PREMTIMI_PARTNER_ID && isRecord\(partner\.api_settings\)/);
+  assert.doesNotMatch(src, /partnerId !== PREMTIMI_PARTNER_ID \? \{ api_settings/);
+  assert.equal(src.split('keepsApiSettings(').length - 1, 5);
+});
+
 test('locations 8.12.2026 (real): one office, four delivery points; office address never shown for delivery; PL/EN labels', () => {
   const real = fixture('locations-20261208.json');
   const details = rczLocationDetails(real);

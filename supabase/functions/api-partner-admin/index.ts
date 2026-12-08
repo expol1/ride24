@@ -26,6 +26,12 @@ import { caravelProductionReadClient } from "../_shared/caravel-paid-fulfillment
 // Caravel is configured in this same modal like any API partner; only its UUID is routed.
 const CARAVEL_PARTNER_ID = "78721481-7619-44df-a9b7-5faa344b69bb";
 const PREMTIMI_PARTNER_ID = "510e5ce5-60e7-4c51-82d5-0308bcf9b446";
+const RENTACARZONE_PARTNER_ID = "7fe075ea-60b1-44af-8f83-a18cd269e445";
+// Partners whose api_settings hold server-owned configuration (Premtimi
+// settings; Rent a Car Zone environment and owner decisions). Test, sync,
+// failure, activation and deactivation keep them and only update the status.
+const keepsApiSettings = (partnerId: string) =>
+  partnerId === PREMTIMI_PARTNER_ID || partnerId === RENTACARZONE_PARTNER_ID;
 
 type AdminClient = Awaited<ReturnType<typeof requireAdmin>>["admin"];
 type Action = "get" | "save" | "test" | "sync" | "activate" | "deactivate";
@@ -631,7 +637,7 @@ async function updateFailureState(
   const partnerPatch: Record<string, unknown> = {
     api_status: "error",
     api_last_error: message,
-    ...(partnerId !== PREMTIMI_PARTNER_ID ? { api_settings: { configured: true, status: "error" } } : {}),
+    ...(!keepsApiSettings(partnerId) ? { api_settings: { configured: true, status: "error" } } : {}),
   };
   if (operation === "test") partnerPatch.api_last_test_at = now;
   if (disableApi) partnerPatch.api_enabled = false;
@@ -676,7 +682,7 @@ async function testConnection(
       api_status: "tested",
       api_last_test_at: now,
       api_last_error: null,
-      api_settings: { ...(partner.id === PREMTIMI_PARTNER_ID && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
+      api_settings: { ...(keepsApiSettings(partner.id) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
     }).eq("id", partnerId);
     if (partnerError) throw new Error("Nie udało się zapisać wyniku testu partnera");
   } catch (error) {
@@ -929,7 +935,7 @@ async function syncPartner(
       api_status: nextStatus,
       api_last_sync_at: now,
       api_last_error: null,
-      api_settings: { ...(partner.id === PREMTIMI_PARTNER_ID && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
+      api_settings: { ...(keepsApiSettings(partner.id) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
         // Syncing available groups does not invalidate a successful
         // independently audited Arvent booking/cancellation certification.
         ...(partner.api_provider === "arvent_kolaycar" &&
@@ -975,19 +981,25 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
     }
   }
   if (partner.id === "7fe075ea-60b1-44af-8f83-a18cd269e445") {
-    // Rent a Car Zone: public launch only in LIVE, after the controlled LIVE booking
-    // (payment, confirmation, voucher, cancellation, refund) was verified and marked
-    // rentacarzone_certified=true by the owner, with every RCZ switch approved.
+    // Rent a Car Zone: public launch only in LIVE with every RCZ switch approved and
+    // EITHER rentacarzone_certified=true (controlled LIVE booking verified) OR the
+    // owner's recorded decision to publish before that booking
+    // (rentacarzone_publication_consent, decided 8.12.2026). The consent never
+    // marks the booking as passed: rentacarzone_certified stays unset until then.
     const { rczEnvironment, rczEnabled } = await import("../_shared/rentacarzone-environment.mjs");
     const credentials = await loadPartnerCredentials(admin, partner.id);
     let environmentName = "";
     try { environmentName = rczEnvironment(credentials).name; } catch { environmentName = ""; }
     const certified = isRecord(partner.api_settings) && partner.api_settings.rentacarzone_certified === true;
-    if (environmentName !== "live" || !certified || !rczEnabled()
+    const consent = isRecord(partner.api_settings) && isRecord(partner.api_settings.rentacarzone_publication_consent)
+      ? partner.api_settings.rentacarzone_publication_consent : null;
+    const ownerConsent = consent?.scope === "publish_before_controlled_booking" && consent?.decided_by === "owner"
+      && typeof consent?.decided_at === "string" && Number.isFinite(Date.parse(consent.decided_at));
+    if (environmentName !== "live" || !(certified || ownerConsent) || !rczEnabled()
       || Deno.env.get("RENTACARZONE_LIVE_FULFILLMENT_APPROVED") !== "true"
       || Deno.env.get("RENTACARZONE_LIVE_PUBLIC_SALES") !== "true"
       || !/^sk_live_/.test(Deno.env.get("STRIPE_SECRET_KEY") || "")) {
-      throw new Error("Rent a Car Zone: aktywacja wymaga środowiska LIVE, certyfikacji kontrolowanej rezerwacji i zatwierdzonych bramek");
+      throw new Error("Rent a Car Zone: aktywacja wymaga środowiska LIVE, certyfikacji kontrolowanej rezerwacji lub zapisanej zgody właściciela i zatwierdzonych bramek");
     }
   }
   if (partner.api_provider === "kayfleet") {
@@ -1048,7 +1060,7 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
     api_enabled: true,
     api_status: "active",
     api_last_error: null,
-    api_settings: { ...(partner.id === PREMTIMI_PARTNER_ID && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
+    api_settings: { ...(keepsApiSettings(partner.id) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
       ...(partner.api_provider === "arvent_kolaycar" ? { arvent_certified: true } : {}),
       ...(partner.api_provider === "kayfleet" ? { kayfleet_certified: true } : {}) },
   }).eq("id", partner.id);
@@ -1079,7 +1091,7 @@ async function deactivatePartner(admin: AdminClient, partnerId: string): Promise
     api_enabled: false,
     api_status: "disabled",
     api_last_error: null,
-    ...(partnerId !== PREMTIMI_PARTNER_ID ? { api_settings: { configured: true, status: "disabled" } } : {}),
+    ...(!keepsApiSettings(partnerId) ? { api_settings: { configured: true, status: "disabled" } } : {}),
   }).eq("id", partnerId);
   if (error) throw new Error("Nie udało się wyłączyć partnera API");
   if (partnerId === "776e8e67-0d41-4349-801c-f48fecfdc1d5") {
