@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), **RCZ AKTYWNY PUBLICZNIE od 8.12.2026** (P0–P7 zaliczone; frontend PR #234–#236 i poprawka wyszukiwania „na dzisiaj” wdrożone – 7k; rezerwacja właściciela P8 oczekuje, certyfikacja nieustawiona) – 7j) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026: **etap W, etap A (SQL część A) i merge PR #231 (krok 3) wykonane pomyślnie**; krok 5 (10 funkcji Edge) wykonany – 10/10 PASS (7i); decyzja właściciela: publikacja przed rezerwacją kontrolną – etap P [stage-p.md](stage-p.md), **RCZ AKTYWNY PUBLICZNIE od 8.12.2026** (P0–P7 zaliczone; frontend PR #234–#236 i poprawka wyszukiwania „na dzisiaj” wdrożone – 7k; zapisani kierowcy z datą urodzenia i dodatkowy kierowca RCZ – PR #237, 7l; rezerwacja właściciela P8 oczekuje, certyfikacja nieustawiona) – 7j) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -126,6 +126,38 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 `name_en` Alsancak = zapisany klucz „Alsancak – Rent a Car Zone office” – **nie zmieniać** (dopasowanie lokalizacji); publiczna etykieta pochodzi z `assets/js/location-names.js`.
 
 **P8 – po rezerwacji testowej właściciela (lista kontrolna):** płatność Stripe; przekazanie do API RCZ; **bezpłatne dodatki (drugi kierowca, foteliki) przekazane do API i widoczne na potwierdzeniu i voucherze**; potwierdzenie; webhook i synchronizacja statusu; voucher PDF z danymi partnera; e-mail i push; anulowanie; zwrot opłaty rezerwacyjnej; po zaliczeniu – SQL część C (`rentacarzone_certified`). Ceny dodatków i aplikacja Android – bez zmian (Android zweryfikowany wizualnie przez właściciela).
+
+## 7l. Zapisani kierowcy z datą urodzenia, bezpłatny dodatkowy kierowca RCZ, korekta terminów, PL/EN (PR #237, 8.12.2026, za zgodą właściciela)
+
+**Stan: WDROŻONE.** PR #237 (`fix/rcz-booking-drivers`, commity `228f0e07`, `916f2594`, `6d2759b7`) scalony do `main` → `254591bc`; CI 9/9 zielone.
+
+- **Baza (bez nowej tabeli):** migracja `20261208150000_profiles_drivers_birth_date.sql` zastosowana przez `apply_migration` (nigdy `db push`):
+  `profiles.birth_date date null`, `drivers.birth_date date null`, CHECK `>= 1900-01-01`. RLS bez zmian (tylko właściciel; `profiles` także `is_admin()`),
+  uprawnienia tabelowe obejmują kolumnę, brak widoków/funkcji zwracających te wiersze. Pole `age` zostaje (APK). **Przy wycofaniu kodu NIE usuwać kolumn.**
+- **Edge `create-booking-request` v78 → v79** (`verify_jwt=true`, katalog Premtimi = produkcyjny; stage = kopia produkcji + wyłącznie `index.ts`):
+  data urodzenia czytana z profilu / wybranego kierowcy (tylko serwer, nie trafia do odpowiedzi ani logów); dodatkowa kontrola wieku na dzień odbioru
+  (zapisane `age` nadal wiązane w odcisku wyceny – wyceny innych partnerów bez zmian); RCZ przyjmuje zapisanego dodatkowego kierowcę
+  (`additional_driver_id`, bezpłatnie, min. 25 lat, imię i nazwisko z profilu); pola `rentacarzone_birth_date` / `rentacarzone_additional_driver`
+  nadal przyjmowane (APK bez zmian; zapisana data ma pierwszeństwo); oba naraz → `RCZ_ADDITIONAL_DRIVER_AMBIGUOUS`; nowe kody:
+  `RCZ_BIRTH_DATE_REQUIRED`, `RCZ_ADDITIONAL_DRIVER_BIRTH_DATE_REQUIRED`. Kod `RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED` usunięty.
+- **WWW (Cloudflare):** `klient.html` – „Data urodzenia” (opcjonalna) w profilu i u zapisanych kierowców, wiek liczony z daty (jeden zapis tylko przy rozbieżności);
+  okno rezerwacji RCZ: dodatkowy kierowca z listy zapisanych pod głównym („Bezpłatnie…”), brak danych → komunikat + „Przejdź do profilu”, płatność zablokowana;
+  `assets/helper/bookingExtras.js` – okno dodatków RCZ tylko z fotelikami (bez daty urodzenia i formularza kierowcy); `assets/js/driver-birth-date.js` (nowy);
+  `index.html` + `assets/js/pickup-lead-adjust.js` – wyszukiwanie Cypr Północny przesuwa odbiór na lokalne +3 h i min. 3 dni z widocznym komunikatem;
+  `results.html` – nagłówek, „Zmień daty”, zgoda regulaminu w PL/EN.
+- **Kopie i wycofanie** (`Desktop\Ride24-RCZ-deploy`): `backup-prod-drivers-20261208\create-booking-request-v78` (MANIFEST + SHA-256), stage `stage-drivers-20261208`,
+  skrypty `backup-drivers.cjs`, `stage-drivers.cjs`, `verify-drivers.cjs` (PASS v79). Wycofanie funkcji: deploy z kopii v78 (bez `--no-verify-jwt`), potem
+  `node verify-drivers.cjs create-booking-request rollback`; frontend: revert PR #237. Kolumny zostają.
+- **Kontrole:** testy RCZ 55/55; OPTIONS 200, POST bez logowania 401, brak 5xx; regresja wyszukiwania 6 partnerów identyczna przed/po
+  (`reg-before-drivers.json` = `reg-after-drivers.json`: Caravel 8, Fast 9, RCZ 5, Arvent 37, Renteon 23, Premtimi 13).
+- **Frontend Cloudflare potwierdzony:** `klient`, `results`, `index`, `bookingExtras.js`, `driver-birth-date.js`, `pickup-lead-adjust.js` – SHA-256 = `main` (6/6).
+  Ścieżka zalogowanego klienta w przeglądarce NIE była klikana (zakaz przeglądarki/Cloudflare) – weryfikacja: testy statyczne + kontrola serwera.
+- **Stan prac / kontynuacja (gdyby sesja się skończyła):** nic nie jest w toku; brak otwartych PR poza dokumentacją. Następny krok to wyłącznie P8
+  (rezerwacja właściciela), potem kontrola: API partnera (driver.dateOfBirth, additionalDriver, extras), potwierdzenie, voucher, webhook/status,
+  e-mail/push, anulowanie i zwrot opłaty; dopiero wtedy SQL część C (`rentacarzone_certified`). Przypomnienia: usunąć sekrety
+  `RENTACARZONE_CONTROLLED_ACCESS_ENABLED`, `RENTACARZONE_CONTROLLED_USER_ID`; PDF warunków ma nagłówek „Draft for supplier approval”.
+- **Do sprawdzenia przez właściciela przy P8:** zapis daty urodzenia w profilu/u kierowcy, wybór dodatkowego kierowcy, okno dodatków (foteliki), przejście do Stripe;
+  bezpłatne dodatki w API partnera, potwierdzeniu i voucherze.
 
 ## 7j. Zmiana decyzji: publikacja przed rezerwacją kontrolną (8.12.2026) – P0–P7 ZALICZONE, RCZ AKTYWNY PUBLICZNIE; P8 (rezerwacja właściciela) oczekuje
 

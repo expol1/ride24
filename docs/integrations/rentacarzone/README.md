@@ -58,8 +58,8 @@ numeru lokalizacji; nigdy jako numer osobnego biura). Klucze wewnętrzne i dopas
 Dodatkowy kierowca (bezpłatny, tylko RCZ): pola imię, nazwisko, data urodzenia, opcjonalnie nr prawa jazdy w podsumowaniu rezerwacji
 (`bookingExtras.js`, gdy `quote.rentacarzone.additional_driver.allowed` i cena 0). Serwer (`create-booking-request`) sprawdza dane i wiek
 min. 25 lat w dniu odbioru, zapisuje imię i nazwisko w `bookings.add_driver_name`/`add_driver_age` (voucher RCZ pokazuje „Additional driver /
-Dodatkowy kierowca”), a datę urodzenia wyłącznie w zajętej wycenie (`api_quotes.raw_response`, tylko serwer). Wybór zapisanej osoby z profilu
-jest dla RCZ odrzucany (`RCZ_ADDITIONAL_DRIVER_DETAILS_REQUIRED`). Do partnera idzie `additionalDriver{firstName,lastName,dateOfBirth[,licenceNumber]}`;
+Dodatkowy kierowca”), a datę urodzenia wyłącznie w zajętej wycenie (`api_quotes.raw_response`, tylko serwer). Od PR #237 na WWW dodatkowego
+kierowcę wybiera się z zapisanych kierowców (`additional_driver_id`, data urodzenia z `drivers.birth_date`); wpisane pola nadal działają dla APK. Do partnera idzie `additionalDriver{firstName,lastName,dateOfBirth[,licenceNumber]}`;
 odpowiedź musi zawierać to samo `additionalDriverName`, inaczej przegląd ręczny. Brak logowania danych osobowych.
 
 Potwierdzenie: voucher tylko po `confirmed`. Gdy partner zwraca `pending`, rezerwacja czeka; opcjonalny termin (tylko RCZ):
