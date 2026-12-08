@@ -1,7 +1,7 @@
 # Rent a Car Zone – kolejność końcowego wdrożenia
 
 Status (8.12.2026): **krok 1 (etap W) zakończony pomyślnie; klucz LIVE zapisany jako sekret (krok 8, właściciel);
-krok 2 (SQL część A) wykonany 8.12.2026 (HANDOVER 7e). Następny: krok 3 (merge) – czeka na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
+krok 2 (SQL część A) wykonany 8.12.2026 (HANDOVER 7e); krok 3 (merge PR #231) wykonany 8.12.2026, frontend zweryfikowany (HANDOVER 7f). Następny: kroki 4–5 – czekają na zgodę.** Każdy krok oznaczony **[ZGODA]** wymaga osobnej, wyraźnej zgody właściciela.
 Partner pozostaje publicznie wyłączony (`partners.api_enabled=false`) aż do kroku 12.
 
 Stałe zasady (każdy krok):
@@ -17,7 +17,7 @@ Stałe zasady (każdy krok):
 |---|---|---|---|---|
 | 1 | Etap W – migracja webhooka + funkcja `rentacarzone-webhook` ([stage-w.md](stage-w.md)) – **wykonany 8.12.2026, ping partnera PASS** | sekret `whsec_` od Cristiana | **[ZGODA]** | brak (nowe obiekty) |
 | 2 | SQL część A ([production-config-proposal.sql](production-config-proposal.sql)): prowizja 0 %, `rentacarzone_environment=test`, wiersz `partner_api_credentials` – **wykonany 8.12.2026, weryfikacja PASS** | – | **[ZGODA]** | brak (partner niepublikowany) |
-| 3 | Merge PR #231 do `main` | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
+| 3 | Merge PR #231 do `main` – **wykonany 8.12.2026: merge `1a1631a7`, Cloudflare Pages OK, brak regresji (HANDOVER 7f)** | review, CI zielone | **[ZGODA]** | **Cloudflare Pages publikuje frontend automatycznie** – patrz niżej |
 | 4 | Sekret `RENTACARZONE_API_TEST_KEY` (bez `RENTACARZONE_ENABLED`) | 3 | **[ZGODA]** | brak |
 | 5 | Wdrożenie 10 pozostałych funkcji RCZ, po jednej, z `main` | 3 | **[ZGODA]** | ścieżki innych partnerów bez zmian (testy) |
 | 6 | Partner usuwa niezgodności (CDW/udział 200, 24 h, `confirmed`, FULL_INSURANCE, lokalizacje, bagaże) – **wykonane, potwierdzone 8.12.2026 na API TEST** (HANDOVER 7b) | Cristian | – | – |
@@ -61,6 +61,9 @@ W bazie słowo `commission` występuje tylko jako zmienna lokalna `calculate_boo
 - Przed merge: `git fetch && git log origin/main..feature/rentacarzone-integration` i `git merge-tree` – gałąź musi łączyć się bez konfliktów
   (7.12.2026: 0 commitów za `main`). Po merge: sprawdzić stronę główną, wyszukiwarkę, panel klienta (ctrl+F5).
 - Wycofanie: `git revert -m 1 <merge>` na `main` (Cloudflare publikuje poprzednią wersję).
+- **Wykonano 8.12.2026:** `main` przed merge `e818edd45c1c44fc4c1ae96336094537ccdcbc0f`, merge `1a1631a7e2d590b83c734d9f1b016a490fdc97c7`;
+  faktycznie opublikowane pliki: `results.html`, `klient.html`, `assets/helper/bookingExtras.js`, `assets/helper/rentacarzoneLocations.js`, CSS panelu klienta.
+  Wycofanie: `git revert -m 1 1a1631a7e2d590b83c734d9f1b016a490fdc97c7`. Wyniki weryfikacji: HANDOVER 7f.
 
 ### 4. Sekret TEST
 `RENTACARZONE_API_TEST_KEY` w Dashboard. **Nie** ustawiać `RENTACARZONE_ENABLED` – bez niego wszystkie ścieżki RCZ zwracają pusto/odmawiają.
