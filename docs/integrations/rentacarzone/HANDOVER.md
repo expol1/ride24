@@ -90,7 +90,24 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
 
-## 7. Stan API partnera (ostatni pomiar 7.12.2026, API TEST, `tests/rentacarzone-live-test.mjs`)
+## 7a. Ponowna weryfikacja 8.12.2026 (po informacji Cristiana z 06:15) – ograniczone zapytania kontrolne
+
+13 zapytań do API TEST (ping, terms, extras, locations, offers ×3, quote, jedna rezerwacja testowa, odczyt, anulowanie).
+Pełnego zestawu 36 kontroli **nie uruchomiono** – zgodnie z poleceniem właściciela tylko przy poprawnych danych.
+
+| Punkt | Wynik | Dane z API |
+|---|---|---|
+| CDW, udział maks. 200 EUR | **FAIL (blokada adaptera)** | `insurance` = "CDW included, maximum excess EUR 200" (poprawne), ale `includedExtras` = `[{code:"FULL_INSURANCE", name:"Full Insurance"}]` w ofertach i w `/terms` → `INSURANCE_CLAIMS_ZERO_EXCESS`, `INCLUDED_EXTRA_UNKNOWN`; wszystkie 5 ofert wstrzymane |
+| Płatny FULL_INSURANCE usunięty | PASS | `/extras` zwraca tylko BABY_SEAT i CHILD_SEAT (0 EUR) |
+| Anulowanie 24 h | PASS | `terms.cancellation.freeUntilHoursBeforePickup=24`; rezerwacja: `cancelUntil` = odbiór − 24 h |
+| Natychmiast `confirmed` | PASS | `POST /bookings` → `confirmed` (T-VPXYEX, `test=true`, anulowana od razu, odczyt `cancelled`) |
+| Lokalizacje | **FAIL (częściowo)** | godziny: `open24Hours=true` wszędzie (PASS); NICOSIA i FAMAGUSTA (oraz KYRENIA) mają adres i miasto biura w Kyrenii ("Karaoğlanoğlu Cad. 173/C", city "Kyrenia"); ECN `city=null`; `phone`, współrzędne = null; `pickupFee/returnFee=null` (nie 0) |
+| Bagażnik | PASS | `car.bags` 1 (economy) / 2 (family); `terms.classes[].bags` |
+| Kaucja 0, podatki, dodatkowy kierowca, foteliki | PASS | `deposit=0` (oferta, wycena, rezerwacja, terms); `taxesIncluded=true`; `additionalDriverName="Jan Testowy"`, cena bez zmian; foteliki 0 EUR |
+
+Ceny bez zmian (np. ECN 7 dni economy 242.69 EUR). Etap W pozostaje przygotowany (`stage-w.md`), nadal brak sekretu `whsec_`.
+
+## 7. Stan API partnera (pomiar 7.12.2026, API TEST, `tests/rentacarzone-live-test.mjs`)
 
 - PASS: 1–21 (kontrakt, limity, rezerwacje `T-…` tworzone i anulowane – wszystkie 71 rezerwacji testowych potwierdzone jako anulowane),
   24, 25, 28, 29, 30, 32, 35, 36 – m.in. kaucja 0, `taxesIncluded`, bezpłatne foteliki, dodatkowy kierowca działa.
