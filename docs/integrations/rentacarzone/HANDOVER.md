@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026, po teście „One more test”) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026, etap W: migracja wykonana, funkcja niewdrożona) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -9,7 +9,9 @@ Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium**
 
 Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feature/rentacarzone-integration`, **Draft PR #231**
 (`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
-0 rezerwacji, brak schematu `rentacarzone` – sprawdzone odczytem 8.12.2026). **API TEST partnera spełnia już uzgodnione warunki**
+0 rezerwacji). **Etap W, krok 1 wykonany 8.12.2026:** migracja `20261207120000_rentacarzone_webhook_inbox` jest na produkcji
+(sekcja 7c); funkcja `rentacarzone-webhook` **nie jest wdrożona** (wymaga osobnej zgody). Sekrety `RENTACARZONE_API_LIVE_KEY`
+i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela. **API TEST partnera spełnia już uzgodnione warunki**
 (sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
 opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
 i zgody właściciela na kolejne kroki wdrożenia.
@@ -90,6 +92,35 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 | `RENTACARZONE_TEST_CHECKOUT_ENABLED`, `RENTACARZONE_TEST_ALLOW_UNCONFIRMED_TERMS` | brak | tylko lokalnie/projekt testowy; na produkcji zablokowane w kodzie |
 | `RENTACARZONE_PENDING_DEADLINE_HOURS`, `_PICKUP_MARGIN_HOURS`, `_APPROVED` | brak | osobna zgoda |
 | `STRIPE_SECRET_KEY` (produkcja `sk_live_`) | istnieje | **nie zmieniać** |
+
+## 7c. Etap W – migracja na produkcji (8.12.2026, za zgodą właściciela)
+
+- **Sekrety:** `RENTACARZONE_API_LIVE_KEY` i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela w Dashboard → Edge Functions → Secrets.
+  Obecność potwierdził właściciel ręcznie w Dashboard (Supabase CLI na tym komputerze nie było zalogowane; właściciel zaakceptował
+  ręczną weryfikację). Wartości nie były odczytywane ani wyświetlane.
+- **Przed migracją (odczyt):** brak schematu, funkcji i wpisu w historii; `api_enabled=false`; 0 rezerwacji RCZ; funkcja Edge
+  `rentacarzone-webhook` niewdrożona; nazwa indeksu wolna. Plik: blob `76fe7b62af08378eff48015a43b77b58e19ba391` (HEAD `dba29981` = dysk = dokumentacja).
+- **Wykonanie:** jedno wywołanie SQL przez Supabase MCP (`execute_sql`, równoważne SQL Editor): `begin;` + pełna treść pliku +
+  `insert into supabase_migrations.schema_migrations (20261207120000,rentacarzone_webhook_inbox)` + `commit;` – bez błędów.
+  **Bez `supabase db push`**, bez innych migracji.
+- **Weryfikacja (odczyt):**
+
+| Kontrola | Wynik |
+|---|---|
+| Obiekty w schemacie `rentacarzone` | tabele `delivery`, `booking_state`; indeksy `delivery_pkey`, `booking_state_pkey`, `booking_state_partner_reference_key`, `rentacarzone_delivery_ref_idx` (btree `partner_reference, event_created_at desc`) |
+| RLS | `delivery` = true, `booking_state` = true; 0 polityk (dostęp tylko `service_role`, które omija RLS) |
+| Schemat | `anon`/`authenticated` bez `usage`; `service_role` z `usage` |
+| Tabele | `anon`/`authenticated`: brak select/insert/update/delete; `service_role`: select, insert, update (bez delete) |
+| Funkcja `public.rentacarzone_record_webhook` | `anon`/`authenticated` bez `execute`; `service_role` z `execute`; `security invoker`; `search_path=""`; treść identyczna z plikiem (MD5 `a12e4b94188d97d6b1e0cd58f0244697`) |
+| Dane | `delivery` 0 wierszy, `booking_state` 0 wierszy |
+| Historia migracji | wpis `20261207120000 rentacarzone_webhook_inbox`; liczba wpisów 107 → 108 |
+
+- **Brak zmian poza nowym schematem** (sumy kontrolne przed i po – identyczne): relacje i ich uprawnienia/RLS (569, `580aaf2e…`),
+  kolumny (`36d469f8…`), funkcje `public` poza nową (`a59dfaaf…`; liczba 343 → 344 = +1 nowa), polityki RLS (110, `92dde32a…`),
+  wyzwalacze (53), tabela `partners` – wszystkie wiersze (41, `efc7bd79…`). **Rent a Car Zone nadal `api_enabled=false`.**
+- Koszt: zero (dwie puste tabele, plan Free). Wycofanie: `stage-w.md`, sekcja „Wycofanie”.
+- **Dalej (każde za osobną zgodą):** krok 4 – wdrożenie wyłącznie `rentacarzone-webhook`; krok 5 – testy 405/401/401 i brak zapisów;
+  krok 6 – ping od partnera.
 
 ## 7b. Test „One more test” 8.12.2026 (API TEST) – warunki spełnione
 
