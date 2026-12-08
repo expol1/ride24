@@ -1,6 +1,6 @@
 # HANDOVER – integracja Rent a Car Zone (Ride24.pl)
 
-Dokument przekazania prac (stan na 8.12.2026, etap W: migracja i funkcja wdrożone; sekret webhooka nieaktywny – 503) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
+Dokument przekazania prac (stan na 8.12.2026, etap W: migracja i funkcja wdrożone, testy bezpieczeństwa PASS; czekamy na ping partnera) dla kolejnego asystenta (ChatGPT Work) i właściciela Ride24.
 Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium** i nie wolno ich tu dopisywać.
 
 ---
@@ -10,8 +10,8 @@ Wszystko poniżej jest w repozytorium; **żadne sekrety nie są w repozytorium**
 Kod integracji jest gotowy i przetestowany, ale **niewdrożony**: gałąź `feature/rentacarzone-integration`, **Draft PR #231**
 (`expol1/ride24`), bez merge. Na produkcji partner istnieje tylko jako szkic (`api_enabled=false`, 0 klas, 0 lokalizacji,
 0 rezerwacji). **Etap W, krok 1 wykonany 8.12.2026:** migracja `20261207120000_rentacarzone_webhook_inbox` jest na produkcji
-(sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d), ale sekret webhooka nie jest przez nią akceptowany (503) –
-ping od partnera wstrzymany do poprawienia sekretu. Sekrety `RENTACARZONE_API_LIVE_KEY`
+(sekcja 7c); funkcja `rentacarzone-webhook` **wdrożona** (sekcja 7d); po poprawieniu sekretu wszystkie testy bezpieczeństwa PASS –
+czekamy na testowy ping od partnera. Sekrety `RENTACARZONE_API_LIVE_KEY`
 i `RENTACARZONE_WEBHOOK_SECRET` zapisane przez właściciela. **API TEST partnera spełnia już uzgodnione warunki**
 (sekcja 7b, 8.12.2026): FULL_INSURANCE usunięte, CDW z udziałem maks. 200 EUR, anulowanie 24 h, natychmiast `confirmed`,
 opłaty za miejsca 0, adapter w trybie ścisłym publikuje 5/5 ofert. Czekamy na: sekret webhooka `whsec_` (etap W), klucz LIVE
@@ -119,6 +119,19 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 - **Do zrobienia przed pingiem:** właściciel ponownie zapisuje w Dashboard → Edge Functions → Secrets `RENTACARZONE_WEBHOOK_SECRET`
   z dokładną wartością od partnera (zaczyna się od `whsec_`, bez spacji i cudzysłowów). Zmiana sekretu nie wymaga ponownego wdrożenia.
   Potem powtórzenie 3 testów błędnego podpisu (oczekiwane 401). Jeśli sekret partnera ma inny format niż `whsec_…` – stop, decyzja właściciela.
+- **Powtórka po poprawieniu sekretu przez właściciela (8.12.2026, bez ponownego wdrożenia):**
+
+| Test | Oczekiwane | Wynik |
+|---|---|---|
+| GET | 405 | **405 PASS** |
+| POST bez podpisu | 401 | **401 PASS** |
+| POST, błędny podpis (aktualny timestamp) | 401 | **401 PASS** |
+| POST, nieaktualny timestamp | 401 | **401 PASS** |
+| POST, nieprawidłowy format podpisu | 401 | **401 PASS** |
+
+  Odpowiedź 401 (a nie 503) potwierdza, że funkcja widzi sekret w poprawnym formacie. Po testach: `delivery` = 0, `booking_state` = 0,
+  `partners` bez zmian, **Rent a Car Zone `api_enabled=false`**. Wartości sekretu nie odczytywano.
+- **Następny krok:** partner rejestruje URL i wysyła `ping`; weryfikacja: podpis zaakceptowany (200) i wiersz `ping` w `rentacarzone.delivery`.
 - Wycofanie: `stage-w.md`, sekcja „Wycofanie” (`functions delete rentacarzone-webhook`).
 
 ## 7c. Etap W – migracja na produkcji (8.12.2026, za zgodą właściciela)
