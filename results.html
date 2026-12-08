@@ -534,6 +534,9 @@ async function getExchangeRate(currency, requireLive = false) {
                 }
 
                 const filters = JSON.parse(searchParamsStr);
+                // Search-form correction (North Cyprus lead time / minimum): shown once, never reused.
+                const pickupAdjustedNote = typeof filters.pickup_adjusted === "string" ? filters.pickup_adjusted.slice(0, 300) : "";
+                delete filters.pickup_adjusted;
                 const driverAge = savedCaravelDriverAge(db);
                 let loc = filters.pickup_location;
                 // Refresh saved selections: the display label is never the provider lookup key.
@@ -846,6 +849,14 @@ let query = db
                     container.before(notice);
                 }
 
+                document.getElementById("pickup-adjusted-notice")?.remove();
+                if (pickupAdjustedNote) {
+                    const notice = document.createElement("div");
+                    notice.id = "pickup-adjusted-notice"; notice.setAttribute("role", "status");
+                    notice.style.cssText = "padding:16px;margin-bottom:16px;background:#ecfdf5;color:#065f46;border-radius:12px";
+                    notice.textContent = pickupAdjustedNote;
+                    container.before(notice);
+                }
                 document.getElementById("lead-time-notice")?.remove();
                 if ((window.ride24LeadHidden || 0) > 0) {
                     const notice = document.createElement("div");

@@ -5746,7 +5746,27 @@ function collectSearchData() {
         }
 
         const lang = localStorage.getItem("lang") || "pl";
-        
+
+        // 3b. North Cyprus (Rent a Car Zone): correct the form to the partner's lead time (local time)
+        // and minimum rental before searching; the customer is told on the results page.
+        let pickupAdjusted = null;
+        if (window.Ride24PickupAdjust && window.normalizeRide24Country?.(SELECTED_PICKUP?.country) === "North Cyprus") {
+            try {
+                const rules = await window.Ride24PickupAdjust.rulesFor(window.supabaseClient, "North Cyprus");
+                pickupAdjusted = window.Ride24PickupAdjust.adjust({
+                    pickup_date: document.getElementById("pickup-date").value, pickup_time: document.getElementById("pickup-time").value,
+                    drop_date: document.getElementById("drop-date").value, drop_time: document.getElementById("drop-time").value }, rules);
+                if (pickupAdjusted) {
+                    document.getElementById("pickup-date").value = pickupAdjusted.pickup_date;
+                    document.getElementById("pickup-time").value = pickupAdjusted.pickup_time;
+                    document.getElementById("drop-date").value = pickupAdjusted.drop_date;
+                    document.getElementById("drop-time").value = pickupAdjusted.drop_time;
+                    window.ride24DateRangePicker?.setDate?.([pickupAdjusted.pickup_date, pickupAdjusted.drop_date], false);
+                    window.showToast(window.Ride24PickupAdjust.message(pickupAdjusted, lang), "info");
+                }
+            } catch (_) { /* rules unavailable: the server still validates and the results page proposes dates */ }
+        }
+
         // 4. Pobranie wartości do walidacji dat
         const pDate = document.getElementById("pickup-date").value;
         const pTime = document.getElementById("pickup-time").value;
@@ -5798,7 +5818,9 @@ function collectSearchData() {
             pickup_date: pDate,
             drop_date: dDate,
             pickup_time: pTime,
-            drop_time: dTime
+            drop_time: dTime,
+            // Shown once on the results page, then removed (never reused from an old search).
+            ...(pickupAdjusted ? { pickup_adjusted: window.Ride24PickupAdjust.message(pickupAdjusted, lang === "en" ? "en" : "pl") } : {})
         };
         
         localStorage.setItem("searchParams", JSON.stringify(searchData));
@@ -6891,6 +6913,7 @@ document.addEventListener("keydown", event => {
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/booking-lead-time.js?v=20261208-north-cyprus"></script>
+<script src="assets/js/pickup-lead-adjust.js?v=20261208-rcz1"></script>
 <script src="assets/js/min-rental-search.js?v=20261201-lead"></script>
 <script src="/assets/js/affiliate-referral.js?v=20261112-pause" defer></script>
 </body>

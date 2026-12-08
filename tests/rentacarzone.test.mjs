@@ -926,3 +926,33 @@ test('today search: lead time 3 h in North Cyprus local time, minimum 3 days, ne
   for (const fn of ['create-booking-request', 'create_checkout_session', 'search-api'])
     assert.match(readFileSync(new URL(`../supabase/functions/${fn}/index.ts`, import.meta.url), 'utf8'), /from "\.\.\/_shared\/booking-lead-time\.mjs"/, fn);
 });
+
+test('search form (North Cyprus): pick-up corrected to 3 h local lead time and 3-day minimum before results; correct dates untouched; note shown once', async () => {
+  const vm = await import('node:vm');
+  const win = {};
+  const ctx = {window: win, Intl, Date, Number, Math, String, Object, globalThis: win};
+  for (const f of ['booking-lead-time.js', 'rentalDuration.js', 'pickup-lead-adjust.js'])
+    vm.runInNewContext(readFileSync(new URL('../assets/js/' + f, import.meta.url), 'utf8'), ctx);
+  const A = win.Ride24PickupAdjust;
+  const rules = {leadHours: 3, minDays: 3, zone: win.Ride24LeadTime.zoneForCountry('North Cyprus')};
+  const now = Date.parse('2026-12-08T15:31:00Z'); // 17:31 in North Cyprus, 16:31 in Poland
+  // Form default "now + 1 h" in Polish time (17:30) is only 0 h ahead in Cyprus -> 20:31 -> 21:00, 3 days kept.
+  assert.deepEqual({...A.adjust({pickup_date: '2026-12-08', pickup_time: '17:30', drop_date: '2026-12-11', drop_time: '17:30'}, rules, now)},
+    {pickup_date: '2026-12-08', pickup_time: '21:00', drop_date: '2026-12-11', drop_time: '21:00', lead_changed: true, minimum_changed: false});
+  // 1 day -> minimum 3 days.
+  assert.deepEqual({...A.adjust({pickup_date: '2026-12-10', pickup_time: '10:00', drop_date: '2026-12-11', drop_time: '10:00'}, rules, now)},
+    {pickup_date: '2026-12-10', pickup_time: '10:00', drop_date: '2026-12-13', drop_time: '10:00', lead_changed: false, minimum_changed: true});
+  // Already valid (exactly 3 h, 3 days) -> no change, no notice.
+  assert.equal(A.adjust({pickup_date: '2026-12-08', pickup_time: '20:31', drop_date: '2026-12-11', drop_time: '20:31'}, rules, now), null);
+  assert.equal(A.adjust({pickup_date: '2026-12-09', pickup_time: '09:00', drop_date: '2026-12-14', drop_time: '09:00'}, rules, now), null);
+  // Summer time (UTC+3).
+  assert.equal(A.adjust({pickup_date: '2027-07-08', pickup_time: '15:00', drop_date: '2027-07-12', drop_time: '15:00'}, rules,
+    Date.parse('2027-07-08T12:10:00Z')).pickup_time, '18:30');
+  assert.match(A.message({pickup_date: '2026-12-08', pickup_time: '21:00', drop_date: '2026-12-11', drop_time: '21:00', lead_changed: true}, 'pl'),
+    /^Termin dostosowano do minimalnego wyprzedzenia rezerwacji \(czas lokalny\): odbiór 2026-12-08 21:00, zwrot 2026-12-11 21:00\.$/);
+  assert.match(A.message({pickup_date: 'a', pickup_time: 'b', drop_date: 'c', drop_time: 'd', minimum_changed: true}, 'en'), /^Dates adjusted to the minimum rental period: pick-up a b, return c d\.$/);
+  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(index, /window\.normalizeRide24Country\?\.\(SELECTED_PICKUP\?\.country\) === "North Cyprus"/, 'North Cyprus only');
+  const results = readFileSync(new URL('../results.html', import.meta.url), 'utf8');
+  assert.match(results, /delete filters\.pickup_adjusted;/, 'note never reused from an old search');
+});
