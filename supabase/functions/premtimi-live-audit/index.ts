@@ -29,15 +29,15 @@ Deno.serve(async req=>{
     const bus=rows.find((r:any)=>r.airport===false && r.name==="Prishtina Bus Station");
     if(!airport||!city||!bus)return json({passed:false,error:"CATALOGUE_INCOMPLETE",identity},422);
     const selected=[airport,city,bus];
-    const locationFeesValid=Number(airport.place_fee)===10 && Number(airport.place_fee_free_from_days)===5 && [city,bus].every(r=>(r.place_fee===null||r.place_fee===0) && r.place_fee_free_from_days===null);
+    const locationFeesValid=Number(airport.place_fee)===10 && Number(airport.place_fee_free_from_days)===5 && airport.place_fee_same_place_free_from_days===2 && [city,bus].every(r=>(r.place_fee===null||r.place_fee===0) && r.place_fee_free_from_days===null);
     const list=extras.data.extras;
     const extrasValid=Array.isArray(list)&&list.length===3&&
       [["roof_box",7,"day",1],["child_seat",0,"rental",4],["additional_driver",0,"rental",1]].every(([code,price,per,max])=>list.some((e:any)=>e.code===code&&e.price===price&&e.per===per&&e.max_quantity===max));
     const groups=modelGroups(vehicles.data,null,"live");
-    if(body.action==="catalogue")return json({identity,locationFeesValid,extrasValid,locations:selected.map(r=>({id:r.id,name:r.name,city:r.city,airport:r.airport,place_fee:r.place_fee,place_fee_free_from_days:r.place_fee_free_from_days})),modelCount:vehicles.data.length,groups});
+    if(body.action==="catalogue")return json({identity,locationFeesValid,extrasValid,locations:selected.map(r=>({id:r.id,name:r.name,city:r.city,airport:r.airport,place_fee:r.place_fee,place_fee_free_from_days:r.place_fee_free_from_days,place_fee_same_place_free_from_days:r.place_fee_same_place_free_from_days})),modelCount:vehicles.data.length,groups});
     const dateAfter=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
     const checks=[];
-    for(const days of [1,4,5])for(const pickup of selected)for(const dropoff of selected){
+    for(const days of [1,2,3,4,5])for(const pickup of selected)for(const dropoff of selected){
       const {data}=await api.offers({pickup_at:shopTime(dateAfter(60),"10:00"),return_at:shopTime(dateAfter(60+days),"10:00"),pickup_location:pickup.id,return_location:dropoff.id,border:"none"});
       const c=auditPlaceFees(data.offers,pickup,dropoff,days);
       checks.push({days,pickup:pickup.name,dropoff:dropoff.name,expected:c.expected,pass:c.pass,models:c.offers.length,failed:c.offers.filter(o=>!o.pass).length});
@@ -46,8 +46,8 @@ Deno.serve(async req=>{
     const iterator=api.changes(new Date().toISOString());
     await iterator.next();
     await iterator.return(undefined);
-    const passed=locationFeesValid&&extrasValid&&Array.isArray(vehicles.data)&&vehicles.data.length>0&&groups.length===vehicles.data.length&&checks.length===27&&checks.every(c=>c.pass);
-    return json({passed,identity,locationFeesValid,extrasValid,pollingAvailable:true,modelCount:vehicles.data.length,locations:selected.map(r=>({id:r.id,name:r.name,airport:r.airport,place_fee:r.place_fee,place_fee_free_from_days:r.place_fee_free_from_days})),checks},passed?200:422);
+    const passed=locationFeesValid&&extrasValid&&Array.isArray(vehicles.data)&&vehicles.data.length>0&&groups.length===vehicles.data.length&&checks.length===45&&checks.every(c=>c.pass);
+    return json({passed,identity,locationFeesValid,extrasValid,pollingAvailable:true,modelCount:vehicles.data.length,locations:selected.map(r=>({id:r.id,name:r.name,airport:r.airport,place_fee:r.place_fee,place_fee_free_from_days:r.place_fee_free_from_days,place_fee_same_place_free_from_days:r.place_fee_same_place_free_from_days})),checks},passed?200:422);
   }catch(error){
     const e=error as {message?:string;status?:number};
     // Do not return request bodies, secrets, or supplier customer data.
