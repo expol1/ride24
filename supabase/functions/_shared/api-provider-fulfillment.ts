@@ -93,7 +93,8 @@ export async function revalidatePaidProvider(credentials:any,booking:any,quote:a
    try {return await ops.prepareRcz(api,booking,quote,environment,env);}
    catch(e) {
      if(e instanceof Error && ['ACCEPTED_QUOTE_MISMATCH','CANCELLED_BEFORE_DISPATCH','RCZ_PRICE_CHANGED','RCZ_PROVIDER_UNAVAILABLE',
-       'RCZ_TEST_DRIVER_REQUIRED','RCZ_DRIVER_TOO_YOUNG','RCZ_DRIVER_DETAILS_REQUIRED','RCZ_DRIVER_BIRTH_DATE_INVALID'].includes(e.message)) fail(e.message);
+       'RCZ_TEST_DRIVER_REQUIRED','RCZ_DRIVER_TOO_YOUNG','RCZ_DRIVER_DETAILS_REQUIRED','RCZ_DRIVER_AGE_INVALID',
+       'RCZ_ADDITIONAL_DRIVER_INVALID','RCZ_ADDITIONAL_DRIVER_TOO_YOUNG'].includes(e.message)) fail(e.message);
      throw e;
    }
  }

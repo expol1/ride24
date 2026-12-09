@@ -84,7 +84,7 @@ async function bookUntilCheckout({extras = [{id: 'CHILD_SEAT', quantity: 1}], ex
   const o = await fn('booking-options', base, token);
   ok(o.status === 200, 'options ' + o.status + ' ' + o.text.slice(0, 300));
   const b = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: o.json.fingerprint,
-    terms_accepted: true, rentacarzone_birth_date: '1990-01-01', ...extraBody}, token);
+    terms_accepted: true, ...extraBody}, token);
   ok([200, 201].includes(b.status), 'booking ' + b.status + ' ' + b.text.slice(0, 300));
   const bookingId = b.json.booking_id ?? b.json.id ?? b.json.booking?.id;
   ok(bookingId, 'no booking id ' + b.text.slice(0, 200));
@@ -191,7 +191,7 @@ await check('L8', 'options show a changed price; the old accepted price cannot b
   const o = await fn('booking-options', base, token);
   ok(o.status === 200 && o.json.rentacarzone?.price_changed === true, 'options ' + o.text.slice(0, 200));
   const wrong = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: 'stale',
-    terms_accepted: true, rentacarzone_birth_date: '1990-01-01'}, token);
+    terms_accepted: true}, token);
   ok(wrong.status >= 400, 'stale fingerprint accepted');
   return `price_changed=true, previous ${o.json.rentacarzone.previous_partner_cents / 100} EUR; stale price refused (${wrong.status})`;
 });
@@ -305,15 +305,17 @@ await check('L18', 'partner confirms at/after the deadline: confirmed with vouch
 });
 
 // Free additional driver (Rent a Car Zone only): booking row, partner booking, voucher.
-await check('L19', 'free additional driver: saved on the booking, sent to the partner (name verified), voucher, price unchanged', 'Stripe; partner terms; status "confirmed"', async () => {
+await check('L19', 'free additional driver (saved driver, age only): saved on the booking, sent to the partner (name verified), voucher, price unchanged', 'Stripe; partner terms; status "confirmed"', async () => {
   await resetSim(); await sim({agreedTerms: true});
-  const {bookingId, options} = await bookUntilCheckout({extraBody: {rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Testowy', date_of_birth: '1988-02-02'}}});
+  const second = one(`insert into public.drivers (user_id, name, age, phone) select id, 'Jan Testowy', 38, '+48500000003'
+    from auth.users where email='rcz-client@example.invalid' returning id`);
+  const {bookingId, options} = await bookUntilCheckout({extraBody: {additional_driver_id: second}});
   ok(options.rentacarzone?.additional_driver?.allowed === true && options.rentacarzone.additional_driver.price_cents === 0, 'options ' + JSON.stringify(options.rentacarzone?.additional_driver));
   const row = one(`select coalesce(add_driver_name,'-')||'|'||coalesce(add_driver_age::text,'-')||'|'||coalesce(additional_driver_id::text,'-')||'|'||partner_net_price_snapshot from public.bookings where id='${bookingId}'`);
-  ok(row.startsWith('Jan Testowy|') && row.split('|')[2] === '-', 'booking row ' + row);
+  ok(row.startsWith('Jan Testowy|38|' + second), 'booking row ' + row);
   ok(Math.round(Number(row.split('|')[3]) * 100) === options.pricing.partner_cents, 'price changed by the second driver');
-  const stored = one(`select raw_response->'rentacarzone'->'additionalDriver'->>'lastName' from public.api_quotes where booking_id='${bookingId}'`);
-  ok(stored === 'Testowy', 'server-side quote ' + stored);
+  const stored = one(`select (raw_response->'rentacarzone'->'additionalDriver')::text from public.api_quotes where booking_id='${bookingId}'`);
+  ok(/"driverAge": ?38/.test(stored) && !/birth/i.test(stored), 'server-side quote ' + stored);
   ok((await checkout(bookingId)).status === 200, 'checkout');
   await pay(sessionOf(bookingId)); const ref = remember(bookingId);
   ok(/^provider_pending\|T-/.test(wf(bookingId)), 'after payment ' + wf(bookingId));
@@ -323,34 +325,31 @@ await check('L19', 'free additional driver: saved on the booking, sent to the pa
   const v = one(`select count(*) from public.vouchers where booking_id='${bookingId}' and pdf_path is not null`);
   ok(v === '1', 'voucher ' + v);
   const logs = (await (await fetch(HOST + '/__sim/state')).text());
-  ok(!/1988-02-02/.test(logs), 'date of birth visible in host call log');
-  return `${ref}: add_driver_name=Jan Testowy, age ${row.split('|')[1]}, partner additionalDriverName verified (no manual review), voucher=1`;
+  ok(!/dateOfBirth/.test(logs), 'date of birth sent to the partner');
+  return `${ref}: add_driver_name=Jan Testowy, age 38 (driverAge), partner additionalDriverName verified (no manual review), voucher=1`;
 });
-await check('L20', 'additional driver under 25 or incomplete: refused before any booking; saved-profile driver refused for this partner', 'partner terms', async () => {
+await check('L20', 'additional driver under 25 or typed: refused before any booking', 'partner terms', async () => {
   await resetSim(); await sim({agreedTerms: true});
   const {start, end, cars} = await search();
   const base = {car_class_id: cars[0].id, api_quote_id: cars[0].api_quote_id, start_date: start, end_date: end, pickup_time: '10:00', return_time: '10:00',
     pickup_location: 'Ercan Airport (ECN)', return_location: 'Ercan Airport (ECN)', extras: []};
   const before = one(`select count(*) from public.bookings where partner_id='${RCZ}'`);
-  const young = new Date(Date.parse(start) - 24 * 365.25 * 86400000).toISOString().slice(0, 10);
-  // Saved second drivers of the local test client (local DB only): without a saved date of birth it must be completed in Profile.
-  const savedDriver = one(`insert into public.drivers (user_id, name, age, phone) select id, 'Local Second Driver', 40, '+48500000001'
+  const youngSaved = one(`insert into public.drivers (user_id, name, age, phone) select id, 'Local Young Driver', 24, '+48500000002'
     from auth.users where email='rcz-client@example.invalid' returning id`);
-  const youngSaved = one(`insert into public.drivers (user_id, name, age, phone, birth_date) select id, 'Local Young Driver', 40, '+48500000002', '${young}'
+  const oneName = one(`insert into public.drivers (user_id, name, age, phone) select id, 'Jan', 40, '+48500000004'
     from auth.users where email='rcz-client@example.invalid' returning id`);
   const codes = [];
-  for (const extra of [{rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Mlody', date_of_birth: young}},
-    {rentacarzone_additional_driver: {first_name: 'Jan', date_of_birth: '1988-02-02'}},
-    {additional_driver_id: savedDriver}, {additional_driver_id: youngSaved},
-    {additional_driver_id: savedDriver, rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1988-02-02'}}]) {
-    const o = await fn('booking-options', base, token); ok(o.status === 200, 'options ' + o.status);
+  for (const extra of [{rentacarzone_additional_driver: {first_name: 'Jan', last_name: 'Nowak', date_of_birth: '1988-02-02'}},
+    {additional_driver_id: youngSaved}, {additional_driver_id: oneName}]) {
+    const o = await fn('booking-options', {...base, ...(extra.additional_driver_id ? {additional_driver_id: extra.additional_driver_id} : {})}, token);
+    if (o.status !== 200) { codes.push(o.status + ' ' + (o.json?.code ?? o.json?.error ?? '')); continue; }
     const b = await fn('create-booking-request', {...base, api_quote_id: o.json.api_quote_id, pricing_version: 2, pricing_fingerprint: o.json.fingerprint,
-      terms_accepted: true, rentacarzone_birth_date: '1990-01-01', ...extra}, token);
+      terms_accepted: true, ...extra}, token);
     codes.push(b.status + ' ' + (b.json?.code ?? b.json?.error ?? ''));
   }
-  ok(/^400 RCZ_ADDITIONAL_DRIVER_TOO_YOUNG/.test(codes[0]) && /^400 RCZ_ADDITIONAL_DRIVER_INVALID/.test(codes[1]) && /^400 RCZ_ADDITIONAL_DRIVER_BIRTH_DATE_REQUIRED/.test(codes[2])
-    && /^400 DRIVER_AGE_NOT_ALLOWED/.test(codes[3]) && /^400 RCZ_ADDITIONAL_DRIVER_AMBIGUOUS/.test(codes[4]), codes.join('; '));
-  sql(`delete from public.drivers where id in ('${savedDriver}','${youngSaved}')`);
+  ok(/^400 RCZ_ADDITIONAL_DRIVER_SAVED_REQUIRED/.test(codes[0]) && /^400 DRIVER_AGE_NOT_ALLOWED/.test(codes[1])
+    && /^400 RCZ_ADDITIONAL_DRIVER_INVALID/.test(codes[2]), codes.join('; '));
+  sql(`delete from public.drivers where id in ('${youngSaved}','${oneName}')`);
   ok(one(`select count(*) from public.bookings where partner_id='${RCZ}'`) === before, 'a booking was created');
   return codes.join('; ');
 });

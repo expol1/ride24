@@ -396,7 +396,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
             // selected main driver's saved licence date is missing.
             if(quote?.arvent&&typeof window!=='undefined')
                 window.ride24ArventLicenceCheck?.();
-            // RCZ: dates of birth come from Profile; keep payment blocked while one is missing.
+            // RCZ: saved drivers (age 25+) come from Profile; keep payment blocked while one is invalid.
             if(quote?.rentacarzone&&typeof window!=='undefined')
                 window.ride24RczDriverCheck?.();
         } catch (error) {

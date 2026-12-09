@@ -55,12 +55,14 @@ szczegóły rezerwacji w panelu klienta i voucher pokazują etykiety PL/EN, rozr
 informację o uzgodnieniu miejsca odbioru z partnerem oraz „Kontakt i numer alarmowy Rent a Car Zone: +90 533 885 55 33” (gdy API nie podaje
 numeru lokalizacji; nigdy jako numer osobnego biura). Klucze wewnętrzne i dopasowanie lokalizacji bez zmian.
 
-Dodatkowy kierowca (bezpłatny, tylko RCZ): pola imię, nazwisko, data urodzenia, opcjonalnie nr prawa jazdy w podsumowaniu rezerwacji
-(`bookingExtras.js`, gdy `quote.rentacarzone.additional_driver.allowed` i cena 0). Serwer (`create-booking-request`) sprawdza dane i wiek
-min. 25 lat w dniu odbioru, zapisuje imię i nazwisko w `bookings.add_driver_name`/`add_driver_age` (voucher RCZ pokazuje „Additional driver /
-Dodatkowy kierowca”), a datę urodzenia wyłącznie w zajętej wycenie (`api_quotes.raw_response`, tylko serwer). Od PR #237 na WWW dodatkowego
-kierowcę wybiera się z zapisanych kierowców (`additional_driver_id`, data urodzenia z `drivers.birth_date`); wpisane pola nadal działają dla APK. Do partnera idzie `additionalDriver{firstName,lastName,dateOfBirth[,licenceNumber]}`;
-odpowiedź musi zawierać to samo `additionalDriverName`, inaczej przegląd ręczny. Brak logowania danych osobowych.
+Kierowcy (API 1.0 z 8.12.2026, PR #239): Ride24 **nie zbiera i nie wysyła dat urodzenia**. Do partnera idzie zapisany wiek
+(`profiles.age` / `drivers.age`, liczba całkowita 16–100, min. 25 – bez „podnoszenia” wieku na dzień odbioru): `driver.driverAge` i
+`additionalDriver{firstName,lastName,driverAge}`; nigdy `dateOfBirth` (API liczy datę urodzenia przed wiekiem). Wiek z wyszukiwania nie
+przechodzi do rezerwacji – `prepareRcz` bierze go z rezerwacji Ride24 (`main_driver_age`, `add_driver_age`) i porównuje z zaakceptowaną wyceną.
+Dodatkowy kierowca (bezpłatny) – wyłącznie z zapisanych kierowców klienta (`additional_driver_id`, własność sprawdzana na serwerze); wpisane pola
+`rentacarzone_additional_driver` → `RCZ_ADDITIONAL_DRIVER_SAVED_REQUIRED`. Data prawa jazdy z `license_since` zapisywana w rezerwacji.
+Odpowiedź partnera musi zawierać to samo `additionalDriverName`, inaczej przegląd ręczny. Brak logowania danych osobowych.
+Test API TEST: `RENTACARZONE_API_TEST_KEY=rcz_test_… node tests/rentacarzone-driverage-test.mjs` (tylko TEST, anuluje wszystkie rezerwacje).
 
 Potwierdzenie: voucher tylko po `confirmed`. Gdy partner zwraca `pending`, rezerwacja czeka; opcjonalny termin (tylko RCZ):
 `RENTACARZONE_PENDING_DEADLINE_HOURS` (1–72, brak = wyłączony), `RENTACARZONE_PENDING_PICKUP_MARGIN_HOURS` (domyślnie 2), poza lokalnym/testowym

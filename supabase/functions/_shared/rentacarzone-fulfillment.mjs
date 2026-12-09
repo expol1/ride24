@@ -3,7 +3,7 @@
 // is paid by the customer to the partner at pick-up.
 import {rczClient, RczError} from './rentacarzone-client.mjs';
 import {RCZ_PARTNER_ID, rczEnvironment, rczPartnerReference, assertRczPreparedEnvironment} from './rentacarzone-environment.mjs';
-import {rczBookingRequest, rczGroups, rczQuoteItems, rczReceipt, rczStaticExtras, rczAgeAt} from './rentacarzone-catalog.mjs';
+import {rczBookingRequest, rczGroups, rczQuoteItems, rczReceipt, rczStaticExtras, rczDriverAge} from './rentacarzone-catalog.mjs';
 
 export const partnerId = RCZ_PARTNER_ID;
 
@@ -43,20 +43,28 @@ export async function prepareRcz(api, booking, q, environment, env) {
     cents(booking.online_payment_pln) !== snapshot.online_pln_cents || booking.cancelled_at)
     throw Error('ACCEPTED_QUOTE_MISMATCH');
   if (['cancelled', 'rejected', 'expired', 'payment_expired'].includes(booking.status)) throw Error('CANCELLED_BEFORE_DISPATCH');
-  const fresh = await rczFreshQuote(api, accepted, environment.name, env);
+  const mainAge = rczDriverAge(Number(booking.main_driver_age));
+  if (accepted.driverAge !== null && accepted.driverAge !== undefined && accepted.driverAge !== mainAge) throw Error('ACCEPTED_QUOTE_MISMATCH');
+  const saved = accepted.additionalDriver ?? null;
+  const second = saved ? {firstName: saved.firstName, lastName: saved.lastName, age: saved.driverAge} : null;
+  if (second ? (booking.add_driver_age === null || Number(booking.add_driver_age) !== second.age ||
+      String(booking.add_driver_name ?? '').trim() !== `${second.firstName} ${second.lastName}`.trim()) : booking.add_driver_name)
+    throw Error('ACCEPTED_QUOTE_MISMATCH');
+  const fresh = await rczFreshQuote(api, {...accepted, driverAge: mainAge}, environment.name, env);
   if (fresh.priced.totalCents !== snapshot.partner_cents) throw Error('RCZ_PRICE_CHANGED');
   const partnerReference = rczPartnerReference(environment, booking.id);
+  // Ages come from the Ride24 booking (saved profile/driver ages, bound into
+  // the accepted price); no date of birth is read or sent.
   const request = rczBookingRequest({offerId: fresh.offerId, partnerReference, expectedTotal: snapshot.partner_cents / 100,
-    driver: {name: booking.main_driver_name, email: booking.client_email, phone: booking.client_phone,
-      date_of_birth: accepted.birth},
-    extras: accepted.extras, reservationCode: booking.reservation_code, pickupAt: accepted.query.pickupAt,
+    driver: {name: booking.main_driver_name, email: booking.client_email, phone: booking.client_phone, age: mainAge},
+    extras: accepted.extras, reservationCode: booking.reservation_code,
     language: accepted.lang ?? 'en', flightNumber: booking.flight_number ?? null,
-    additionalDriver: accepted.additionalDriver ?? null});
+    additionalDriver: second});
   // TEST bookings never carry a real customer's contact details.
   if (environment.name === 'test' && !/@example\.invalid$/i.test(request.driver.email)) throw Error('RCZ_TEST_DRIVER_REQUIRED');
   return {provider: environment.provider, environment: environment.name, ride24_booking_id: booking.id,
     ride24_client_id: booking.client_id ?? null, group: accepted.group, query: accepted.query,
-    driver_age: accepted.driverAge ?? null, request};
+    driver_age: mainAge, request};
 }
 
 const DEFINITIVE = new Set(['sold_out', 'price_changed', 'driver_too_young', 'booking_refused', 'rental_too_short',
@@ -110,4 +118,4 @@ export async function cancelRcz(api, environment, reference) {
   }
 }
 
-export {assertRczPreparedEnvironment, rczAgeAt};
+export {assertRczPreparedEnvironment};
