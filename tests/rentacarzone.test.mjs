@@ -782,6 +782,11 @@ test('free additional driver: prepare sends saved ages from the booking; booking
     assert.doesNotMatch(read(f), /dateOfBirth|date_of_birth|rczAgeAt/, f);
   }
   assert.match(read('_shared/rentacarzone-options.mjs'), /birth_date_required: false/);
+  // Chosen free seats and the free second driver are shown on the breakdown at 0.00 (priced before the fingerprint).
+  const opts = read('_shared/rentacarzone-options.mjs');
+  assert.match(opts, /if \(body\.additional_driver_id\) snapshot\.items\.push\(\{kind: 'additional_driver'[\s\S]*?partner_cents: 0, customer_cents: 0\}\)/);
+  assert.match(opts, /for \(const x of extras\) if \(!snapshot\.items\.some/);
+  assert.ok(opts.indexOf('snapshot.items.push') < opts.indexOf('priceFingerprint(snapshot'), 'zero lines added before the fingerprint');
   const ui = readFileSync(new URL('../assets/helper/bookingExtras.js', import.meta.url), 'utf8');
   // The extras window holds real extras only: no date of birth, no typed second driver.
   assert.doesNotMatch(ui, /rczSecond|rentacarzone_birth_date|rentacarzone_additional_driver|rcz-additional-driver/);

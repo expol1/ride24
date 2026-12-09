@@ -65,6 +65,16 @@ export async function rentacarzoneOptions({admin, user, car, body, ages, api, ex
     loyaltyPercent: Number(Array.isArray(loyalty.data) ? loyalty.data[0] : loyalty.data), nbpRate: rate});
   for (const item of snapshot.items.filter(i => i.kind === 'extra' && Object.hasOwn(RCZ_SELLABLE_EXTRAS, i.code)))
     [item.name_pl, item.name_en] = RCZ_SELLABLE_EXTRAS[item.code];
+  // Free choices the supplier quote does not list as priced lines are still shown
+  // on the customer's breakdown at 0.00 (only when chosen); totals do not change.
+  for (const x of extras) if (!snapshot.items.some(i => i.code === x.code)) {
+    const [name_pl, name_en] = RCZ_SELLABLE_EXTRAS[x.code];
+    snapshot.items.push({kind: 'extra', id: x.code, code: x.code, name_pl, name_en, quantity: x.quantity, days: 1,
+      billing: 'rental', partner_cents: 0, customer_cents: 0});
+  }
+  if (body.additional_driver_id) snapshot.items.push({kind: 'additional_driver', id: 'rcz:additional_driver',
+    code: 'rcz:additional_driver', name_pl: 'Dodatkowy kierowca', name_en: 'Additional driver', quantity: 1, days: 1,
+    billing: 'rental', partner_cents: 0, customer_cents: 0});
   const previousCents = Math.round(Number(q.partner_net_total) * 100);
   const priceChanged = quote.priceChanged === true || priced.rentalCents !== previousCents;
   const binding = {user_id: user.id, driver_id: body.driver_id || null, additional_driver_id: body.additional_driver_id || null,
