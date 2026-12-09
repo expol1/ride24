@@ -1,5 +1,7 @@
 # RCZ driverAge – test TEST i wdrożenie z Claude Desktop (PR #239)
 
+**WYKONANE 9.12.2026 – patrz HANDOVER 7m.** Plik migracji: `20261209071409_drop_profiles_drivers_birth_date.sql`.
+
 Stan wyjściowy: PR #239 `fix/rcz-driver-age-no-dob` (draft, CI 7/7). Produkcja bez zmian. Szczegóły: HANDOVER 7m.
 
 ## 1. Test API TEST (ręcznie, PowerShell, w klonie repozytorium)
@@ -66,7 +68,7 @@ Sprawdzić, że opublikowane pliki = `main` (SHA-256) i że profil oraz kierowcy
 
 1. `select count(*) from profiles where birth_date is not null` oraz to samo dla `drivers` – oba **0**, inaczej STOP i informacja dla właściciela.
 2. Brak zależności: `select * from pg_depend`/widoki/funkcje odwołujące się do kolumn (oczekiwane: tylko CHECK z migracji 20261208150000).
-3. `apply_migration` z treścią pliku `supabase/migrations/20261208200000_drop_profiles_drivers_birth_date.sql` (nigdy `db push`).
+3. `apply_migration` z treścią pliku `supabase/migrations/20261209071409_drop_profiles_drivers_birth_date.sql` (nigdy `db push`).
 4. Kontrola: kolumn brak; `create-booking-request`/`booking-options` OPTIONS 200, logi bez 5xx.
 
 Potem: HANDOVER 7m (wersje funkcji, wynik testu, stan bazy), RUNBOOK. P8 wykonuje właściciel.
