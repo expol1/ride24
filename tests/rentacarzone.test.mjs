@@ -905,12 +905,12 @@ test('locations 8.12.2026 (real): one office, four delivery points; office addre
     rczLocationDetails(real).ALSANCAK.contact_phone_source], [null, '+90 533 885 55 33', 'partner'], 'API value kept as null');
 });
 
-test('booking summary: Rent a Car Zone states free cancellation 24 h and no travel to South Cyprus (PL/EN)', () => {
+test('booking summary: Rent a Car Zone has no extra terms block (same summary as every partner; terms stay in rental terms)', () => {
   const src = readFileSync(new URL('../assets/helper/bookingExtras.js', import.meta.url), 'utf8');
   const block = src.slice(src.indexOf('if (quote.rentacarzone) {'), src.indexOf("row(box, (isKayfleet"));
-  for (const text of ['Bezpłatne anulowanie do 24 godzin przed odbiorem.', 'Free cancellation up to 24 hours before pick-up.',
+  for (const text of ['rcz.insurance', 'Bez kaucji', 'No deposit and no card hold', 'Bezpłatne anulowanie do 24 godzin', 'Free cancellation up to 24 hours',
     'Zakaz wjazdu na południową część Cypru', 'The car may not be taken to South Cyprus'])
-    assert.ok(block.includes(text), text);
+    assert.ok(!block.includes(text), text);
 });
 
 test('results card standard (terms in booking summary and rental terms), North Cyprus on the map, no "full insurance" slogan', () => {
