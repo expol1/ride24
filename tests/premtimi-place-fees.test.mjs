@@ -1,14 +1,11 @@
-// Agreed place fees (partner, 1 Dec 2026): airport pick-up EUR 10 and airport
-// return EUR 10 for 1-4 day rentals (EUR 20 both), free from 5 days; city and
-// bus station always free. The supplier includes them in total and
-// breakdown.place_fees. Ride24 must never add them itself.
+// Tariff effective 8 Dec 2026. Supplier totals remain authoritative.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {allowedPremtimiRoute, auditPlaceFees, expectedPlaceFees, modelGroups, domesticLocations} from '../supabase/functions/_shared/premtimi-catalog.mjs';
 import {supplierTotal} from '../supabase/functions/_shared/premtimi-sandbox.mjs';
 
-const airport = {id: 1, name: 'Prishtina International Airport', country: 'XK', airport: true};
+const airport = {id: 1, name: 'Prishtina International Airport', country: 'XK', airport: true, place_fee_same_place_free_from_days: 2};
 const city = {id: 2, name: 'Pristina', country: 'XK', airport: false};
 const bus = {id: 3, name: 'Prishtina Bus Station', country: 'XK', airport: false};
 const tirana = {id: 9, name: 'Tirana', country: 'AL', airport: false};
@@ -17,7 +14,7 @@ const rows = [airport, city, bus, tirana, other];
 
 test('expected place fees follow the agreed table', () => {
   for (const days of [1, 2, 3, 4]) {
-    assert.equal(expectedPlaceFees(airport, airport, days), 20);
+    assert.equal(expectedPlaceFees(airport, airport, days), days === 1 ? 20 : 0);
     assert.equal(expectedPlaceFees(airport, city, days), 10);
     assert.equal(expectedPlaceFees(bus, airport, days), 10);
     assert.equal(expectedPlaceFees(city, bus, days), 0);
@@ -26,6 +23,7 @@ test('expected place fees follow the agreed table', () => {
     assert.equal(expectedPlaceFees(airport, airport, days), 0);
     assert.equal(expectedPlaceFees(airport, city, days), 0);
   }
+  assert.equal(expectedPlaceFees(airport, {...airport,id:99}, 2), 20);
   assert.throws(() => expectedPlaceFees(airport, airport, 0), /INVALID_DAYS/);
 });
 
@@ -66,8 +64,8 @@ test('sandbox place-fee audit matches the agreed table', {skip: !audit && 'await
   const result = JSON.parse(await readFile(audit, 'utf8'));
   const keys = new Set(result.checks.map(c => JSON.stringify([c.pickup,c.dropoff,c.days])));
   const cityName = result.checks.some(c => c.pickup === 'Pristina') ? 'Pristina' : 'Prishtina City';
-  assert.equal(result.checks.length,27);
-  for (const days of [1,4,5]) for (const pickup of [airport.name,cityName,bus.name])
+  assert.equal(result.checks.length,45);
+  for (const days of [1,2,3,4,5]) for (const pickup of [airport.name,cityName,bus.name])
     for (const dropoff of [airport.name,cityName,bus.name]) assert.ok(keys.has(JSON.stringify([pickup,dropoff,days])));
   for (const c of result.checks) {
     assert.equal(c.pass,true);
@@ -82,11 +80,12 @@ test('sandbox place-fee audit matches the agreed table', {skip: !audit && 'await
 });
 
 test('tariff evidence checks all available models and reconciles the complete supplier total', () => {
-  const offer={model:'a',available:true,days:4,currency:'EUR',total:113.98,extras:[],
-    breakdown:{rental:80,kasko:13.98,place_fees:20,border_fee:0}};
+  const offer={model:'a',available:true,days:4,currency:'EUR',total:93.98,extras:[],
+    breakdown:{rental:80,kasko:13.98,place_fees:0,border_fee:0}};
   const audit=offers=>auditPlaceFees(offers,airport,airport,4).pass;
   assert.equal(audit([offer]),true);
   assert.equal(audit([]),false);
+  assert.equal(audit([{...offer,total:113.98,breakdown:{...offer.breakdown,place_fees:20}}]),false);
   for (const bad of [{days:5},{total:133.98},{extras:undefined},{currency:'USD'},
     {extras:[{code:'return_to_a_different_location'}]}]) assert.equal(audit([offer,{...offer,...bad}]),false);
 });
