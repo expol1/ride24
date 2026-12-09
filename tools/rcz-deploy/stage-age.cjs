@@ -24,8 +24,9 @@ for (const rel of CHANGED) {
   if (!fs.existsSync(p)) continue; // not part of this function's bundle
   const before = execFileSync('git', ['show', `${BASE}:supabase/functions/${rel}`]);
   const prodNow = fs.readFileSync(p);
-  if (sha(prodNow) !== sha(before)) { problems.push(rel); continue; }
-  fs.copyFileSync(path.join(repo, rel), path.join(dst, rel)); replaced++;
+  const lf = b => Buffer.from(b.toString('utf8').replace(/\r\n/g, '\n')); // earlier Windows deploys stored CRLF; content must match
+  if (sha(lf(prodNow)) !== sha(lf(before))) { problems.push(rel); continue; }
+  fs.writeFileSync(path.join(dst, rel), execFileSync('git', ['show', `HEAD:supabase/functions/${rel}`])); replaced++;
   console.log('replaced', rel, sha(fs.readFileSync(path.join(dst, rel))).slice(0, 16));
 }
 if (problems.length) { console.error('STOP: production differs from main before the PR in: ' + problems.join(', ')); fs.rmSync(stage, {recursive: true}); process.exit(1); }
