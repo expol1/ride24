@@ -5414,7 +5414,7 @@ function collectSearchData() {
 
         const { data: dictMatches, error: dictionaryError } = await db
             .from('locations_dictionary')
-            .select('name_en,name_pl,keywords')
+            .select('category,name_en,name_pl,keywords')
             .or(['name_pl', 'name_en', 'keywords'].map(field =>
                 field + '.ilike.' + searchPattern(query)
             ).join(','));
@@ -5424,7 +5424,17 @@ function collectSearchData() {
             console.error("Błąd słownika wyszukiwania:", dictionaryError);
             return; // A technical failure must not be recorded as a spelling error.
         }
-        if (dictMatches?.length) {
+        // Exact country names take precedence over substring matches (Oman vs Romania).
+        // Scope the database query before the 100-row limit, not just the UI sort.
+        const normalizedTerm = value => String(value || '').trim().toLowerCase();
+        const exactCountryRows = (dictMatches || []).filter(row =>
+            row.category === 'country' &&
+            [row.name_en, row.name_pl].some(name => normalizedTerm(name) === normalizedTerm(query))
+        );
+        const exactCountryNames = [...new Set(exactCountryRows.flatMap(row =>
+            [row.name_en, row.name_pl].filter(Boolean).map(name => name.trim()).filter(Boolean)
+        ))];
+        if (!exactCountryNames.length && dictMatches?.length) {
             dictMatches.forEach(row => {
                 if (row.name_en) {
                     translatedTerms.push(row.name_en);
@@ -5443,11 +5453,13 @@ function collectSearchData() {
             .map(t => t.toLowerCase().trim())
             .filter(Boolean))];
 
-        const orFilters = uniqueTerms.flatMap(term =>
-            ['location_name', 'display_name', 'city', 'region', 'country'].map(field =>
-                field + '.ilike.' + searchPattern(term)
-            )
-        ).join(',');
+        const orFilters = exactCountryNames.length
+            ? exactCountryNames.map(name => 'country.ilike.' + JSON.stringify(name)).join(',')
+            : uniqueTerms.flatMap(term =>
+                ['location_name', 'display_name', 'city', 'region', 'country'].map(field =>
+                    field + '.ilike.' + searchPattern(term)
+                )
+            ).join(',');
 
         // 2. Pobieranie z partner_locations — dla zwrotu TYLKO ci sami partnerzy
         let eligiblePickupPartnerIds = null;
