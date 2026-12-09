@@ -26,7 +26,7 @@ const NOT_SERVICES_FEE_TYPES = new Set(['young_driver', 'senior_driver']);
 export function voucherBookedServices(value) {
   const pricing = validateVoucherPricing(value);
   if (!pricing) return [];
-  return pricing.items.filter((item) => SERVICE_KINDS.has(item.kind)
+  return pricing.items.filter((item) => (SERVICE_KINDS.has(item.kind) || item.id === 'rcz:additional_driver')
     && item.included_in_price !== true
     && !INCLUDED_IDS.has(item.id)
     // Renteon/AVIA mandatory supplier services are not customer-ordered.
