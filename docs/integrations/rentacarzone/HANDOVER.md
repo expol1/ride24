@@ -127,6 +127,22 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 
 **P8 – po rezerwacji testowej właściciela (lista kontrolna):** płatność Stripe; przekazanie do API RCZ; **bezpłatne dodatki (drugi kierowca, foteliki) przekazane do API i widoczne na potwierdzeniu i voucherze**; potwierdzenie; webhook i synchronizacja statusu; voucher PDF z danymi partnera; e-mail i push; anulowanie; zwrot opłaty rezerwacyjnej; po zaliczeniu – SQL część C (`rentacarzone_certified`). Ceny dodatków i aplikacja Android – bez zmian (Android zweryfikowany wizualnie przez właściciela).
 
+## 7n. Certyfikacja produkcyjna RCZ – ZAKOŃCZONA (9.12.2026), integracja zamknięta
+
+- **Rezerwacja LIVE R24-51284A / RCZ 9PVW2B** (właściciel): Stripe LIVE 9,23 PLN `paid`; API `confirmed`; do RCZ przekazane: kierowca 30 l.,
+  dodatkowy kierowca 50 l. (bez daty urodzenia), BABY_SEAT×1 + CHILD_SEAT×2 po 0 EUR; e-mail potwierdzenia `sent`; voucher 2 strony.
+- **Anulowanie** (właściciel, potwierdzone przez RCZ): `cancelled` / `api_status=cancelled`; webhook `rentacarzone-webhook` 200;
+  zwrot 8,31 PLN (90%) zatwierdzony ręcznie w panelu → `completed` (mechanizm zwrotów bez zmian); e-mail anulowania `sent`.
+- **Poprawki w trakcie certyfikacji:** PR #242 (rozliczenie: foteliki i dodatkowy kierowca 0,00 EUR, `booking-options`),
+  PR #243 (podsumowanie WWW bez dodatkowego bloku RCZ), PR #244 (voucher: etykieta kierowcy, kierowca 0,00 EUR na str. 2, bez strony warunków),
+  PR #245 (anulowanie po potwierdzeniu: `advanceApiPayment` nie finalizuje ponownie rezerwacji z `fulfilled_at` – wcześniej
+  `api_finalize_confirmed` ustawiał `unknown`/`CANCELLED_DURING_DISPATCH` i `api_status=cancel_pending`, przez co e-mail i PUSH
+  uznawały anulowanie za niepotwierdzone; dotyczyło wszystkich partnerów API). Wdrożone: booking-options v60, generate-voucher v173,
+  api-booking-dispatch v83, stripe-webhook v137, api-booking-status-sync v75 (verify_jwt bez zmian).
+- Dane R24-51284A po poprawce: workflow `confirmed` (bez błędu), e-mail anulowania wysłany raz. PUSH tej rezerwacji pozostaje `skipped`
+  (rekord deduplikacji); kolejne anulowania przejdą normalnie. PUSH potwierdzeń dla partnerów produkcyjnych zależy od
+  `CLIENT_CONFIRMED_SCOPE` (decyzja właściciela).
+
 ## 7m. Wiek kierowców zamiast daty urodzenia (API 1.0 z 8.12.2026, PR #239) – WDROŻONE 9.12.2026
 
 **Wykonane 9.12.2026 (Claude Desktop):**

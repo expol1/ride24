@@ -58,7 +58,9 @@ export async function advanceApiPayment(deps,id) {
   let w=await deps.get(id);
   if(!w||!w.paid_at||!w.payment_intent||['awaiting_payment','abandoned'].includes(w.state))return {skipped:true};
   const move=async(from,state,extra={})=>deps.move(id,from,{state,updated_at:new Date().toISOString(),...extra});
-  if(w.state==='confirmed') {await deps.finalize(id);return {state:'confirmed'};}
+  // Finalised once (voucher issued, fulfilled_at set): never re-run it. A later client
+ // cancellation must not be re-read as a cancellation during dispatch.
+ if(w.state==='confirmed') {if(!w.fulfilled_at)await deps.finalize(id);return {state:'confirmed'};}
   if(w.state==='refunded'||w.state==='refund_failed') {await deps.refundNotice(id);return {state:w.state};}
   if(w.state==='dispatching') {
     if(Date.now()-Date.parse(w.updated_at)<120000)return {state:'dispatching'};
