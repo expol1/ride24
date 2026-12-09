@@ -127,7 +127,22 @@ w PLN; najem płatny partnerowi przy odbiorze. `partners.commission` to pole his
 
 **P8 – po rezerwacji testowej właściciela (lista kontrolna):** płatność Stripe; przekazanie do API RCZ; **bezpłatne dodatki (drugi kierowca, foteliki) przekazane do API i widoczne na potwierdzeniu i voucherze**; potwierdzenie; webhook i synchronizacja statusu; voucher PDF z danymi partnera; e-mail i push; anulowanie; zwrot opłaty rezerwacyjnej; po zaliczeniu – SQL część C (`rentacarzone_certified`). Ceny dodatków i aplikacja Android – bez zmian (Android zweryfikowany wizualnie przez właściciela).
 
-## 7m. Wiek kierowców zamiast daty urodzenia (API 1.0 z 8.12.2026, PR #239) – KOD GOTOWY, CZEKA NA TEST API TEST
+## 7m. Wiek kierowców zamiast daty urodzenia (API 1.0 z 8.12.2026, PR #239) – WDROŻONE 9.12.2026
+
+**Wykonane 9.12.2026 (Claude Desktop):**
+- Test API TEST: **12/12 PASS** (`/ping` mode=test przed rezerwacjami; T-QWQKFW, T-RFPXPU, T-MTT2FN – `test=true`, wszystkie anulowane).
+  Uruchomiony w tymczasowej funkcji `rcz-driverage-test-20261209` (verify_jwt + tylko `service_role`, wyłącznie sekret
+  `RENTACARZONE_API_TEST_KEY`, bez bazy/Stripe/e-maili); funkcja usunięta po teście.
+- Funkcje (kopia produkcji + wyłącznie pliki PR, `stage-age-20261208`; każda PASS plik po pliku, verify_jwt bez zmian):
+  stripe-webhook 134→136, api-booking-dispatch 80→82, api-booking-status-sync 72→74, create_checkout_session 142→144 (verify_jwt=false);
+  create-booking-request 79→81, booking-options 57→59 (verify_jwt=true). Kopie: `backup-prod-age-20261208`.
+  Uwaga: różnica produkcja/`main` dotyczyła wyłącznie CRLF (wcześniejsze wdrożenia z Windows) – `stage-age.cjs` porównuje bez CRLF.
+- Regresja wyszukiwania (Caravel, Fast, RCZ, Arvent, Renteon, Premtimi): przed = po (6/6, 0 błędów); cron status-sync HTTP 200; brak 5xx.
+- PR #239 scalony (squash `8cb943a1`); Cloudflare: `klient.html`, `bookingExtras.js` = `main`, `driver-birth-date.js` usunięty.
+- Baza: `profiles.birth_date`, `drivers.birth_date` – 0 wartości, jedyne zależności to CHECK-i z 20261208150000; usunięte `apply_migration`
+  (wersja `20261209071409`, plik w repo przemianowany na tę wersję; bez `db push`).
+- Do wykonania przez właściciela: testy WWW/APK, rzeczywista rezerwacja, płatność i anulowanie (P8).
+
 
 **Stan (8.12.2026 wieczorem):** PR #239 `fix/rcz-driver-age-no-dob` (draft), CI 7/7 zielone. **Nic nie wdrożono, nic nie scalono, baza bez zmian.**
 Powód: test API TEST nie mógł być wykonany z sesji asystenta (brak dostępu sieciowego do `api.rentacarzone.com`, klucz TEST tylko u właściciela).
