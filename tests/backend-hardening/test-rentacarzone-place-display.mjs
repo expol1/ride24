@@ -117,33 +117,16 @@ test('voucher notice page (PL/EN): place, office/delivery, agree-the-place note 
   for (const other of OTHERS) assert.equal(rczVoucherPlaceDetail({...b, partner_id: other}, 'en'), '', String(other));
   assert.equal(rczVoucherPlaceDetail({partner_id: RCZ, pickup_location: 'Unknown'}, 'en'), '', 'unknown place: no invented text');
   assert.equal(premtimiVoucherBorderDetail(b, 'en'), '', 'Premtimi detail untouched for RCZ');
-  assert.match(partnerVoucherNotice(RCZ).en.body, /passport or ID card at pick-up\.$/, 'no "desk" for delivery points');
+  assert.equal(partnerVoucherNotice(RCZ), null, 'RCZ: no notice page (terms are separate documents, 9.12.2026)');
 });
 
-for (const lang of ['en', 'pl']) {
-  test(`voucher PDF (${lang.toUpperCase()}): Rent a Car Zone notice page renders the place block within bounds`, async () => {
-    const pdfDoc = await PDFDocument.create(); pdfDoc.registerFontkit(fontkit);
-    const font = await pdfDoc.embedFont(await readFile(REGULAR), {subset: true});
-    const bold = await pdfDoc.embedFont(await readFile(BOLD), {subset: true});
-    const drawn = [];
-    const watch = (p, index) => { const text = p.drawText.bind(p);
-      p.drawText = (t, o) => { drawn.push({page: index(), text: t});
-        assert.ok(o.y >= 30 && o.y <= 760, `${t} outside vertical bounds`);
-        assert.ok(o.x >= 40 && o.x + o.font.widthOfTextAtSize(t, o.size) <= 560.1, `${t} outside width`); text(t, o); }; return p; };
-    const first = watch(pdfDoc.addPage([600, 800]), () => 0);
-    const realAdd = pdfDoc.addPage.bind(pdfDoc);
-    pdfDoc.addPage = size => { const p = realAdd(size); const i = pdfDoc.getPageCount() - 1; return watch(p, () => i); };
-    const booking = {partner_id: RCZ, reservation_code: 'R24-RCZ-TEST1', pickupLocation: {location_name: 'Famagusta (Gazimağusa)'},
-      dropoffLocation: {location_name: 'Ercan Airport (ECN)'}};
-    assert.ok(appendPartnerVoucherNotice({pdfDoc, firstPage: first, font, bold, rgb, booking}));
-    const text = drawn.filter(d => d.page === 1).map(d => d.text).join(' ').replace(/\s+/g, ' ');
-    const detail = rczVoucherPlaceDetail(booking, lang);
-    assert.ok(text.includes(detail), 'place block rendered verbatim');
-    assert.ok(text.includes(lang === 'pl' ? 'Famagusta (Gazimağusa) – dostawa na terenie miasta' : 'Famagusta (Gazimağusa) – delivery within the city'));
-    assert.ok(text.includes('+90 533 885 55 33'));
-    await pdfDoc.save();
-  });
-}
+test('voucher PDF: Rent a Car Zone has no notice page and no page-1 reference to it (9.12.2026)', async () => {
+  const pdfDoc = await PDFDocument.create();
+  const first = pdfDoc.addPage([600, 800]); let drawn = 0; first.drawText = () => { drawn++; }; first.drawRectangle = () => { drawn++; };
+  const booking = {partner_id: RCZ, reservation_code: 'R24-RCZ-TEST1', pickupLocation: {location_name: 'Famagusta (Gazimağusa)'}};
+  assert.equal(appendPartnerVoucherNotice({pdfDoc, firstPage: first, font: null, bold: null, rgb, booking}), null);
+  assert.equal(pdfDoc.getPageCount(), 1); assert.equal(drawn, 0);
+});
 
 test('wiring: search-api, results, client panel and voucher change only Rent a Car Zone', async () => {
   const search = await src('supabase/functions/search-api/index.ts');
