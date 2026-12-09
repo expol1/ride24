@@ -240,3 +240,9 @@ test('timeout refund requires a verified status 3 for the same supplier reservat
   assert.ok(!s.calls.includes('refund'));
  }
 });
+test('confirmed and already fulfilled: no second finalisation (a later client cancellation stays confirmed-cancelled)',async()=>{
+ const s=setup({row:{state:'confirmed',provider_reference:'9PVW2B',fulfilled_at:'2026-12-09T07:33:08Z'}});
+ await advanceApiPayment(s.deps,'b');assert.deepEqual(s.calls,[]);assert.equal(s.row.state,'confirmed');
+ const u=setup({row:{state:'confirmed',provider_reference:'9PVW2B',fulfilled_at:null}});
+ await advanceApiPayment(u.deps,'b');assert.deepEqual(u.calls,['voucher-email-push'],'unfinished finalisation is still retried');
+});
