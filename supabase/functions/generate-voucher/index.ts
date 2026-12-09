@@ -589,8 +589,10 @@ async function createVoucherPdf(
   y -= 18;
   // Rent a Car Zone only: the free second driver named on the partner booking.
   if (booking.partner_id === "7fe075ea-60b1-44af-8f83-a18cd269e445" && booking.add_driver_name) {
-    drawValue(page, font, bold, "Additional driver / Dodatkowy kierowca:", booking.add_driver_name, y);
-    y -= 18;
+    // Label on two lines: one line would run into the name drawn at x=250.
+    drawValue(page, font, bold, "Additional driver /", booking.add_driver_name, y);
+    page.drawText("Dodatkowy kierowca:", { x: 50, y: y - 14, size: 12, font, color: rgb(0.4, 0.4, 0.4) });
+    y -= 32;
   }
   drawValue(page, font, bold, "Phone / Telefon:", booking.client.phone, y);
   y -= 18;
