@@ -117,12 +117,14 @@ export function bookingRequest({query, offer, partnerReference, driver, extras =
     language,total};
 }
 
-// Agreed place fees (partner, 1 Dec 2026). Ride24 never adds these: the
+// Agreed place fees (partner, 8 Dec 2026). Ride24 never adds these: the
 // supplier includes them in total and breakdown.place_fees. Used only to
 // verify supplier quotes in certification and tests.
 export function expectedPlaceFees(pickup, dropoff, days) {
   if (!Number.isInteger(days) || days < 1) throw Error('INVALID_DAYS');
   if (days >= 5) return 0;
+  // The new same-airport waiver is audit-only; customer prices remain supplier-authoritative.
+  if (days >= 2 && pickup?.airport === true && dropoff?.airport === true && pickup.id != null && pickup.id === dropoff.id) return 0;
   return (pickup?.airport === true ? 10 : 0) + (dropoff?.airport === true ? 10 : 0);
 }
 

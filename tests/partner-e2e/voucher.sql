@@ -9,7 +9,7 @@ alter table bookings
   add column car_class_id uuid references car_classes,
   add column pickup_location_id uuid references partner_locations,
   add column dropoff_location_id uuid references partner_locations,
-  add column api_quote_id uuid, add column main_driver_name text, add column stripe_currency text,
+  add column api_quote_id uuid, add column main_driver_name text, add column add_driver_name text, add column stripe_currency text,
   add column stripe_amount_cents bigint, add column caravel_stripe_payment_confirmed_at timestamptz,
   add column caravel_supplier_dispatch_claimed_at timestamptz, add column caravel_supplier_quote_id text,
   add column caravel_supplier_id text, add column caravel_terms_document_id text,

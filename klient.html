@@ -3004,6 +3004,12 @@ const res = await fetch(supabaseUrl + "/functions/v1/create_checkout_session", {
   if (!data.url) {
     console.error("❌ BRAK URL:", data);
     window.ride24PaymentRedirect?.(false);
+    // Premtimi revalidates the accepted supplier price before Stripe. Never
+    // retry payment with the old quote or silently accept a new amount.
+    if (data?.error === "PREMTIMI_QUOTE_UNVERIFIED" && data?.reason === "PREMTIMI_PRICE_CHANGED") {
+      alert(isEn ? "The Premtimi rental price has changed. Please search again and confirm the current price before paying." : "Cena wynajmu Premtimi zmieniła się. Wyszukaj ofertę ponownie i potwierdź aktualną cenę przed płatnością.");
+      return false;
+    }
     const offerChanged = data?.error === "ARVENT_QUOTE_UNVERIFIED" || data?.error === "QUOTE_EXPIRED";
     if (data?.error === "KAYFLEET_MIN_LEAD_TIME") {
       alert(isEn ? "The selected offer requires at least 48 hours' advance notice. Choose a later pickup." : "Wybrana oferta wymaga rezerwacji co najmniej 48 godzin przed odbiorem. Wybierz późniejszy termin.");

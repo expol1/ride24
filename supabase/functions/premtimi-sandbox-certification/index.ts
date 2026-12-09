@@ -69,7 +69,7 @@ Deno.serve(async req => {
       if(!airport||!city||!bus) throw Error("CATALOGUE_INCOMPLETE");
       const dateAfter=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
       const checks=[];
-      for(const days of [1,4,5]) for(const [pickup,dropoff] of [[airport,airport],[airport,city],[city,airport],[airport,bus],[bus,airport],[city,bus],[bus,city],[city,city],[bus,bus]]) {
+      for(const days of [1,2,3,4,5]) for(const [pickup,dropoff] of [[airport,airport],[airport,city],[city,airport],[airport,bus],[bus,airport],[city,bus],[bus,city],[city,city],[bus,bus]]) {
         const query={pickup_at:shopTime(dateAfter(60),"10:00"),return_at:shopTime(dateAfter(60+days),"10:00"),
           pickup_location:pickup.id,return_location:dropoff.id,border:"none"};
         const {data}=await api.offers(query);
