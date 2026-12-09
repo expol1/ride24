@@ -304,3 +304,71 @@ test("All inline scripts still parse and integration keeps partner return filter
   assert(adminHtml.includes('id="dict-location-pl"'));
   assert.equal(snapshot.dictionary.length, 103);
 });
+
+
+test("Exact country search scopes results before limit and keeps ordinary location and return search", async () => {
+  const dictionary = [
+    { category: "country", name_en: "Romania", name_pl: "Rumunia", keywords: "" },
+    { category: "country", name_en: "Oman", name_pl: "Oman", keywords: "Muscat" },
+    { category: "city", name_en: "Muscat", name_pl: "Maskat", keywords: "MCT" }
+  ];
+  const locations = [
+    ...Array.from({ length: 105 }, (_, i) => ({ id: "ro" + i, partner_id: "ro", location_name: "Romania Airport " + i, country: "Romania", city: "City " + i, region: "Region", type: "airport", active: true })),
+    { id: "mct", partner_id: "om", location_name: "Muscat International Airport (MCT)", country: "Oman", city: "Muscat", region: "Muscat", type: "airport", active: true },
+    { id: "sll", partner_id: "om", location_name: "Salalah International Airport (SLL)", country: "Oman", city: "Salalah", region: "Salalah", type: "airport", active: true },
+    { id: "inactive", partner_id: "om", location_name: "Inactive Airport", country: "Oman", city: "Muscat", type: "airport", active: false }
+  ];
+  const source = home.slice(home.indexOf("    async function fetchSmartLocations("), home.indexOf("    function renderSmartResults("));
+  assert(source.includes("async function fetchSmartLocations"));
+  let rendered = [];
+  const calls = [];
+  const db = {
+    from(table) {
+      let rows = table === "locations_dictionary" ? dictionary : locations;
+      const chain = {
+        select() { return chain; },
+        or(filter) {
+          calls.push({ table, filter });
+          const conditions = filter.split(",").map(clause => {
+            const match = clause.match(/^([a-z_]+)\.ilike\.(.+)$/);
+            assert(match, clause);
+            const pattern = JSON.parse(match[2]).toLowerCase();
+            return row => {
+              const value = String(row[match[1]] || "").toLowerCase();
+              return pattern.startsWith("%") && pattern.endsWith("%") ? value.includes(pattern.slice(1, -1)) : value === pattern;
+            };
+          });
+          rows = rows.filter(row => conditions.some(fn => fn(row)));
+          return chain;
+        },
+        eq(key, value) { rows = rows.filter(row => row[key] === value); return chain; },
+        in(key, values) { rows = rows.filter(row => values.includes(row[key])); return chain; },
+        limit(n) { rows = rows.slice(0, n); return chain; },
+        then(resolve, reject) { return Promise.resolve({ data: rows, error: null }).then(resolve, reject); }
+      };
+      return chain;
+    }
+  };
+  const ctx = vm.createContext({
+    window: { supabaseClient: db, Ride24LocationNames: { loadDictionary: async () => {}, displayName: item => item.location_name } },
+    localStorage: { getItem: () => "pl" },
+    lastQueryId: 1, SELECTED_PICKUP: null, console,
+    renderSmartResults: rows => { rendered = Array.from(rows); }
+  });
+  vm.runInContext(source, ctx);
+  const box = { innerHTML: "", classList: { add() {}, remove() {} } };
+  async function search(query, type = "pickup") {
+    rendered = [];
+    await ctx.fetchSmartLocations(query, box, type);
+    return rendered.map(row => row.id);
+  }
+  assert.deepEqual((await search("oman")).sort(), ["mct", "sll"]);
+  assert.equal(calls.find(call => call.table === "partner_locations").filter, 'country.ilike."Oman"');
+  assert((await search("romania")).every(id => id.startsWith("ro")));
+  assert((await search("rumunia")).every(id => id.startsWith("ro")));
+  assert.deepEqual(await search("mct"), ["mct"]);
+  assert.deepEqual(await search("salal"), ["sll"]);
+  ctx.SELECTED_PICKUP = locations.find(row => row.id === "mct");
+  assert.deepEqual((await search("oman", "drop")).sort(), ["mct", "sll"]);
+  assert.deepEqual(await search("romania", "drop"), []);
+});
