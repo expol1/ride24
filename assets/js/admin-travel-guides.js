@@ -137,7 +137,13 @@ async function saveGuide(event) {
     guideAutoSlug = "";
     updateGuideDestination();
     guideMessage("guide-upload-message", "Przewodnik zapisany w GitHub i dodany do listy. Przypisz go do lokalizacji poniżej. Publikacja na stronie może potrwać kilka minut.");
-    await Promise.all([loadGuides(), loadGuideLocations()]);
+    // A refresh failure must not be reported as a failed upload.
+    try {
+      await Promise.all([loadGuides(), loadGuideLocations()]);
+    } catch (refreshError) {
+      console.error("Guide list refresh failed after successful upload", refreshError);
+      guideMessage("guide-upload-message", "Przewodnik zapisany. Nie udało się odświeżyć listy — przejdź ponownie do zakładki Autoprzewodniki. Nie wgrywaj pliku ponownie.");
+    }
   } catch (error) { guideMessage("guide-upload-message", error.message, true); }
   finally { guideUploadBusy = false; guideUploadControls(); }
 }
