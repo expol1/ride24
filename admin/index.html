@@ -6304,7 +6304,7 @@ async function loadGuides() {
     const tbody = document.getElementById("guides-tbody");
     tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:30px;">Ładowanie…</td></tr>';
     const [{ data, error }, assignments] = await Promise.all([
-        db.from("travel_guides").select("*").order("title"),
+        db.from("travel_guides").select("id,title,slug,folder_name,active").order("title"),
         db.from("partner_locations").select("guide_id")
     ]);
     if (error) {
@@ -6380,18 +6380,22 @@ async function loadGuideLocations() {
         </tr>
     `;
 
-    const { data: locations, error: locError } = await db
-        .from("partner_locations")
-        .select(`
-            id,
-            country,
-            city,
-            location_name,
-            guide_id
-        `)
-        .eq("active", true)
-        .order("country")
-        .order("city");
+    const [
+        { data: locations, error: locError },
+        { data: guides, error: guideError }
+    ] = await Promise.all([
+        db.from("partner_locations")
+            .select("id,country,city,location_name,display_name,guide_id")
+            .eq("active", true)
+            .order("country")
+            .order("city"),
+        db.from("travel_guides")
+            .select("id,title")
+            .eq("active", true)
+            .order("title"),
+        // Match the displayed Polish pickup labels without changing stored identifiers.
+        window.Ride24LocationNames.loadDictionary(db).catch(() => {})
+    ]);
 
     if (locError) {
         console.error(locError);
@@ -6403,15 +6407,6 @@ async function loadGuideLocations() {
         return;
     }
 
-    // Match the displayed Polish pickup labels without changing stored identifiers.
-    await window.Ride24LocationNames.loadDictionary(db).catch(() => {});
-
-    const { data: guides, error: guideError } = await db
-        .from("travel_guides")
-        .select("id,title")
-        .eq("active", true)
-        .order("title");
-
     if (guideError) {
         console.error(guideError);
         tbody.innerHTML = `
@@ -6422,8 +6417,7 @@ async function loadGuideLocations() {
         return;
     }
 
-    tbody.innerHTML = "";
-(locations || []).sort((a, b) => {
+    (locations || []).sort((a, b) => {
 
     if (!a.guide_id && b.guide_id) return -1;
 
@@ -6432,7 +6426,9 @@ async function loadGuideLocations() {
     return 0;
 
 });
-    (locations || []).forEach(loc => {
+    // Build the complete table in memory. Appending to innerHTML in a loop
+    // reparses all preceding rows and their guide options on each iteration.
+    const rowsHtml = (locations || []).map(loc => {
 
         let options = `<option value="">— brak —</option>`;
 
@@ -6447,7 +6443,7 @@ async function loadGuideLocations() {
 
         });
 
-        tbody.innerHTML += `
+        return `
 
             <tr data-guide-location="${loc.id}" data-guide-assigned="${loc.guide_id ? "true" : "false"}">
 
@@ -6484,7 +6480,8 @@ async function loadGuideLocations() {
 
         `;
 
-    });
+    }).join("");
+    tbody.innerHTML = rowsHtml;
     const originalsById = new Map((locations || []).map(loc => [loc.id, loc]));
     tbody.querySelectorAll("tr[data-guide-location]").forEach(row => {
         const original = originalsById.get(row.dataset.guideLocation) || {};
@@ -6645,7 +6642,7 @@ hereinafter referred to as the “Partner”.
 
     </script>
 <script src="../assets/js/admin-custom-agreements.js?v=20261104a"></script>
-<script src="../assets/js/admin-travel-guides.js?v=20261009a"></script>
+<script src="../assets/js/admin-travel-guides.js?v=20261211-perf1"></script>
 <script type="module" src="../assets/js/admin-seo.js?v=20261031queue1"></script>
     <!-- Wynik tworzenia konta B2B. Widoczny wyłącznie po próbie zapisu. -->
     <div id="adminPartnerResultModal" role="dialog" aria-modal="true"
