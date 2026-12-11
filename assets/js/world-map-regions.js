@@ -239,20 +239,16 @@
     return geometry.countries.find(x=>x.properties.code===id) || null;
   }
 
-  // Keep archipelago names while highlighting only covered islands.
+  // Keep archipelago names only for grouped destinations or unknown islands.
   const ARCHIPELAGO_LABELS = {
     'PT-AZORES': { pl: 'Azory', en: 'Azores' },
     'ES-CANARIES': { pl: 'Wyspy Kanaryjskie', en: 'Canary Islands' },
     'PT-MADEIRA': { pl: 'Madera', en: 'Madeira' }
   };
-  const CANARY_ISLAND_IDS = new Set([
-    'ES-TENERIFE', 'ES-GRAN-CANARIA', 'ES-LANZAROTE',
-    'ES-FUERTEVENTURA', 'ES-LA-PALMA', 'ES-LA-GOMERA', 'ES-EL-HIERRO'
-  ]);
-
   function destinationForLocation(id) {
     if (id === 'PT-AZORES-UNSPECIFIED' || ISLANDS[id]?.region === 'PT-AZORES') return 'PT-AZORES';
-    if (id === 'ES-CANARIES-UNSPECIFIED' || CANARY_ISLAND_IDS.has(id)) return 'ES-CANARIES';
+    // Known Canary islands are individual destinations; do not imply coverage of the whole archipelago.
+    if (id === 'ES-CANARIES-UNSPECIFIED') return 'ES-CANARIES';
     if (id === 'PT-MADEIRA' || ISLANDS[id]?.region === 'PT-MADEIRA') return 'PT-MADEIRA';
     return id;
   }
