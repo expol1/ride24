@@ -1,0 +1,552 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 476cb4e..930d9f0 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -29,8 +29,8 @@ android {
+         applicationId = "pl.ride24.client"
+         minSdk = 26
+         targetSdk = 37
+-        versionCode = 35
+-        versionName = "1.0.32"
++        versionCode = 36
++        versionName = "1.0.33"
+         buildConfigField("String", "SUPABASE_URL", "\"https://zwyerdeuvyzgkgwglowr.supabase.co\"")
+         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_KMeRBCZCQH-S0Ubnr80v6w_Gub3vcQf\"")
+         buildConfigField("String", "FIREBASE_API_KEY", "\"${localValue("FIREBASE_API_KEY")}\"")
+diff --git a/app/src/main/java/pl/ride24/client/data/Ride24Api.kt b/app/src/main/java/pl/ride24/client/data/Ride24Api.kt
+index b9a5611..f505596 100644
+--- a/app/src/main/java/pl/ride24/client/data/Ride24Api.kt
++++ b/app/src/main/java/pl/ride24/client/data/Ride24Api.kt
+@@ -80,7 +80,10 @@ class Ride24Api(
+     suspend fun signOut(session: Session?) {
+         if (session == null) return
+         try {
+-            executeRequest("POST", "$baseUrl/auth/v1/logout", JSONObject(), session.accessToken, null)
++            // 1.0.33: scope=local ends ONLY this device's session. Without it GoTrue uses
++            // scope=global and a logout on another device (e.g. a Google Play test robot using the
++            // same account) revoked the sessions of every phone of that account.
++            executeRequest("POST", "$baseUrl$LOGOUT_PATH", JSONObject(), session.accessToken, null)
+         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+             throw cancelled
+         } catch (_: Exception) {
+@@ -389,3 +392,6 @@ open class ApiException(
+     val body: JSONObject? = null
+ ) : Exception(message)
+ 
++
++/** 1.0.33: Supabase logout of the current device only (never scope=global). */
++internal const val LOGOUT_PATH = "/auth/v1/logout?scope=local"
+diff --git a/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt b/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt
+index 86e677f..992cd09 100644
+--- a/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt
++++ b/app/src/main/java/pl/ride24/client/push/ClientMessagingService.kt
+@@ -84,6 +84,10 @@ class ClientMessagingService : FirebaseMessagingService() {
+         if (!loggedIn) return
+ 
+         ClientPushEventBus.emit(bookingId)
++        // 1.0.33: a later state makes the local deadline reminders of this booking obsolete.
++        if (ClientPushPolicy.supersedesPaymentRequest(type)) {
++            runCatching { pl.ride24.client.work.DeadlineScheduler.cancel(applicationContext, bookingId) }
++        }
+         val code = data["reservation_code"]
+         when (type) {
+             ClientPushPolicy.PAYMENT_REQUIRED -> ClientPushNotifications.showPaymentRequired(
+diff --git a/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt b/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt
+index 0e618e2..02ebb1d 100644
+--- a/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt
++++ b/app/src/main/java/pl/ride24/client/ui/Ride24ViewModel.kt
+@@ -1526,7 +1526,7 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+             bookings = bookings,
+             selectedBooking = selectedId?.let { id -> bookings.firstOrNull { it.id == id } } ?: _ui.value.selectedBooking
+         )
+-        DeadlineScheduler.sync(appContext, bookings)
++        DeadlineScheduler.sync(appContext, bookings, owner)
+         if (loyaltyChanged) loadProfileInternal()
+ 
+         // Fallback lokalny: jeżeli aplikacja sama wykryje zmianę statusu zanim dotrze FCM,
+@@ -1640,6 +1640,8 @@ class Ride24ViewModel(context: Context) : ViewModel() {
+      * and the previous account's banners removed.
+      */
+     private fun afterSignOutPushCleanup() {
++        // 1.0.33: reminders of the previous account must never fire after logout / account change.
++        runCatching { DeadlineScheduler.cancelAll(appContext, _ui.value.bookings.map { it.id }) }
+         ClientPushNotifications.cancelAll(appContext)
+         if (!FirebaseBootstrap.configured) return
+         ClientPushTokenRotation.markPending(appContext)
+diff --git a/app/src/main/java/pl/ride24/client/work/ClientReminderPolicy.kt b/app/src/main/java/pl/ride24/client/work/ClientReminderPolicy.kt
+new file mode 100644
+index 0000000..9206eb6
+--- /dev/null
++++ b/app/src/main/java/pl/ride24/client/work/ClientReminderPolicy.kt
+@@ -0,0 +1,88 @@
++package pl.ride24.client.work
++
++import java.time.Instant
++
++/**
++ * 1.0.33 — pure rules of the client's LOCAL deadline reminders (DeadlineWorker).
++ * Based on PR #222 (expol1/ride24), adapted to the real 1.0.32 code:
++ *  - stages keep the existing keys "2h" / "30m" and the existing unique work names
++ *    "<bookingId>-2h" / "<bookingId>-30m", so reminders scheduled by 1.0.32 are replaced
++ *    (ExistingWorkPolicy.REPLACE) at the first bookings refresh after the update;
++ *  - categories keep the existing keys "decision" / "payment";
++ *  - a tap uses the SAME intent as the working push banners
++ *    (ClientPushNotifications.ACTION_OPEN_BOOKING / ACTION_OPEN_PAYMENT + EXTRA_BOOKING_ID).
++ *
++ * Root cause fixed in 1.0.33: the 1.0.32 reminder notification had NO content intent and its
++ * work input had no booking id, so tapping it only dismissed the banner.
++ */
++object ClientReminderPolicy {
++
++    enum class Kind(val key: String, val pendingStatuses: Set<String>) {
++        /** Waiting for the partner's answer -> opens the booking. */
++        PARTNER_DECISION("decision", setOf("pending")),
++        /** Accepted, waiting for the client's payment -> opens the booking/payment screen. */
++        PAYMENT("payment", setOf("accepted", "awaiting_payment")),
++    }
++
++    /** Existing lead keys of DeadlineWorker (unchanged schedule: 2 h and 30 min before the deadline). */
++    val STAGES: List<String> = listOf("2h", "30m")
++
++    const val WORK_TAG = "ride24_client_booking_reminder"
++    const val INPUT_BOOKING_ID = "booking_id"
++    const val INPUT_OWNER = "owner_user_id"
++    const val INPUT_DEADLINE = "deadline"
++
++    /** Values of ClientPushNotifications.ACTION_OPEN_BOOKING / ACTION_OPEN_PAYMENT. */
++    const val ACTION_OPEN_BOOKING = "OPEN_CLIENT_BOOKING"
++    const val ACTION_OPEN_PAYMENT = "OPEN_PAYMENT_BOOKING"
++
++    private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
++
++    fun safeBookingId(raw: String?): String? = raw?.trim()?.takeIf { UUID.matches(it) }?.lowercase()
++
++    fun kindOf(raw: String?): Kind? = Kind.values().firstOrNull { it.key == raw }
++
++    fun actionFor(kind: Kind?): String = if (kind == Kind.PAYMENT) ACTION_OPEN_PAYMENT else ACTION_OPEN_BOOKING
++
++    /** Same names as 1.0.32 ("<id>-2h", "<id>-30m"). */
++    fun workName(bookingId: String, stage: String) = "$bookingId-$stage"
++
++    fun notificationTag(bookingId: String?) = "r24-client-reminder-${bookingId ?: "none"}"
++
++    /** Distinct per kind and stage within the booking's tag. */
++    fun notificationId(kind: Kind?, stage: String): Int =
++        (if (kind == Kind.PAYMENT) 3_100 else 3_000) + (if (stage == "30m") 30 else 2)
++
++    /** Kinds whose already shown reminders are obsolete for this status. */
++    fun obsoleteKinds(status: String?): Set<Kind> =
++        if (status == null) emptySet() else Kind.values().filter { status !in it.pendingStatuses }.toSet()
++
++    /** Unique PendingIntent request code per booking + stage (no reuse of another reminder's extras). */
++    fun requestCode(bookingId: String?, stage: String): Int =
++        ("reminder|${bookingId ?: "none"}|$stage").hashCode() and 0x7fffffff
++
++    enum class Decision { SHOW, SKIP_LOGGED_OUT, SKIP_OTHER_ACCOUNT, SKIP_STATUS_CHANGED, SKIP_DEADLINE_PASSED }
++
++    /**
++     * @param ownerUserId account the reminder was scheduled for (null = scheduled by 1.0.32)
++     * @param currentUserId account signed in now (null = nobody)
++     * @param status latest known status, null = unknown (then shown; refresh/push cancel it otherwise)
++     */
++    fun decide(
++        kind: Kind?,
++        status: String?,
++        deadline: Instant?,
++        ownerUserId: String?,
++        currentUserId: String?,
++        now: Instant
++    ): Decision {
++        if (currentUserId.isNullOrBlank()) return Decision.SKIP_LOGGED_OUT
++        if (!ownerUserId.isNullOrBlank() && ownerUserId != currentUserId) return Decision.SKIP_OTHER_ACCOUNT
++        if (kind != null && status != null && status !in kind.pendingStatuses) return Decision.SKIP_STATUS_CHANGED
++        if (deadline != null && !deadline.isAfter(now)) return Decision.SKIP_DEADLINE_PASSED
++        return Decision.SHOW
++    }
++
++    /** True when no reminder kind is meaningful any more for this status (paid, rejected, cancelled, expired...). */
++    fun noReminderFor(status: String?): Boolean = Kind.values().none { status in it.pendingStatuses }
++}
+diff --git a/app/src/main/java/pl/ride24/client/work/DeadlineWorker.kt b/app/src/main/java/pl/ride24/client/work/DeadlineWorker.kt
+index b6fa371..7f2dec8 100644
+--- a/app/src/main/java/pl/ride24/client/work/DeadlineWorker.kt
++++ b/app/src/main/java/pl/ride24/client/work/DeadlineWorker.kt
+@@ -3,7 +3,9 @@ package pl.ride24.client.work
+ import android.Manifest
+ import android.app.NotificationChannel
+ import android.app.NotificationManager
++import android.app.PendingIntent
+ import android.content.Context
++import android.content.Intent
+ import android.content.pm.PackageManager
+ import androidx.core.app.NotificationCompat
+ import androidx.core.app.NotificationManagerCompat
+@@ -13,8 +15,11 @@ import androidx.work.OneTimeWorkRequestBuilder
+ import androidx.work.WorkManager
+ import androidx.work.Worker
+ import androidx.work.WorkerParameters
++import pl.ride24.client.MainActivity
+ import pl.ride24.client.R
+ import pl.ride24.client.data.Booking
++import pl.ride24.client.data.SecureSessionStore
++import pl.ride24.client.push.ClientPushNotifications
+ import pl.ride24.client.data.BookingStatus
+ import pl.ride24.client.ui.LanguageStore
+ import pl.ride24.client.ui.pick
+@@ -72,6 +77,35 @@ class DeadlineWorker(context: Context, params: WorkerParameters) : Worker(contex
+             ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+         ) return Result.success()
+ 
++        // 1.0.33: never for a signed-out device or for another account; never after the deadline.
++        val bookingId = ClientReminderPolicy.safeBookingId(inputData.getString(ClientReminderPolicy.INPUT_BOOKING_ID))
++        val kind = ClientReminderPolicy.kindOf(category)
++        val deadline = inputData.getString(ClientReminderPolicy.INPUT_DEADLINE)
++            ?.let { runCatching { Instant.parse(it) }.getOrNull() }
++        val decision = ClientReminderPolicy.decide(
++            kind = kind,
++            status = null,
++            deadline = deadline,
++            ownerUserId = inputData.getString(ClientReminderPolicy.INPUT_OWNER),
++            currentUserId = currentUserId(applicationContext, inputData.getString(ClientReminderPolicy.INPUT_OWNER)),
++            now = Instant.now()
++        )
++        if (decision != ClientReminderPolicy.Decision.SHOW) return Result.success()
++
++        // 1.0.33: the tap opens the booking with the same intent as the push banners
++        // (1.0.32 had no content intent at all, so a tap only dismissed the banner).
++        val open = Intent(applicationContext, MainActivity::class.java).apply {
++            action = ClientReminderPolicy.actionFor(kind)
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
++            bookingId?.let { putExtra(ClientPushNotifications.EXTRA_BOOKING_ID, it) }
++        }
++        val contentIntent = PendingIntent.getActivity(
++            applicationContext,
++            ClientReminderPolicy.requestCode(bookingId, lead),
++            open,
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        )
++
+         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+             .setSmallIcon(R.mipmap.ic_launcher)
+             .setContentTitle(title)
+@@ -79,12 +113,23 @@ class DeadlineWorker(context: Context, params: WorkerParameters) : Worker(contex
+             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+             .setPriority(NotificationCompat.PRIORITY_HIGH)
+             .setAutoCancel(true)
++            .setContentIntent(contentIntent)
+             .build()
+-        NotificationManagerCompat.from(applicationContext)
+-            .notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
++        NotificationManagerCompat.from(applicationContext).notify(
++            ClientReminderPolicy.notificationTag(bookingId),
++            ClientReminderPolicy.notificationId(kind, lead),
++            notification
++        )
+         return Result.success()
+     }
+ 
++    private fun currentUserId(context: Context, owner: String?): String? {
++        val store = SecureSessionStore(context)
++        if (!store.hasStoredSession()) return null
++        // Keystore temporarily unavailable (e.g. locked device): a stored login exists, assume the owner.
++        return runCatching { store.load()?.userId }.getOrElse { owner ?: "unknown" }
++    }
++
+     companion object {
+         const val CHANNEL_ID = "ride24_booking_deadlines"
+         const val CATEGORY_DECISION = "decision"
+@@ -114,7 +159,31 @@ class DeadlineWorker(context: Context, params: WorkerParameters) : Worker(contex
+ }
+ 
+ object DeadlineScheduler {
+-    fun sync(context: Context, bookings: List<Booking>) {
++    /** 1.0.33: removes scheduled AND already shown reminders of one booking. */
++    fun cancel(context: Context, bookingId: String?) {
++        val id = ClientReminderPolicy.safeBookingId(bookingId) ?: return
++        val wm = WorkManager.getInstance(context)
++        ClientReminderPolicy.STAGES.forEach { stage -> wm.cancelUniqueWork(ClientReminderPolicy.workName(id, stage)) }
++        cancelShown(context, id, ClientReminderPolicy.Kind.values().toSet())
++    }
++
++    private fun cancelShown(context: Context, bookingId: String, kinds: Set<ClientReminderPolicy.Kind>) {
++        val manager = NotificationManagerCompat.from(context)
++        kinds.forEach { kind ->
++            ClientReminderPolicy.STAGES.forEach { stage ->
++                runCatching { manager.cancel(ClientReminderPolicy.notificationTag(bookingId), ClientReminderPolicy.notificationId(kind, stage)) }
++            }
++        }
++    }
++
++    /** 1.0.33: logout / account change — no reminder of the previous account may fire. */
++    fun cancelAll(context: Context, knownBookingIds: Collection<String>) {
++        val wm = WorkManager.getInstance(context)
++        wm.cancelAllWorkByTag(ClientReminderPolicy.WORK_TAG)
++        knownBookingIds.forEach { cancel(context, it) }   // reminders scheduled by 1.0.32 had no tag
++    }
++
++    fun sync(context: Context, bookings: List<Booking>, ownerUserId: String? = null) {
+         val wm = WorkManager.getInstance(context)
+         val language = LanguageStore(context).load()
+         val preferences = NotificationPreferencesStore(context).load()
+@@ -124,6 +193,14 @@ object DeadlineScheduler {
+             val work30m = "${booking.id}-30m"
+             wm.cancelUniqueWork(work2h)
+             wm.cancelUniqueWork(work30m)
++            // 1.0.33: a reminder already on screen disappears once the booking is paid/rejected/cancelled/expired.
++            if (ClientReminderPolicy.noReminderFor(booking.status.raw)) {
++                cancel(context, booking.id)
++                return@forEach
++            }
++            ClientReminderPolicy.safeBookingId(booking.id)?.let { id ->
++                cancelShown(context, id, ClientReminderPolicy.obsoleteKinds(booking.status.raw))
++            }
+ 
+             if (!preferences.enabled) return@forEach
+ 
+@@ -155,7 +232,10 @@ object DeadlineScheduler {
+                         "Booking ${booking.reservationCode.ifBlank { booking.id.take(8) }} needs your attention."
+                     ),
+                     category,
+-                    DeadlineWorker.LEAD_2H
++                    DeadlineWorker.LEAD_2H,
++                    booking.id,
++                    ownerUserId,
++                    deadline
+                 )
+             }
+ 
+@@ -169,7 +249,10 @@ object DeadlineScheduler {
+                     else language.pick("Zostało 30 minut na płatność", "30 minutes left to pay"),
+                     language.pick("Otwórz Ride24, aby sprawdzić rezerwację.", "Open Ride24 to check your booking."),
+                     category,
+-                    DeadlineWorker.LEAD_30M
++                    DeadlineWorker.LEAD_30M,
++                    booking.id,
++                    ownerUserId,
++                    deadline
+                 )
+             }
+         }
+@@ -182,7 +265,10 @@ object DeadlineScheduler {
+         title: String,
+         text: String,
+         category: String,
+-        lead: String
++        lead: String,
++        bookingId: String,
++        ownerUserId: String?,
++        deadline: Instant
+     ) {
+         val delayMs = Duration.between(Instant.now(), triggerAt).toMillis()
+         if (delayMs <= 0) return
+@@ -194,8 +280,12 @@ object DeadlineScheduler {
+                     .putString("text", text)
+                     .putString("category", category)
+                     .putString("lead", lead)
++                    .putString(ClientReminderPolicy.INPUT_BOOKING_ID, bookingId)
++                    .putString(ClientReminderPolicy.INPUT_DEADLINE, deadline.toString())
++                    .apply { ownerUserId?.let { putString(ClientReminderPolicy.INPUT_OWNER, it) } }
+                     .build()
+             )
++            .addTag(ClientReminderPolicy.WORK_TAG)
+             .build()
+         workManager.enqueueUniqueWork(uniqueName, androidx.work.ExistingWorkPolicy.REPLACE, request)
+     }
+diff --git a/app/src/test/java/pl/ride24/client/data/ClientSessionScopeTest.kt b/app/src/test/java/pl/ride24/client/data/ClientSessionScopeTest.kt
+new file mode 100644
+index 0000000..2ad16d1
+--- /dev/null
++++ b/app/src/test/java/pl/ride24/client/data/ClientSessionScopeTest.kt
+@@ -0,0 +1,104 @@
++package pl.ride24.client.data
++
++import kotlinx.coroutines.*
++import okhttp3.mockwebserver.*
++import org.json.JSONObject
++import org.junit.Assert.*
++import org.junit.Test
++import java.util.UUID
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicInteger
++
++/** 1.0.33 — logout ends only this device's Supabase session (scope=local). */
++class ClientSessionScopeTest {
++    private fun json(body: String, status: Int = 200) =
++        MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body)
++
++    /** Minimal GoTrue: per-device sessions; logout without scope = global (GoTrue default). */
++    private class Auth : Dispatcher() {
++        val refreshOwner = ConcurrentHashMap<String, String>()
++        val accessOwner = ConcurrentHashMap<String, String>()
++        val logoutPaths = mutableListOf<String>()
++        val refreshes = AtomicInteger()
++        private val n = AtomicInteger()
++        fun issue(device: String): Pair<String, String> {
++            val i = n.incrementAndGet(); val a = "a-$device-$i"; val r = "r-$device-$i"
++            accessOwner[a] = device; refreshOwner[r] = device; return a to r
++        }
++        override fun dispatch(request: RecordedRequest): MockResponse {
++            val path = request.path!!
++            return when {
++                path.startsWith("/auth/v1/token") -> {
++                    refreshes.incrementAndGet()
++                    val device = refreshOwner.remove(JSONObject(request.body.readUtf8()).getString("refresh_token"))
++                        ?: return MockResponse().setResponseCode(400).setBody("""{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token"}""")
++                    val (a, r) = issue(device)
++                    MockResponse().setResponseCode(200).setBody(JSONObject().put("access_token", a).put("refresh_token", r)
++                        .put("expires_in", 3600).put("user", JSONObject().put("id", "client-a").put("email", "c@example.invalid")).toString())
++                }
++                path.startsWith("/auth/v1/logout") -> {
++                    synchronized(logoutPaths) { logoutPaths += path }
++                    val device = accessOwner[request.getHeader("Authorization")!!.removePrefix("Bearer ")]
++                    if (path.contains("scope=local")) {
++                        refreshOwner.entries.removeIf { it.value == device }; accessOwner.entries.removeIf { it.value == device }
++                    } else { refreshOwner.clear(); accessOwner.clear() }
++                    MockResponse().setResponseCode(204)
++                }
++                else -> MockResponse().setResponseCode(200).setBody("{}")
++            }
++        }
++    }
++
++    private fun session(auth: Auth, device: String, expired: Boolean): Session {
++        val (a, r) = auth.issue(device)
++        val exp = if (expired) java.time.Instant.now().epochSecond - 10 else java.time.Instant.now().epochSecond + 3600
++        return Session(accessToken = a, refreshToken = r, expiresAtEpochSeconds = exp, userId = "client-a", email = "c@example.invalid")
++    }
++
++    @Test fun logoutCallsLocalScopeAndClearsOnlyThisDevice() = runBlocking {
++        MockWebServer().use { server ->
++            val auth = Auth(); server.dispatcher = auth; server.start()
++            val base = server.url("/").toString().trimEnd('/')
++            val phone = MemorySessionStore(session(auth, "phone", expired = true), "p-${UUID.randomUUID()}")
++            val tablet = MemorySessionStore(session(auth, "tablet", expired = false), "t-${UUID.randomUUID()}")
++            val tabletAuth = AuthRepository(Ride24Api(base, "public-test"), tablet)
++            tabletAuth.restoreAndRefresh()
++            tabletAuth.logout()
++            assertEquals(listOf("/auth/v1/logout?scope=local"), auth.logoutPaths)
++            assertNull(tablet.value)
++            val phoneAuth = AuthRepository(Ride24Api(base, "public-test"), phone)
++            assertNotNull("the other device stays signed in", phoneAuth.restoreAndRefresh())
++            assertFalse(phoneAuth.sessionEnded)
++            assertEquals(0, phone.clears)
++        }
++    }
++
++    @Test fun offlineLogoutStillSignsOutLocallyAndDoesNotRestore() = runBlocking {
++        MockWebServer().use { server ->
++            server.dispatcher = object : Dispatcher() {
++                override fun dispatch(request: RecordedRequest) = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
++            }
++            server.start()
++            val base = server.url("/").toString().trimEnd('/')
++            val store = MemorySessionStore(savedSession(expired = false), "o-${UUID.randomUUID()}")
++            val auth = AuthRepository(Ride24Api(base, "public-test"), store)
++            auth.restoreAndRefresh()
++            auth.logout()
++            assertNull(store.value)
++            assertFalse(auth.isLoggedIn())
++            assertNull("restart after a deliberate logout", AuthRepository(Ride24Api(base, "public-test"), store).restoreAndRefresh())
++        }
++    }
++
++    @Test fun serverErrorsDuringRefreshKeepTheSession() = runBlocking {
++        for (status in listOf(500, 502, 503, 504, 429)) {
++            MockWebServer().use { server ->
++                server.enqueue(json("""{"msg":"temporary"}""", status)); server.start()
++                val store = MemorySessionStore(savedSession(), "e-${UUID.randomUUID()}")
++                AuthRepository(Ride24Api(server.url("/").toString().trimEnd('/'), "public-test"), store).restoreAndRefresh()
++                assertNotNull("$status", store.value)
++                assertEquals("$status", 0, store.clears)
++            }
++        }
++    }
++}
+diff --git a/app/src/test/java/pl/ride24/client/work/ClientReminderPolicyTest.kt b/app/src/test/java/pl/ride24/client/work/ClientReminderPolicyTest.kt
+new file mode 100644
+index 0000000..d4319aa
+--- /dev/null
++++ b/app/src/test/java/pl/ride24/client/work/ClientReminderPolicyTest.kt
+@@ -0,0 +1,82 @@
++package pl.ride24.client.work
++
++import org.junit.Assert.*
++import org.junit.Test
++import pl.ride24.client.work.ClientReminderPolicy.Decision
++import pl.ride24.client.work.ClientReminderPolicy.Kind
++import java.time.Duration
++import java.time.Instant
++
++/** Based on PR #222 tests, adapted to the real DeadlineWorker keys ("2h"/"30m", "decision"/"payment"). */
++class ClientReminderPolicyTest {
++    private val a = "b2946bd3-c586-4ce5-ab11-d8f3a5a5f9f1"
++    private val b = "0f6c1c3e-9d1a-4a7e-8f00-2b1c3d4e5f60"
++    private val now = Instant.parse("2026-12-04T08:00:00Z")
++
++    @Test fun tapUsesTheExistingPushActions() {
++        assertEquals("OPEN_CLIENT_BOOKING", ClientReminderPolicy.actionFor(Kind.PARTNER_DECISION))
++        assertEquals("OPEN_PAYMENT_BOOKING", ClientReminderPolicy.actionFor(Kind.PAYMENT))
++        assertEquals("OPEN_CLIENT_BOOKING", ClientReminderPolicy.actionFor(null))
++        // must equal ClientPushNotifications constants handled by MainActivity
++        assertEquals(pl.ride24.client.push.ClientPushNotifications.ACTION_OPEN_BOOKING, ClientReminderPolicy.ACTION_OPEN_BOOKING)
++        assertEquals(pl.ride24.client.push.ClientPushNotifications.ACTION_OPEN_PAYMENT, ClientReminderPolicy.ACTION_OPEN_PAYMENT)
++    }
++
++    @Test fun categoriesAndStagesMatchTheExistingWorker() {
++        assertEquals(Kind.PARTNER_DECISION, ClientReminderPolicy.kindOf(DeadlineWorker.CATEGORY_DECISION))
++        assertEquals(Kind.PAYMENT, ClientReminderPolicy.kindOf(DeadlineWorker.CATEGORY_PAYMENT))
++        assertEquals(listOf(DeadlineWorker.LEAD_2H, DeadlineWorker.LEAD_30M), ClientReminderPolicy.STAGES)
++        // 1.0.32 work names are kept, so REPLACE overrides reminders scheduled before the update
++        assertEquals("$a-2h", ClientReminderPolicy.workName(a, "2h"))
++        assertEquals("$a-30m", ClientReminderPolicy.workName(a, "30m"))
++    }
++
++    @Test fun identifiersAreUniquePerBookingKindAndStage() {
++        val codes = setOf(
++            ClientReminderPolicy.requestCode(a, "2h"), ClientReminderPolicy.requestCode(a, "30m"),
++            ClientReminderPolicy.requestCode(b, "2h"), ClientReminderPolicy.requestCode(b, "30m")
++        )
++        assertEquals(4, codes.size)
++        assertTrue(codes.all { it >= 0 })
++        val ids = setOf(
++            ClientReminderPolicy.notificationId(Kind.PARTNER_DECISION, "2h"), ClientReminderPolicy.notificationId(Kind.PARTNER_DECISION, "30m"),
++            ClientReminderPolicy.notificationId(Kind.PAYMENT, "2h"), ClientReminderPolicy.notificationId(Kind.PAYMENT, "30m")
++        )
++        assertEquals(4, ids.size)
++        assertNotEquals(ClientReminderPolicy.notificationTag(a), ClientReminderPolicy.notificationTag(b))
++    }
++
++    @Test fun onlyUuidBookingIds() {
++        assertEquals(a, ClientReminderPolicy.safeBookingId(" ${a.uppercase()} "))
++        assertNull(ClientReminderPolicy.safeBookingId("x"))
++        assertNull(ClientReminderPolicy.safeBookingId(null))
++    }
++
++    @Test fun neverForSignedOutOrOtherAccount() {
++        val d = now.plus(Duration.ofHours(2))
++        assertEquals(Decision.SHOW, ClientReminderPolicy.decide(Kind.PAYMENT, null, d, "u1", "u1", now))
++        assertEquals(Decision.SKIP_LOGGED_OUT, ClientReminderPolicy.decide(Kind.PAYMENT, null, d, "u1", null, now))
++        assertEquals(Decision.SKIP_OTHER_ACCOUNT, ClientReminderPolicy.decide(Kind.PAYMENT, null, d, "u1", "u2", now))
++        // scheduled by 1.0.32 (no owner): shown only while somebody is signed in
++        assertEquals(Decision.SHOW, ClientReminderPolicy.decide(Kind.PAYMENT, null, d, null, "u2", now))
++    }
++
++    @Test fun staleRemindersAreNotShown() {
++        val d = now.plus(Duration.ofHours(2))
++        assertEquals(Decision.SKIP_DEADLINE_PASSED, ClientReminderPolicy.decide(Kind.PAYMENT, null, now, "u", "u", now))
++        for (s in listOf("paid", "cancelled", "rejected", "payment_expired", "expired")) {
++            assertEquals(s, Decision.SKIP_STATUS_CHANGED, ClientReminderPolicy.decide(Kind.PAYMENT, s, d, "u", "u", now))
++        }
++        assertEquals(Decision.SKIP_STATUS_CHANGED, ClientReminderPolicy.decide(Kind.PARTNER_DECISION, "awaiting_payment", d, "u", "u", now))
++    }
++
++    @Test fun cancellationFollowsStatus() {
++        for (s in listOf("paid", "cancelled", "rejected", "expired", "payment_expired")) assertTrue(s, ClientReminderPolicy.noReminderFor(s))
++        assertFalse(ClientReminderPolicy.noReminderFor("pending"))
++        assertFalse(ClientReminderPolicy.noReminderFor("awaiting_payment"))
++        assertEquals(setOf(Kind.PARTNER_DECISION), ClientReminderPolicy.obsoleteKinds("awaiting_payment"))
++        assertEquals(setOf(Kind.PAYMENT), ClientReminderPolicy.obsoleteKinds("pending"))
++        assertEquals(Kind.values().toSet(), ClientReminderPolicy.obsoleteKinds("paid"))
++        assertTrue(ClientReminderPolicy.obsoleteKinds(null).isEmpty())
++    }
++}
