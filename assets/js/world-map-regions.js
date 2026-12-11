@@ -4,7 +4,7 @@
 
   // Emergency switch: false restores the previous map without changing any data.
   const ENABLED = true;
-  const VERSION = '20261208-north-cyprus2';
+  const VERSION = '20261211-country-hierarchy1';
   const legacyRequested = new URLSearchParams(window.location.search).get('ride24Map') === 'legacy';
   if (!ENABLED || legacyRequested) return;
 
@@ -16,8 +16,8 @@
   let islandAtlas = null;
   let dependenciesPromise;
   let requestId = 0;
+  let selectedCountry = null;
   let selectedArea = null;
-  let visibleLimit = 4;
   let areas = [];
   let geometry;
   let projection;
@@ -77,11 +77,12 @@
     'ES-EL-HIERRO': { pl:'El Hierro', en:'El Hierro', country:'724', box:[-18.2,27.55,-17.78,27.85] },
     'GR-CRETE': { pl:'Kreta', en:'Crete', country:'300', box:[23.4,34.8,26.5,35.8] },
     'GR-CORFU': { pl:'Korfu', en:'Corfu', country:'300', box:[19.6,39.3,20.3,39.9] },
+    'GR-THASSOS': { pl:'Thassos', en:'Thassos', country:'300', box:[24.45,40.5,24.85,40.85] },
     'TZ-ZANZIBAR': { pl:'Zanzibar', en:'Zanzibar', country:'834', box:[39.15,-6.55,39.75,-5.65] },
     'TZ-PEMBA': { pl:'Pemba', en:'Pemba', country:'834', box:[39.4,-5.55,40,-4.7] },
     'PT-MADEIRA-ISLAND': { pl:'Madera', en:'Madeira', region:'PT-MADEIRA', box:[-17.3,32.6,-16.6,32.92] },
     'PT-PORTO-SANTO': { pl:'Porto Santo', en:'Porto Santo', region:'PT-MADEIRA', box:[-16.65,32.4,-16.2,32.7] },
-    'PT-SAO-MIGUEL': { pl:'Azory', en:'Azores', region:'PT-AZORES', box:[-25.95,37.65,-25.05,38] },
+    'PT-SAO-MIGUEL': { pl:'São Miguel', en:'São Miguel', region:'PT-AZORES', box:[-25.95,37.65,-25.05,38] },
     'PT-TERCEIRA': { pl:'Terceira', en:'Terceira', region:'PT-AZORES', box:[-27.5,38.55,-26.9,38.9] },
     'PT-FAIAL': { pl:'Faial', en:'Faial', region:'PT-AZORES', box:[-28.9,38.5,-28.58,38.72] },
     'PT-PICO': { pl:'Pico', en:'Pico', region:'PT-AZORES', box:[-28.55,38.34,-28.03,38.60] },
@@ -117,6 +118,7 @@
       return 'ES';
     }
     if (country === 'Greece') {
+      if (has(/(?:^|_)(?:thassos|thasos|tasos)(?:_|$)/)) return 'GR-THASSOS';
       if (has(/corfu|korfu|kerkyra|kerkira|(?:^|_)cfu(?:_|$)|paleokastritsa/)) return 'GR-CORFU';
       if (has(/creta|crete|kreta|heraklion|iraklio|chania|chani|rethym|agios_nikolaos|(?:^|_)her(?:_|$)|(?:^|_)chq(?:_|$)/)) return 'GR-CRETE';
       if (has(/rhodes|rodos|santorini|thira|mykonos|mikonos|naxos|paros|zakynthos|zante|kefalonia|cephalonia|kos|lesbos|samos|skiathos|skopelos|lefkas|lefkada|kefalonia|aegina|andros|milos|ios|karpathos|patmos|chios|island|wyspa/)) return 'GR-ISLAND-UNSPECIFIED';
@@ -246,10 +248,10 @@
     'PT-MADEIRA': { pl: 'Madera', en: 'Madeira' }
   };
   function destinationForLocation(id) {
-    if (id === 'PT-AZORES-UNSPECIFIED' || ISLANDS[id]?.region === 'PT-AZORES') return 'PT-AZORES';
+    if (id === 'PT-AZORES-UNSPECIFIED') return 'PT-AZORES';
     // Known Canary islands are individual destinations; do not imply coverage of the whole archipelago.
     if (id === 'ES-CANARIES-UNSPECIFIED') return 'ES-CANARIES';
-    if (id === 'PT-MADEIRA' || ISLANDS[id]?.region === 'PT-MADEIRA') return 'PT-MADEIRA';
+    if (id === 'PT-MADEIRA') return 'PT-MADEIRA';
     return id;
   }
 
@@ -262,10 +264,11 @@
       let area = grouped.get(id);
       if (!area) {
         const region = geometry.regions.find(item => item.id === id);
-        const country = countryOf(row);
+        const country = id === 'CY-NORTH' ? 'North Cyprus' : countryOf(row);
         const fallback = id.endsWith('-UNSPECIFIED') ? (row.region || row.city || row.country) : undefined;
         area = {
           id, country,
+          island: Boolean(ISLANDS[islandId] || archipelago || id === 'IT-SICILY' || id === 'IT-SARDINIA' || id.endsWith('-UNSPECIFIED')),
           pl: archipelago?.pl || ISLANDS[islandId]?.pl || region?.pl || fallback ||
             (id === 'GR-MAINLAND' ? 'Grecja kontynentalna' : id === 'TZ-MAINLAND' ? 'Tanzania kontynentalna' : undefined),
           en: archipelago?.en || ISLANDS[islandId]?.en || region?.en || fallback ||
@@ -377,25 +380,68 @@
     container.append(element('span', 'r24-area-label', name));
   }
 
+  function makeCountries(source) {
+    const grouped = new Map();
+    for (const area of source) {
+      let country = grouped.get(area.country);
+      if (!country) {
+        country = {
+          id: area.country === 'North Cyprus' ? 'CY-NORTH' : 'COUNTRY-' + key(area.country),
+          country: area.country,
+          pl: area.country === 'North Cyprus' ? 'Cypr Północny' : undefined,
+          en: area.country === 'North Cyprus' ? 'Northern Cyprus' : undefined,
+          areas: [], islands: [], mainland: []
+        };
+        grouped.set(area.country, country);
+      }
+      country.areas.push(area);
+      if (area.island) country.islands.push(area);
+      else country.mainland.push(...area.locations);
+    }
+    return [...grouped.values()];
+  }
+
+  function resetPanelScroll() {
+    const panel = document.getElementById('countryLocations');
+    const scroll = panel?.closest('.world-locations-panel');
+    if (scroll) scroll.scrollTop = 0;
+  }
+
   function showInitialList() {
+    selectedCountry = null;
     selectedArea = null;
-    visibleLimit = 4;
     zoom = 1;
     pan = [0, 0];
     modal.classList.remove('r24-area-selected');
     renderPanel();
+    resetPanelScroll();
     draw();
+  }
+
+  function chooseCountry(countryName) {
+    const country = makeCountries(areas).find(item => item.country === countryName);
+    if (!country) return;
+    selectedCountry = country;
+    selectedArea = null;
+    zoom = 1;
+    pan = [0, 0];
+    modal.classList.add('r24-area-selected');
+    renderPanel();
+    resetPanelScroll();
+    draw();
+    document.querySelector('#countryLocations .r24-map-back')?.focus({ preventScroll: true });
   }
 
   function chooseArea(id) {
     const area = areas.find(item => item.id === id);
     if (!area) return;
+    if (selectedCountry?.country !== area.country || !area.island) return chooseCountry(area.country);
     selectedArea = area;
-    visibleLimit = 4;
     zoom = 1;
     pan = [0, 0];
     modal.classList.add('r24-area-selected');
     renderPanel();
+    resetPanelScroll();
     draw();
     document.querySelector('#countryLocations .r24-map-back')?.focus({ preventScroll: true });
   }
@@ -420,59 +466,83 @@
     }
   }
 
-  function renderPanel() {
-    const panel = document.getElementById('countryLocations');
-    const title = document.getElementById('countryLocationsTitle');
-    if (!panel || !title) return;
-    // Do not put partner-entered names in data-pl/data-en: setLang uses innerHTML.
-    title.removeAttribute('data-pl');
-    title.removeAttribute('data-en');
-    panel.replaceChildren();
-    if (!selectedArea) {
-      title.textContent = text('Wybierz kierunek', 'Choose a destination');
-      panel.append(element('p', 'r24-map-hint', areas.length
-        ? text('Kliknij zielony obszar na mapie lub wybierz kierunek z listy.', 'Click a green area on the map or choose a destination below.')
-        : text('Brak aktywnych miejsc odbioru.', 'No active pick-up locations.')));
-      const chooser = element('div', 'r24-area-chooser');
-      [...areas].sort((a, b) => label(a).localeCompare(label(b), lang())).forEach(area => {
-        const item = button('r24-area-choice', undefined, () => chooseArea(area.id));
-        appendAreaName(item, area, true);
-        item.dataset.area = area.id;
-        chooser.append(item);
-      });
-      panel.append(chooser);
-      return;
-    }
-    title.replaceChildren();
-    appendAreaName(title, selectedArea);
-    panel.append(button('r24-map-back', text('← Wszystkie kierunki', '← All destinations'), showInitialList));
-    const count = element('div', 'r24-area-count');
-    count.append(element('strong', '', selectedArea.locations.length), element('span', '', countText(selectedArea.locations.length)));
-    panel.append(count);
-    const list = element('div', 'r24-map-location-list');
-    // Displayed (translated) names, sorted in the interface language; the stored location_name stays the booking key.
+  function appendLocationList(panel, locations) {
     const shown = row => String(window.Ride24LocationNames?.displayName?.(row, lang()) || row.location_name || '');
-    const rows = [...selectedArea.locations].sort((a, b) => shown(a).localeCompare(shown(b), lang()));
-    rows.slice(0, visibleLimit).forEach(row => {
+    const rows = [...locations].sort((a, b) => shown(a).localeCompare(shown(b), lang()));
+    const list = element('div', 'r24-map-location-list');
+    rows.forEach(row => {
       const item = button('country-location-item r24-map-location', undefined, () => selectLocation(row));
       item.append(element('span', 'country-location-name', shown(row)));
       item.append(element('span', 'country-location-type', window.getRide24LocationType(row, lang())));
       list.append(item);
     });
     panel.append(list);
-    if (rows.length > visibleLimit) {
-      const more = button('r24-map-more', text('Pokaż pozostałe', 'Show remaining') + ' (' + (rows.length - visibleLimit) + ')', () => {
-        visibleLimit = rows.length;
-        renderPanel();
+  }
+
+  function appendSectionHeading(panel, pl, en) {
+    const heading = element('h3', 'r24-map-hint', text(pl, en));
+    heading.style.cssText = 'font-weight:700;margin:14px 0 8px;color:#193b68';
+    panel.append(heading);
+  }
+
+  function renderPanel() {
+    const panel = document.getElementById('countryLocations');
+    const title = document.getElementById('countryLocationsTitle');
+    if (!panel || !title) return;
+    title.removeAttribute('data-pl');
+    title.removeAttribute('data-en');
+    panel.replaceChildren();
+    if (!selectedCountry) {
+      title.textContent = text('Wybierz państwo', 'Choose a country');
+      panel.append(element('p', 'r24-map-hint', areas.length
+        ? text('Kliknij zielony obszar na mapie lub wybierz państwo z listy.', 'Click a green area on the map or choose a country below.')
+        : text('Brak aktywnych miejsc odbioru.', 'No active pick-up locations.')));
+      const chooser = element('div', 'r24-area-chooser');
+      makeCountries(areas).sort((a, b) => label(a).localeCompare(label(b), lang())).forEach(country => {
+        const item = button('r24-area-choice', undefined, () => chooseCountry(country.country));
+        appendAreaName(item, country);
+        chooser.append(item);
       });
-      panel.append(more);
+      panel.append(chooser);
+      return;
+    }
+
+    title.replaceChildren();
+    appendAreaName(title, selectedArea || selectedCountry);
+    if (selectedArea) {
+      panel.append(button('r24-map-back', '← ' + label(selectedCountry), () => chooseCountry(selectedCountry.country)));
+      appendLocationList(panel, selectedArea.locations);
+      return;
+    }
+
+    panel.append(button('r24-map-back', text('← Wszystkie państwa', '← All countries'), showInitialList));
+    if (selectedCountry.islands.length) {
+      appendSectionHeading(panel, 'Wyspy', 'Islands');
+      const chooser = element('div', 'r24-area-chooser');
+      [...selectedCountry.islands].sort((a,b) => label(a).localeCompare(label(b), lang())).forEach(area => {
+        const item = button('r24-area-choice', undefined, () => chooseArea(area.id));
+        appendAreaName(item, area);
+        chooser.append(item);
+      });
+      panel.append(chooser);
+    }
+    if (selectedCountry.mainland.length) {
+      appendSectionHeading(panel,
+        selectedCountry.islands.length ? 'Lokalizacje kontynentalne' : 'Lokalizacje',
+        selectedCountry.islands.length ? 'Mainland locations' : 'Locations');
+      appendLocationList(panel, selectedCountry.mainland);
     }
   }
 
   function viewBounds() {
     const d3 = window.d3;
     if (selectedArea?.feature) return d3.geoBounds(selectedArea.feature);
-    const features = areas.map(area => area.feature).filter(Boolean);
+    if (selectedArea && ISLANDS[selectedArea.id]?.box) {
+      const [x1,y1,x2,y2] = ISLANDS[selectedArea.id].box;
+      return [[x1,y1],[x2,y2]];
+    }
+    const features = (selectedCountry?.areas || areas).map(area => area.feature).filter(Boolean);
+    if (selectedCountry && features.length) return d3.geoBounds({type:'FeatureCollection', features});
     if (!features.length) return [[-33, 27], [40, 54]];
     let bounds = d3.geoBounds({ type: 'FeatureCollection', features });
     // Atlantic/Europe overview leaves enough context around islands and countries.
@@ -673,7 +743,7 @@
       const [data, , result] = await Promise.all([
         loadAssets(),
         window.Ride24LocationNames?.loadDictionary?.(db).catch(() => {}),
-        db.from('partner_locations').select('id,country,region,city,location_name,type').eq('active', true)
+        db.from('partner_locations').select('id,country,region,city,location_name,display_name,type').eq('active', true)
       ]);
       if (id !== requestId) return;
       if (result.error) throw result.error;
