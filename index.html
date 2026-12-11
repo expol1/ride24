@@ -3907,7 +3907,8 @@ body .world-explorer.world-explorer-mobile::before {
 }
 #ride24-android.r24p7 .r24p7-pl,
 #ride24-android.r24p7 .r24p7-en { position:absolute; inset:0; }
-#ride24-android.r24p7 .r24p7-pl img {
+#ride24-android.r24p7 .r24p7-pl img,
+#ride24-android.r24p7 .r24p7-en img {
   display:block;
   width:100%; height:100%;
   object-fit:cover;
@@ -3919,119 +3920,6 @@ html[lang="en"] #ride24-android.r24p7 .r24p7-pl { display:none; }
 html[lang="en"] #ride24-android.r24p7 .r24p7-en { display:block; }
 html[lang="pl"] #ride24-android.r24p7 .r24p7-pl { display:block; }
 html[lang="pl"] #ride24-android.r24p7 .r24p7-en { display:none; }
-
-/* EN - lekka rekonstrukcja tego samego ekranu aplikacji */
-#ride24-android.r24p7 .r24p7-enapp {
-  position:relative;
-  width:100%; height:100%;
-  padding:14% 5.5% 5%;
-  color:#fff;
-  font-family:Arial,Helvetica,sans-serif;
-  background:
-    radial-gradient(circle at 88% 24%,rgba(66,173,72,.28),transparent 25%),
-    radial-gradient(circle at 14% 70%,rgba(20,87,184,.32),transparent 31%),
-    linear-gradient(145deg,#031b4c 0%,#07346c 48%,#064b4a 100%);
-}
-#ride24-android.r24p7 .r24p7-enbrand {
-  color:#93eb00;
-  font-weight:950;
-  font-size:10px;
-  margin-bottom:10px;
-}
-#ride24-android.r24p7 .r24p7-enbrand small {
-  display:block; color:#fff; font-size:5px; letter-spacing:.08em;
-}
-#ride24-android.r24p7 .r24p7-enapp h4 {
-  margin:0;
-  font-size:19px;
-  line-height:1;
-  font-weight:950;
-}
-#ride24-android.r24p7 .r24p7-ensub {
-  margin:4px 0 15px;
-  color:rgba(255,255,255,.86);
-  font-size:7px;
-}
-#ride24-android.r24p7 .r24p7-enlabel {
-  margin:0 0 5px;
-  color:#9bec00;
-  font-size:7px;
-  font-weight:950;
-}
-#ride24-android.r24p7 .r24p7-enfield {
-  min-height:38px;
-  display:flex;
-  align-items:center;
-  gap:8px;
-  padding:0 10px;
-  border:1px solid rgba(255,255,255,.25);
-  border-radius:16px;
-  background:rgba(255,255,255,.06);
-  font-size:8px;
-}
-#ride24-android.r24p7 .r24p7-entoggle {
-  display:flex; align-items:center; gap:7px;
-  margin:10px 0 13px;
-  font-size:7px; font-weight:700;
-}
-#ride24-android.r24p7 .r24p7-entoggle i {
-  position:relative;
-  width:30px; height:16px;
-  border-radius:99px;
-  background:rgba(255,255,255,.28);
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.26);
-}
-#ride24-android.r24p7 .r24p7-entoggle i::before {
-  content:"";
-  position:absolute;
-  top:3px; left:3px;
-  width:10px; height:10px;
-  border-radius:50%; background:#fff;
-}
-#ride24-android.r24p7 .r24p7-endates {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:7px;
-}
-#ride24-android.r24p7 .r24p7-endate {
-  min-height:53px;
-  padding:9px 8px;
-  border:1px solid rgba(255,255,255,.22);
-  border-radius:13px;
-  background:rgba(255,255,255,.055);
-}
-#ride24-android.r24p7 .r24p7-endate span { display:block; font-size:6px; color:rgba(255,255,255,.78); }
-#ride24-android.r24p7 .r24p7-endate strong { display:block; margin-top:4px; font-size:10px; }
-#ride24-android.r24p7 .r24p7-endays { margin:10px 0 8px; font-size:8px; }
-#ride24-android.r24p7 .r24p7-ensearch {
-  display:grid; place-items:center;
-  min-height:40px;
-  border-radius:13px;
-  background:#93eb00;
-  color:#071d41;
-  font-size:9px; font-weight:950;
-}
-#ride24-android.r24p7 .r24p7-ennav {
-  position:absolute;
-  left:4%; right:4%; bottom:2.5%;
-  display:grid; grid-template-columns:repeat(3,1fr);
-  align-items:center;
-  min-height:45px;
-  border:1px solid rgba(255,255,255,.22);
-  border-radius:18px;
-  background:rgba(2,27,66,.84);
-}
-#ride24-android.r24p7 .r24p7-ennav span {
-  display:grid; place-items:center;
-  font-size:6px; font-weight:700; color:#fff;
-}
-#ride24-android.r24p7 .r24p7-ennav span:first-child {
-  min-height:35px;
-  margin:4px;
-  border-radius:12px;
-  background:#93eb00;
-  color:#071d41;
-}
 
 /* LADNIEJSZY ROBOT ANDROID - 100% CSS, bez dodatkowego pliku PNG. */
 #ride24-android.r24p7 .r24p7-droid {
@@ -4271,24 +4159,7 @@ html[lang="pl"] #ride24-android.r24p7 .r24p7-en { display:none; }
           </div>
 
           <div class="r24p7-en">
-            <div class="r24p7-enapp">
-              <div class="r24p7-enbrand">RIDE 24<small>CLIENT APP</small></div>
-              <h4>Find a car</h4>
-              <div class="r24p7-ensub">Choose location and dates.</div>
-              <div class="r24p7-enlabel">LOCATION</div>
-              <div class="r24p7-enfield">● <span>Pickup location</span></div>
-              <div class="r24p7-entoggle"><i></i><span>Different return location</span></div>
-              <div class="r24p7-enlabel">DATES</div>
-              <div class="r24p7-endates">
-                <div class="r24p7-endate"><span>Pickup</span><strong>Sep 07</strong></div>
-                <div class="r24p7-endate"><span>Time</span><strong>10:00</strong></div>
-                <div class="r24p7-endate"><span>Return</span><strong>Sep 12</strong></div>
-                <div class="r24p7-endate"><span>Time</span><strong>10:00</strong></div>
-              </div>
-              <div class="r24p7-endays">◷ &nbsp; 5 days</div>
-              <div class="r24p7-ensearch">⌕ &nbsp; Search car</div>
-              <div class="r24p7-ennav"><span>⌕<br>Search</span><span>▣<br>Bookings</span><span>●<br>Account</span></div>
-            </div>
+            <img src="assets/app-promo/client-app-en-20261211.webp" alt="" loading="lazy" decoding="async">
           </div>
         </div>
       </div>
