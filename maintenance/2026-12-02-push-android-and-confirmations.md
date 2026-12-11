@@ -126,3 +126,39 @@ the repository was not inspectable. Recommended retirement (owner approval):
 2. Replace it with a stub that returns 410 and logs `dynamic-handler called` (no FCM), keep 14 days,
    watch logs.
 3. If nothing called it, delete the function. Rollback = redeploy the saved source.
+
+## 9. DEPLOYED 2026-12-03 (owner approval)
+
+| Step | Result |
+|---|---|
+| PR #220 | CI green on `d67b177` (test, Deno check, Cloudflare Pages); merged `e3c4dee` |
+| Migration dry run | compiled on the real production schema inside a rolled-back transaction |
+| `partner-push` | **v22** (ezbr `fbaaf738...`), `verify_jwt=false`, files from `e3c4dee` |
+| `client-push` | **v27** (ezbr `3d29500a...`), `verify_jwt=false`, files from `e3c4dee` |
+| Smoke dry_run | cancelled/rejected -> would_send 1, TTL 43200, PL titles, deep-link keys; historical payment_required -> `STALE_STATUS`; historical confirmed -> `BOOKING_NOT_CONFIRMED`; partner status types -> `TYPE_DISABLED`; new_booking (old) -> `STALE_STATUS`; wrong secret -> 401 (both); ledger 0 rows |
+| Migration `booking_confirmed_all_partners` | applied as version `20261203081054` (repo file `20261202200000_...`); triggers on `vouchers`: FAST + new one; anon/authenticated cannot execute |
+| Migration `push_test_harness` | applied (repo file `20261203090000_push_test_harness.sql`) |
+| New secrets | **not set** -> behaviour = v21/v26 for every real partner and client |
+
+### Test accounts and isolation
+- Test partner = existing owner test partner account (local, id `897a5337-…`), test client = existing owner test
+  client account (id `53332e03-…`); both pre-existing, no new accounts created.
+- Isolation: the test partner's 2 car classes set `active=false` (2026-12-03) -> not in search, `create-booking-request`
+  refuses them; the partner account itself stays active (the partner app requires it).
+  Rollback: `update car_classes set active=true where id in ('f7c20bf4-8cf7-4042-bb34-7b0357762f80','2c0bbf34-9c00-415b-89a9-585f53ba651d');`
+- Harness: `ride24_push_test_new()`, `ride24_push_test_step(id, step)` with steps
+  `accept | reject | cancel | payment_expired | expire | pay | voucher`, `ride24_push_test_cleanup()`;
+  only for `R24-SBX-PT-*` bookings of the configured test pair; e-mails queued by triggers are set to `skipped`
+  in the same transaction; service_role / SQL editor only.
+- Production end-to-end check (no FCM sent, secrets unset): 4 test bookings -> 11 notifications through
+  triggers -> pg_net -> v22/v27 -> ledger: client 4 types (`SANDBOX`, confirmed `CONFIRMED_SCOPE`), partner
+  new_booking `SANDBOX`, paid/cancelled/payment_expired `TYPE_DISABLED`; 0 sent; all 5 e-mails `skipped`;
+  cleanup removed everything (0 bookings, 0 ledger rows, 0 queued e-mails).
+
+### To enable the real phone test (owner, Supabase Dashboard -> Edge Functions -> Secrets)
+```
+PUSH_TEST_ALLOWLIST=partner:897a5337-3584-4f10-9f55-47c4bc08cb85,client:53332e03-2db5-4895-b75d-48c17339824f
+PARTNER_PUSH_STATUS_TEST_PARTNERS=897a5337-3584-4f10-9f55-47c4bc08cb85
+CLIENT_CONFIRMED_SCOPE=897a5337-3584-4f10-9f55-47c4bc08cb85
+```
+These affect only the test partner/client pair. Remove them after the test.
