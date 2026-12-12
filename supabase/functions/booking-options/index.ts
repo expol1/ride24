@@ -149,14 +149,15 @@ serve(async(req: Request)=>{
         'Nie można potwierdzić konfiguracji dodatków. Spróbuj ponownie.',
         'Cannot verify the extras configuration. Please try again.',503);
       const settings=configuration?.api_settings||{};
-      const certified=pilot || settings.arvent_extras_pricing_certified===true;
+      const publicDriver=settings.arvent_public_additional_driver_enabled===true;
+      const certified=pilot || publicDriver || settings.arvent_extras_pricing_certified===true;
       if(body.additional_driver_id)
         throw new BookingOptionsError('ARVENT_ADDITIONAL_DRIVER_IDENTITY_NOT_REQUIRED',
           'W Arvent wybierz płatny dodatek „Dodatkowy kierowca” bez podawania danych tej osoby.',
           'For Arvent select the paid Additional driver option; personal details are not collected online.',400);
       const typeMap=settings.arvent_extra_billing_types && typeof settings.arvent_extra_billing_types==='object'
          && !Array.isArray(settings.arvent_extra_billing_types) ? settings.arvent_extra_billing_types : {};
-      const driverCode=pilot ? 'Mn41' : settings.arvent_additional_driver_certified===true
+      const driverCode=pilot || publicDriver ? 'Mn41' : settings.arvent_additional_driver_certified===true
         ? settings.arvent_additional_driver_code : null;
       const effectiveItems=arventPricedExtrasCatalog(offerExtras.items,typeMap,certified,driverCode);
       const selected=body.extras||[];
