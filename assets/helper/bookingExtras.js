@@ -150,9 +150,16 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         // Older no-extras quotes expose the public rental price as total.
         const publicRentalCents = cents(a.rental_public_total ?? (!extras.length ? a.total : NaN));
         if (!Number.isFinite(publicRentalCents)) throw Error('ARVENT_PUBLIC_PRICE_REQUIRED');
+        // New backend provides the exact supplier fee already included in the
+        // public rental total. Split for display only; never add it twice.
+        const oneWayCents = a.one_way_fee == null ? 0 : cents(a.one_way_fee);
+        if (!Number.isSafeInteger(oneWayCents) || oneWayCents < 0 || oneWayCents > publicRentalCents)
+            throw Error('ARVENT_ONE_WAY_PRICE_INVALID');
+        const carRentalCents = publicRentalCents - oneWayCents;
         for (const panel of [box, hasOtherExtras ? total : null].filter(Boolean)) {
             panel.append(node('h4', label('Podsumowanie ceny', 'Price summary')));
-            row(panel, label('Wynajem samochodu', 'Car rental'), money(publicRentalCents, a.currency));
+            row(panel, label('Wynajem samochodu', 'Car rental'), money(carRentalCents, a.currency));
+            if (oneWayCents > 0) row(panel, label('Zwrot w innym miejscu', 'One-way fee'), money(oneWayCents, a.currency));
             for (const fee of (a.mandatory_fees || []))
                 row(panel, label('Opłata obowiązkowa', 'Mandatory fee'), money(cents(fee.amount), a.currency));
             for (const extra of extras) {
