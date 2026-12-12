@@ -7,7 +7,7 @@ import {
  ARVENT_ORIGIN, ARVENT_PATHS, arventDate, arventQuery, supplierData,
  arventLocationRows, arventGroupRows, arventOfferRows, arventCatalogRows, arventOfferExtrasRows, arventAssertVehicleOnlyExtrasSafe,
  arventOneWayFee, arventTermsKey, arventInsuranceIncluded, arventOfferMatchesTerms, arventReservationStatus, arventSavePayload, arventSavedRouteMatches,
- arventLeadTimeAllowed, arventPilotRoute, arventPilotAccess,
+ arventLeadTimeAllowed, arventPilotRoute, arventPilotAccess, arventPublicOneWayEnabled,
 } from "./arvent-kolaycar-contract.mjs";
 
 type SearchInput={
@@ -125,7 +125,7 @@ export async function arventSearch(c:PartnerApiCredentials,input:SearchInput,aut
  // before anything is sent to Arvent.
  if(rentalDuration(input.pickup_date,input.return_date,input.pickup_time||"",input.return_time||"").fullDays<3 ||
     !arventLeadTimeAllowed(input.pickup_date,input.pickup_time) ||
-    (input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true" && !(authorizedPilot===true && arventPilotRoute(input))))return [];
+    (input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true" && !(authorizedPilot===true && arventPilotRoute(input)) && !await arventPublicOneWayEnabled(serviceClient(),c.partner_id)))return [];
  const response=await request(c,searchPath(input));
  return arventOfferRows(response,{...input,currency:"EUR"}) as ApiVehicleGroup[];
 }
@@ -329,7 +329,7 @@ function allowSupplierMutation():void {
   throw Error("PARTNER_API_ERROR:ARVENT_WRITES_NOT_CERTIFIED");
 }
 async function prepareReservation(c:PartnerApiCredentials,input:BookingInput){
- if(input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true"){
+ if(input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true" && !await arventPublicOneWayEnabled(serviceClient(),c.partner_id)){
   // A paid workflow may not inherit a browser-controlled override. Re-check
   // the actual booking owner and server-created pilot quote on every write.
   if(!arventPilotRoute(input))throw Error("PARTNER_API_ERROR:ARVENT_ONE_WAY_PAYMENT_UNVERIFIED");
