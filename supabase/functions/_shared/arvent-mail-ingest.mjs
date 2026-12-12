@@ -100,7 +100,7 @@ export async function processArventMail(deps, { source, mailboxMessageId, receiv
     const supplierStatus = live?.supplier_status_type;
     if (supplierStatus === 3 || supplierStatus === 6) return reject(["SUPPLIER_STATUS_" + supplierStatus], { booking_id: booking.id });
     if (!(supplierStatus === 0 || supplierStatus === 1) || live.booking_reference !== workflow.provider_reference
-      || live.terms_verified !== true || live.extras_verified !== true
+      || ((live.terms_verified !== true || live.extras_verified !== true) && live.document_verification_ready !== true)
       || (supplierStatus === 0 && live.status !== "pending") || (supplierStatus === 1 && live.status !== "confirmed"))
       return reject(["SUPPLIER_READBACK_NOT_CONFIRMABLE"], { booking_id: booking.id });
 
@@ -111,7 +111,11 @@ export async function processArventMail(deps, { source, mailboxMessageId, receiv
     if (!paid.ok) return reject(["STRIPE_" + paid.reason], { booking_id: booking.id });
 
     const now = new Date().toISOString();
+    // These flags describe combined authenticated PDF + live evidence,
+    // after verifyArventCertificate and Stripe verification have succeeded.
     const providerResponse = { ...live, status: "confirmed", needs_manual_review: false,
+      live_terms_verified: live.terms_verified === true, live_extras_verified: live.extras_verified === true,
+      terms_verified: true, extras_verified: true,
       email_confirmation: { source: "supplier_email_pdf", message_id: messageId, pdf_sha256: primary.sha,
         sender: sender.from, dkim_verified: sender.dkim_verified, delivered_at: new Date(receivedAtMs).toISOString(),
         document_reference: doc.reservation_number, supplier_status_type: supplierStatus, at: now } };
