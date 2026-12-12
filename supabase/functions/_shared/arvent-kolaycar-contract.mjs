@@ -395,3 +395,36 @@ export const ARVENT_MIN_LEAD_MESSAGE=Object.freeze({
  pl:"Rezerwacje Arvent są dostępne najpóźniej 47 godzin przed planowanym odbiorem samochodu. Przy pilnym odbiorze zapytaj Ride24 o dostępność. Rezerwacja wymaga potwierdzenia wypożyczalni.",
  en:"Arvent reservations are available no later than 47 hours before the planned pickup. For urgent pickup, ask Ride24 about availability. The rental company must confirm your request.",
 });
+
+// Temporary live certification pilot. Public flags stay untouched.
+// The single owner is the client of the previously completed test booking.
+// The server checks that historical booking, never an identity from request JSON.
+export function arventPilotRoute(input) {
+ return String(input?.pickup_location_id)==="7" && String(input?.dropoff_location_id)==="12"
+  && input?.pickup_date==="2027-03-10" && input?.return_date==="2027-03-14"
+  && /^12:00(?::00)?$/.test(String(input?.pickup_time)) && /^12:00(?::00)?$/.test(String(input?.return_time));
+}
+export function arventPilotQuoteRoute(q, pickupTime, returnTime) {
+ return {pickup_location_id:q?.pickup_location_external_id,dropoff_location_id:q?.dropoff_location_external_id,
+  pickup_date:q?.start_date,return_date:q?.end_date,pickup_time:pickupTime,return_time:returnTime};
+}
+export async function arventPilotAccess(admin, userId, input, now=Date.now()) {
+ if(!arventPilotRoute(input) || typeof userId!=="string" || !/^[0-9a-f-]{36}$/i.test(userId)
+    || !Number.isFinite(now) || now>=Date.parse("2026-12-15T00:00:00Z")) return false;
+ try {
+  const {data:partner,error}=await admin.from("partners").select("active,api_enabled,api_provider,api_settings")
+   .eq("id","bf29a373-c464-4cec-87a7-c3218ea1ea51").maybeSingle();
+  if(error || partner?.active!==true || partner?.api_enabled!==true || partner?.api_provider!==ARVENT_PROVIDER
+    || partner?.api_settings?.arvent_pilot_enabled!==true || partner?.api_settings?.arvent_certified!==true) return false;
+  const {data:prior,error:priorError}=await admin.from("bookings").select("id")
+   .eq("partner_id","bf29a373-c464-4cec-87a7-c3218ea1ea51").eq("reservation_code","R24-C6A7DA")
+   .eq("client_id",userId).eq("status","cancelled").eq("refund_status","completed").maybeSingle();
+  return !priorError && !!prior?.id;
+ } catch { return false; }
+}
+export async function arventPilotVerifiedUser(admin, req) {
+ const h=req.headers.get("Authorization")||"";
+ if(!h.startsWith("Bearer ") || !h.slice(7).trim()) return null;
+ try { const {data,error}=await admin.auth.getUser(h.slice(7).trim());
+  return error ? null : data?.user?.id??null; } catch {return null;}
+}
