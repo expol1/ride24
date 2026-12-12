@@ -102,6 +102,16 @@ serve(async(req: Request)=>{
           throw new BookingOptionsError('QUOTE_EXPIRED','Oferta testowa niedostępna.','Certification offer unavailable.',409);
       }
       const rental=Number(q.partner_net_total), fee=Number(q.commission_total), total=Number(q.final_total);
+      // The supplier total already includes the one-way fee. Expose a
+      // verified display breakdown only; never change Stripe or partner totals.
+      const differentLocation=String(q.pickup_location_external_id)!==String(q.dropoff_location_external_id);
+      const rawOneWay=q.raw_response?.provider_quote_data?.one_way_fee;
+      const oneWayCents=typeof rawOneWay==='number'?Math.round(rawOneWay*100):0;
+      if((differentLocation && (typeof rawOneWay!=='number'||!Number.isFinite(rawOneWay)||oneWayCents<=0
+          ||Math.abs(rawOneWay*100-oneWayCents)>1e-6||oneWayCents>Math.round(rental*100)))
+        ||(!differentLocation && rawOneWay!=null && rawOneWay!==0))
+        throw new BookingOptionsError('QUOTE_EXPIRED','Nie można potwierdzić opłaty za zwrot w innym miejscu. Wyszukaj ponownie.',
+          'Cannot verify the one-way fee. Search again.',409);
       if(![rental,fee,total].every(v=>Number.isFinite(v)&&v>=0)||total<=0||Math.abs(rental+fee-total)>0.05)
         throw new BookingOptionsError('QUOTE_EXPIRED','Nie można potwierdzić ceny. Wyszukaj ponownie.','The price cannot be confirmed. Please search again.',409);
       const {data:loyalty,error:le}=await admin.rpc('calculate_loyalty_discount',{p_user_id:user.id});
@@ -239,7 +249,7 @@ serve(async(req: Request)=>{
         // plus the already embedded reservation fee), not the supplier net.
         // It is a presentation field; supplier payable EUR and Stripe PLN
         // are still split according to the verified server quote.
-        rental_total:rental, rental_public_total:total, mandatory_fees:[],
+        rental_total:rental, rental_public_total:total, one_way_fee:oneWayCents/100, mandatory_fees:[],
         extras:extraQuote.items,extra_catalog:extraCatalog,
         offer_extras:{...offerExtras,items:readyItems},
         total:needsPriceSnapshot?snapshot.gross_cents/100:total,
