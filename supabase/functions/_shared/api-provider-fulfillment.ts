@@ -1,7 +1,7 @@
 import { aggregatorAvailability, aggregatorQuoteOptions, aggregatorBook, aggregatorStatus } from './renteon-aggregator.ts';
 import { arventSearch, arventCreateBooking, arventBookingStatus, arventCancelBooking } from './arvent-kolaycar.ts';
 import { arventLicenseEligible } from './arvent-driver-eligibility.mjs';
-import { arventLeadTimeAllowed, arventPilotAccess, arventPilotQuoteRoute } from './arvent-kolaycar-contract.mjs';
+import { arventLeadTimeAllowed, arventPilotAccess, arventPilotQuoteRoute, arventPublicOneWayEnabled } from './arvent-kolaycar-contract.mjs';
 import { selectedServices, serviceCents } from './provider-services.mjs';
 import { DefiniteApiFailure } from './api-payment-flow.mjs';
 import { caravelPaidFulfillmentApproved, revalidatePaidCaravel, createPaidCaravel, readPaidCaravelStatus } from './caravel-paid-fulfillment.ts';
@@ -185,7 +185,7 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
      ||supplierSelections[0]?.code!=='Mn41'||supplierSelections[0]?.quantity!==1||extrasCents<=0)
     fail('ARVENT_PILOT_NOT_AUTHORIZED');
  }
- const driverCode=pilot?'Mn41':booking.partners.api_settings?.arvent_additional_driver_certified===true
+ const driverCode=pilot || booking.partners.api_settings?.arvent_public_additional_driver_enabled===true ? 'Mn41' : booking.partners.api_settings?.arvent_additional_driver_certified===true
    ?booking.partners.api_settings.arvent_additional_driver_code:null;
  const extraDriver=!!driverCode && driverCode!=='2' && selectedCodes.has(driverCode);
  if(supplierSelections.some((x:any)=>x.code==='2' && !(x.required && x.total_cents===0)) || (accepted?.driver_code && accepted.driver_code!==driverCode))
@@ -246,7 +246,10 @@ async function revalidatePaidArvent(credentials:any,booking:any,quote:any) {
    &&/^[0-9]+$/.test(String(offer.provider_quote_data?.vehicle_id||'')));
  if(!match)fail(live.some((offer:any)=>offer.external_id===sipp)
      ?'PROVIDER_PRICE_OR_TERMS_CHANGED':'PROVIDER_UNAVAILABLE');
- if(pickup!==dropoff && Deno.env.get('ARVENT_ONE_WAY_CERTIFIED')!=='true' && !pilot)fail('ARVENT_ONE_WAY_PAYMENT_UNVERIFIED');
+ if(pickup!==dropoff && Deno.env.get('ARVENT_ONE_WAY_CERTIFIED')!=='true' && !pilot){
+  const {serviceClient}=await import('./ride24-security.ts');
+  if(!await arventPublicOneWayEnabled(serviceClient(),booking.partner_id))fail('ARVENT_ONE_WAY_PAYMENT_UNVERIFIED');
+ }
  // Supplier requires the actual length of licence tenure. Validate
  // a first-issued date self-declared by the selected main driver; never
  // infer tenure from age and never allow a missing/future issue date.
