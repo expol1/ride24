@@ -43,7 +43,21 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
    recover:async(_id:string,w:any)=>{
      // Renteon has not yet documented a unique OrderReference lookup guarantee.
      // Never interpret an empty search or an absent reference as permission to retry.
-     if(w.last_error==='ARVENT_RECONCILIATION_REQUIRED')return null;
+     if(w.last_error==='ARVENT_RECONCILIATION_REQUIRED'){
+       // A known supplier reference can be rechecked without another POST.
+       // Do not infer acceptance from the reference alone or refund on uncertainty.
+       if(w.prepared_quote?.provider!=='arvent_kolaycar'||w.prepared_quote.ride24_booking_id!==id||!w.provider_reference)return null;
+       await load();
+       const checked:any=await readPaidProviderStatus(credentials,w.provider_reference,w.prepared_quote);
+       const exact=checked?.booking_reference===w.provider_reference;
+       await one(admin.from('api_booking_workflows').update({provider_response:sanitizePartnerPayload({
+         reconciliation_readback:true,reference_matches:exact,
+         supplier_status_type:checked?.supplier_status_type,terms_verified:checked?.terms_verified,
+         extras_verified:checked?.extras_verified,agency_reference_verified:checked?.agency_reference_verified,
+         needs_manual_review:checked?.needs_manual_review,provider_payload:checked?.provider_payload
+       })}).eq('booking_id',id).eq('state','unknown').eq('last_error','ARVENT_RECONCILIATION_REQUIRED').select('booking_id'));
+       return exact && checked?.needs_manual_review===false && ['pending','confirmed'].includes(checked.status) ? checked : null;
+     }
      if(!w.provider_reference){
        const rczRef=w.prepared_quote?.request?.partnerReference;
        if(['rentacarzone_test','rentacarzone_live'].includes(w.prepared_quote?.provider) && w.prepared_quote.ride24_booking_id===id
@@ -125,12 +139,12 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
  const result=await advanceApiPayment(deps,id);
  const w=await get();
  if(w?.state==='provider_pending')await one(admin.from('bookings').update({api_status:'payment_provider_pending',api_booking_reference:w.provider_reference,
-   ...(w.prepared_quote?.provider==='kayfleet'&&w.last_error==='KAYFLEET_RECONCILIATION_REQUIRED'?{manual_review:false}:{}),
+   ...((w.prepared_quote?.provider==='kayfleet'&&w.last_error==='KAYFLEET_RECONCILIATION_REQUIRED')||(w.prepared_quote?.provider==='arvent_kolaycar'&&w.last_error==='ARVENT_RECONCILIATION_REQUIRED'&&w.provider_response?.needs_manual_review===false)?{manual_review:false}:{}),
    // Shown to the client as the supplier decision deadline (Arvent only).
    // Arvent: dedicated, client-readable 24h deadline. NOT partner_response_deadline,
    // which auto_expire_bookings() uses to expire unpaid local-partner requests.
    ...(apiSupplierApprovalDeadline(w)!==null?{supplier_confirmation_deadline:new Date(apiSupplierApprovalDeadline(w)!).toISOString()}:{})}).eq('id',id).eq('status','pending').select('id'));
- if(w?.prepared_quote?.provider==='kayfleet'&&w.last_error==='KAYFLEET_RECONCILIATION_REQUIRED'&&['provider_pending','confirmed'].includes(w.state)) {
+ if(((w?.prepared_quote?.provider==='kayfleet'&&w.last_error==='KAYFLEET_RECONCILIATION_REQUIRED')||(w?.prepared_quote?.provider==='arvent_kolaycar'&&w.last_error==='ARVENT_RECONCILIATION_REQUIRED'&&w.provider_response?.needs_manual_review===false))&&['provider_pending','confirmed'].includes(w.state)) {
    await one(admin.from('booking_review_queue').update({resolved:true}).eq('booking_id',id).eq('provider_key','api_payment').eq('provider_status','payment_unknown').eq('resolved',false).select('id'));
  }
  if(w?.state==='unknown') {
