@@ -14,7 +14,7 @@ const durationSource=await readFile(new URL("../../supabase/functions/_shared/re
 const durationCompiled=ts.transpileModule(durationSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const durationSandbox={exports:{}};vm.runInNewContext(durationCompiled,durationSandbox);
 
-function setup({licenseYears=0,allowWrites=false,savedStatus=0,savedSipp="CDAR",savedRef="A-1",requiredExtras=null,supplierDays=null,extrasDays=null,savedPrice=100,savedDeposit=0,savedPickupLocation=9,savedReservationExtras=null,savedGetAgencyRef=null,save401=false,cancelResponse=null}={}){
+function setup({licenseYears=0,allowWrites=false,savedStatus=0,savedSipp="CDAR",savedRef="A-1",requiredExtras=null,supplierDays=null,extrasDays=null,savedPrice=100,savedDeposit=0,savedPickupLocation=9,savedReservationExtras=null,savedGetAgencyRef=null,save401=false,cancelResponse=null,pickupLocation=9,dropoffLocation=9,returnDay=19,rentalTotal=100,oneWayFee=0,oneWayCertified=false,receiptPayAtPickup=false,bookingPrice=100,quoteExtraCents=0,cancelChangesStatus=false}={}){
  const calls=[];
  let cancellationClaimed=false, evidence=null;
  const transport={
@@ -32,21 +32,22 @@ function setup({licenseYears=0,allowWrites=false,savedStatus=0,savedSipp="CDAR",
     vehicleId:100,vehicleName:"Example Category",sippCode:"CDAR",
     currencyCode:"EUR",isAvailable:true,depositPrice:0,depositCreditCardRequired:false,
     excess:0,rentalConditions:[{conditionCode:"7",conditionName:"Full Insurance"}],
-    vendorMinimumDriverAge:21,vendorMinimumDrivingLicenseAge:licenseYears,totalKMLimit:0,totalPrice:100,rentalDuration:supplierDays,reservationToken:"00000000-0000-4000-8000-000000000001"}]};
+    vendorMinimumDriverAge:21,vendorMinimumDrivingLicenseAge:licenseYears,totalKMLimit:0,totalPrice:rentalTotal,oneWayFee,rentalDuration:supplierDays,reservationToken:"00000000-0000-4000-8000-000000000001"}]};
    if(path.startsWith("/extras?"))return {success:true,resultCode:0,
     data:{vehicle:{vehicleId:100,sippCode:"CDAR",currencyCode:"EUR",isAvailable:true,
      excess:0,rentalConditions:[{conditionCode:"7",conditionName:"Full Insurance"}],
      depositPrice:0,depositCreditCardRequired:false,vendorMinimumDriverAge:21,vendorMinimumDrivingLicenseAge:licenseYears,totalKMLimit:0,
-     totalPrice:100,rentalDuration:extrasDays,reservationToken:"00000000-0000-4000-8000-000000000001",
-     pickupLocationId:9,returnLocationId:9,
-     pickupDateTime:"2030-12-16T10:00:00",returnDateTime:"2030-12-19T10:00:00"},
+     totalPrice:rentalTotal,oneWayFee,rentalDuration:extrasDays,reservationToken:"00000000-0000-4000-8000-000000000001",
+     pickupLocationId:pickupLocation,returnLocationId:dropoffLocation,
+     pickupDateTime:"2030-12-16T10:00:00",returnDateTime:`2030-12-${returnDay}T10:00:00`},
      extras:requiredExtras}};
    if(path==="/reservations/save"&&save401)throw Error("PARTNER_API_ERROR:HTTP:401");
    if(path==="/reservations/save")return {success:true,resultCode:0,
     data:{reservationNumber:savedRef,sippCode:savedSipp,agencyReservationReference:"R24-XYZ",reservationStatusType:savedStatus,
      excess:0,rentalConditions:[{conditionName:"Full Insurance"}],totalPrice:savedPrice,currencyCode:"EUR",depositPrice:savedDeposit,
      reservationExtras:savedReservationExtras,
-     pickupLocationId:savedPickupLocation,returnLocationId:9,pickupDate:"2030-12-16T10:00:00",returnDate:"2030-12-19T10:00:00",
+     pickupLocationId:savedPickupLocation,returnLocationId:dropoffLocation,pickupDate:"2030-12-16T10:00:00",returnDate:`2030-12-${returnDay}T10:00:00`,
+     oneWayFee, ...(receiptPayAtPickup?{oneWayFeePayToDelivery:true,extraPricePayToDelivery:true,paidAmount:0}:{}),
      depositCreditCardRequired:false,totalKMLimit:0}};
    if(path.startsWith("/reservations?")&&path.includes("agencyReservationReference="))
     return {success:true,resultCode:0,data:{reservationNumber:savedRef,sippCode:savedSipp,
@@ -57,9 +58,10 @@ function setup({licenseYears=0,allowWrites=false,savedStatus=0,savedSipp="CDAR",
      ...(savedGetAgencyRef!==null?{agencyReservationReference:savedGetAgencyRef}:{}),
      excess:0,rentalConditions:[{conditionName:"Full Insurance"}],totalPrice:savedPrice,currencyCode:"EUR",depositPrice:savedDeposit,
      reservationExtras:savedReservationExtras,
-     pickupLocationId:savedPickupLocation,returnLocationId:9,pickupDate:"2030-12-16T10:00:00",returnDate:"2030-12-19T10:00:00",
+     pickupLocationId:savedPickupLocation,returnLocationId:dropoffLocation,pickupDate:"2030-12-16T10:00:00",returnDate:`2030-12-${returnDay}T10:00:00`,
+     oneWayFee, ...(receiptPayAtPickup?{oneWayFeePayToDelivery:true,extraPricePayToDelivery:true,paidAmount:0}:{}),
      depositCreditCardRequired:false,totalKMLimit:0}};
-   if(path.startsWith("/reservations/cancel?"))return cancelResponse||{success:true,data:{reservationNumber:"A-1",reservationStatusType:3}};
+   if(path.startsWith("/reservations/cancel?")){if(cancelChangesStatus)savedStatus=3;return cancelResponse||{success:true,data:{reservationNumber:"A-1",reservationStatusType:3}};}
    throw Error("Unexpected supplier endpoint "+path.split("?")[0]);
   },
  };
@@ -71,10 +73,10 @@ function setup({licenseYears=0,allowWrites=false,savedStatus=0,savedSipp="CDAR",
   },select:()=>({
    eq(){return this;},limit(){return this;},
    async maybeSingle(){return {data:table==="arvent_dispatch_evidence"?evidence:table==="api_quotes"?
-    {external_group_id:"CDAR",pickup_location_external_id:"9",dropoff_location_external_id:"9"}:
+    {external_group_id:"CDAR",pickup_location_external_id:String(pickupLocation),dropoff_location_external_id:String(dropoffLocation),raw_response:{ride24_options:{arvent_extra:{extras_cents:quoteExtraCents}}}}:
     {reservation_code:"R24-XYZ",client_email:"synthetic@example.invalid",partner_currency:"EUR",
-     partner_net_price_snapshot:100,api_quote_id:"10000000-0000-4000-8000-000000000001",
-     start_date:"2030-12-16",end_date:"2030-12-19",pickup_time:"10:00:00",return_time:"10:00:00"},
+     partner_net_price_snapshot:bookingPrice,api_quote_id:"10000000-0000-4000-8000-000000000001",
+     start_date:"2030-12-16",end_date:`2030-12-${returnDay}`,pickup_time:"10:00:00",return_time:"10:00:00"},
     error:null};}
   })})})};
  const require=name=>name==="./partner-api.ts"?transport:
@@ -84,7 +86,7 @@ function setup({licenseYears=0,allowWrites=false,savedStatus=0,savedSipp="CDAR",
   name==="./arvent-extras-pricing.mjs"?arventExtrasPricing:
   name==="./rental-duration.ts"?durationSandbox.exports:
   (()=>{throw Error("Unexpected import "+name)})();
- const sandbox={exports:{},require,Deno:{env:{get:key=>allowWrites&&["ARVENT_KOLAYCAR_WRITE_ALLOWED","ARVENT_STRIPE_FIRST_APPROVED"].includes(key)?"true":undefined}},URLSearchParams,URL,console,crypto,TextEncoder};
+ const sandbox={exports:{},require,Deno:{env:{get:key=>key==="ARVENT_ONE_WAY_CERTIFIED"&&oneWayCertified?"true":allowWrites&&["ARVENT_KOLAYCAR_WRITE_ALLOWED","ARVENT_STRIPE_FIRST_APPROVED"].includes(key)?"true":undefined}},URLSearchParams,URL,console,crypto,TextEncoder};
  vm.runInNewContext(transformed.outputText,sandbox);
  return {...sandbox.exports,calls};
 }
@@ -432,4 +434,53 @@ test("status 6 only releases the refund after verified readback",async()=>{
    assert.equal(result.definitive_rejection,ok);
    assert.equal(result.needs_manual_review,!ok);
  }
+});
+
+test("combined Ankara-Antalya and live-priced Mn41: verify, save, confirm and cancel in isolated supplier simulation",async()=>{
+ const code="Mn41", rental=269.49, fee=160.05, extra=14.48, pickup=283.97;
+ const scenario={allowWrites:true,oneWayCertified:true,pickupLocation:7,dropoffLocation:12,
+  savedPickupLocation:7,returnDay:20,rentalTotal:rental,oneWayFee:fee,supplierDays:4,extrasDays:4,
+  savedStatus:1,savedPrice:pickup,bookingPrice:pickup,quoteExtraCents:1448,
+  receiptPayAtPickup:true,cancelChangesStatus:true,
+  requiredExtras:[{code,name:"Ek Sürücü",price:3.62,extraRentalType:1,isRequired:false,extraQuantityIncreasable:false}],
+  savedReservationExtras:[{code,piece:1}]};
+ const booking={...syntheticBooking,pickup_location_id:"7",dropoff_location_id:"12",
+  return_date:"2030-12-20",partner_amount:pickup,rental_amount:rental,extras_amount:extra,
+  provider_quote_data:{...syntheticBooking.provider_quote_data,total_amount:rental,one_way_fee:fee},
+  extras_pricing_certified:true,driver_code:code,
+  extra_selections:[{code,quantity:1,billing:"day",total_cents:1448}]};
+ const a=setup(scenario);
+ const offers=await a.arventSearch(creds,booking);
+ assert.equal(offers.length,1);
+ assert.equal(offers[0].public_price_total,rental);
+ assert.equal(offers[0].provider_quote_data.one_way_fee,fee);
+ await a.arventVerifyCheckout(creds,booking);
+ assert.equal(a.calls.filter(x=>x.path==="/reservations/save").length,0);
+ const created=await a.arventCreateBooking(creds,booking);
+ assert.equal(created.needs_manual_review,false);
+ const saves=a.calls.filter(x=>x.path==="/reservations/save");
+ assert.equal(saves.length,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(saves[0].request.body.extras)),[{code,piece:1}]);
+ assert.equal(saves[0].request.body.payment.paymentType,3);
+ assert.equal(saves[0].request.body.payment.extraPricePayToDelivery,true);
+ assert.equal(saves[0].request.body.payment.oneWayFeePayToDelivery,true);
+ assert.equal(saves[0].request.body.pricing.paidAmount,0);
+ const confirmed=await a.arventBookingStatus(creds,"A-1");
+ assert.equal(confirmed.status,"confirmed");
+ assert.equal(confirmed.terms_verified,true);
+ assert.equal(confirmed.extras_verified,true);
+ const cancelled=await a.arventCancelBooking(creds,"A-1");
+ assert.equal(cancelled.status,"cancelled");
+ assert.equal(cancelled.needs_manual_review,false);
+ for(const mismatch of [{receiptPayAtPickup:false},{savedReservationExtras:[]},{savedPrice:283.98}]){
+  const b=setup({...scenario,...mismatch});
+  await b.arventCreateBooking(creds,booking);
+  const result=await b.arventBookingStatus(creds,"A-1");
+  assert.notEqual(result.status,"confirmed");
+  assert.equal(result.needs_manual_review,true);
+ }
+ const blocked=setup({...scenario,oneWayCertified:false});
+ assert.equal((await blocked.arventSearch(creds,booking)).length,0);
+ await assert.rejects(()=>blocked.arventVerifyCheckout(creds,booking),/ARVENT_ONE_WAY_PAYMENT_UNVERIFIED/);
+ assert.equal(blocked.calls.length,0);
 });
