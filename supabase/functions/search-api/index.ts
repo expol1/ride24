@@ -5,7 +5,7 @@ import {isCaravelBooking} from "../_shared/caravel-production-hold.mjs";
 import {loadCaravelRelease, type CaravelRelease} from "../_shared/caravel-release.ts";
 import {caravelFeeLabel} from "../_shared/caravel-fee-label.ts";
 import {searchCaravelOffers} from "../_shared/caravel-search.ts";
-import {arventLeadTimeAllowed,ARVENT_MIN_LEAD_HOURS,ARVENT_MIN_LEAD_MESSAGE} from "../_shared/arvent-kolaycar-contract.mjs";
+import {arventLeadTimeAllowed,ARVENT_MIN_LEAD_HOURS,ARVENT_MIN_LEAD_MESSAGE,arventPilotAccess,arventPilotVerifiedUser} from "../_shared/arvent-kolaycar-contract.mjs";
 import {caravelProductionReadClient} from "../_shared/caravel-paid-fulfillment.ts";
 import { rentalDuration, meetsMinimumRental } from "../_shared/rental-duration.ts";
 import {
@@ -598,6 +598,7 @@ async function searchPartner(
   days: number,
   quoteBudget: QuoteBudget,
   platformMarginPercent: number,
+  pilotUserId: string | null = null,
 ): Promise<Record<string, unknown>[]> {
   const partner = pickupLocation.partners;
   const partnerCurrency = safeCurrency(partner.currency);
@@ -618,10 +619,7 @@ async function searchPartner(
     admin,
     pickupLocation.partner_id,
   );
-  const groups = (await searchProvider(
-    partner.api_provider,
-    credentials,
-    {
+  const searchInput = {
       pickup_location_id: pickupLocation.external_id || pickupLocation.id,
       dropoff_location_id: dropoffLocation.external_id || dropoffLocation.id,
       pickup_location: pickupCriteria.displayName
@@ -635,8 +633,11 @@ async function searchPartner(
       pickup_time: pickupTime,
       return_time: returnTime,
       currency: partnerCurrency,
-    },
-  ))
+    };
+  const pilot = partner.api_provider === "arvent_kolaycar" && await arventPilotAccess(admin, pilotUserId, searchInput);
+  const groups = (pilot
+    ? await (await import("../_shared/arvent-kolaycar.ts")).arventSearch(credentials, searchInput, true)
+    : await searchProvider(partner.api_provider, credentials, searchInput))
     .filter((group) => group.active !== false)
     .slice(0, MAX_GROUPS_PER_PARTNER);
   if (!groups.length) return [];
@@ -741,6 +742,7 @@ async function searchPartner(
         external_quote_reference: quoteReference,
         raw_response: sanitizePartnerPayload({
           group_external_id: group.external_id,
+          ...(pilot ? {arvent_pilot:true} : {}),
           quote_reference: quoteReference,
           pickup_location_external_id: pickupLocation.external_id || null,
           dropoff_location_external_id: dropoffLocation.external_id || null,
@@ -1197,6 +1199,12 @@ serve(async (req) => {
       unavailableNotices.push({ partner_id: partnerId, provider: location.partners.api_provider || "api",
         reasons: ["min_lead_time"], min_lead_hours: hours, message_pl: message.pl, message_en: message.en });
     }
+    // Only the certification dates warrant a verified auth lookup. Anonymous
+    // and ordinary search traffic retain the exact existing public path.
+    const pilotUserId = pickupDate.text==="2027-03-10" && returnDate.text==="2027-03-14"
+      && pickupTime==="12:00" && returnTime==="12:00"
+      && [...uniquePartners.values()].some(l=>l.partners.api_provider==="arvent_kolaycar")
+      ? await arventPilotVerifiedUser(admin,req) : null;
     const partnerResults = await mapConcurrent(
       [...uniquePartners.values()],
       MAX_PROVIDER_CONCURRENCY,
@@ -1220,6 +1228,7 @@ serve(async (req) => {
             days,
             quoteBudget,
             platformMarginPercent,
+            pilotUserId,
           );
         } catch (error) {
           providerErrors.push({ partner_id: pickupLocation.partner_id, code: providerErrorCode(error) });
