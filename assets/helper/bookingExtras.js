@@ -19,7 +19,6 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
     // Arvent: read-only server preview bound to the search api_quote_id.
     // Only server values are shown; nothing is computed here.
     function renderArvent(box, picker, total, a) {
-        if (total) total.hidden = false;
         el('equipmentLegacyInfo').hidden = true;
         // Only the partner-approved optional driver product and
         // supplier-required items are relevant to this offer. All amounts are
@@ -51,23 +50,20 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         // secondary-driver identity. Staff check the licence at pickup.
         if (typeof window !== 'undefined') window.r24ArventExtraDriverAllowed = false;
         if (additional) { additional.disabled = true; additional.value = 'none'; }
-        const allowExtraDriver = selectable.some(x => x.kind === 'additional_driver');
-        const driverStatus = (a.extras || []).some(x => byCode.get(x.code)?.kind === 'additional_driver')
-            ? label('Wybrany', 'Selected') : label('Do wyboru w dodatkach', 'Choose in rental extras');
+        const driver = selectable.find(x => x.kind === 'additional_driver' && x.code !== '2' && !x.required);
+        const otherExtras = available.filter(x => x.kind !== 'additional_driver');
         const driverNote = el('arventAdditionalDriverNote');
+        const driverStatus = el('arventAdditionalDriverStatus');
         if (driverNote) {
-            // Shown only when the driver can really be chosen for this offer.
-            driverNote.hidden = !allowExtraDriver;
-            if (allowExtraDriver) driverNote.style.removeProperty('display');
-            el('arventAdditionalDriverStatus').textContent = allowExtraDriver ? driverStatus : '';
+            driverNote.hidden = !driver;
+            driverNote.style.display = driver ? '' : 'none';
         }
-        if (!available.length) {
-            // Same standard line as every other partner without online extras.
-            picker.append(node('p', label('Partner nie udostępnił dodatków do rezerwacji online.',
-                'This partner has no extras available to book online.')));
-        }
+        driverStatus?.replaceChildren();
+        const hasOtherExtras = otherExtras.length > 0;
+        picker.hidden = !hasOtherExtras;
+        if (total) total.hidden = !hasOtherExtras;
         const callout = document.querySelector('#termsModal .r24-extras-callout');
-        if (callout) callout.hidden = false;
+        if (callout) callout.hidden = !hasOtherExtras;
         const modal = el('equipmentInfoModal');
         if (modal) {
             modal.dataset.r24Arvent = 'true';
@@ -138,11 +134,12 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         };
         // Same clear separation as an AVIA supplier-calculated offer: what is
         // returned for this rental is distinct from the unpriced global list.
-        if(available.length){
-            for(const option of available){
-                if(!option||typeof option.code!=='string')continue;
-                renderItem(picker,option.code,option.name,option);
-            }
+        // The extra driver belongs beside the main driver, not in the extras dialog.
+        // Both controls use the same server-backed selections and refresh path.
+        if (driver && driverStatus) renderItem(driverStatus,driver.code,driver.name,driver);
+        for (const option of otherExtras) {
+            if (!option || typeof option.code !== 'string') continue;
+            renderItem(picker,option.code,option.name,option);
         }
         box.hidden = false;
         const cents = v => Math.round(Number(v) * 100);
@@ -153,7 +150,7 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
         // Older no-extras quotes expose the public rental price as total.
         const publicRentalCents = cents(a.rental_public_total ?? (!extras.length ? a.total : NaN));
         if (!Number.isFinite(publicRentalCents)) throw Error('ARVENT_PUBLIC_PRICE_REQUIRED');
-        for (const panel of [box, total].filter(Boolean)) {
+        for (const panel of [box, hasOtherExtras ? total : null].filter(Boolean)) {
             panel.append(node('h4', label('Podsumowanie ceny', 'Price summary')));
             row(panel, label('Wynajem samochodu', 'Car rental'), money(publicRentalCents, a.currency));
             for (const fee of (a.mandatory_fees || []))
@@ -364,6 +361,8 @@ export function createBookingExtras({ db, url, key, context, isEn, isApiBooking 
     }
     async function refresh() {
         const current = ++revision; lock(); busy = true;
+        // Prevent repeat toggles while the supplier is recalculating the quote.
+        el('arventAdditionalDriverStatus')?.querySelectorAll('input,select').forEach(control => { control.disabled = true; });
         const box = el('bookingPriceBreakdown'); box.hidden = false;
         box.replaceChildren(node('p', label('Obliczamy pełną cenę…', 'Calculating the full price…')));
         const total = el('bookingExtrasTotal');
