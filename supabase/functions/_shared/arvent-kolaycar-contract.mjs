@@ -408,6 +408,15 @@ export function arventPilotQuoteRoute(q, pickupTime, returnTime) {
  return {pickup_location_id:q?.pickup_location_external_id,dropoff_location_id:q?.dropoff_location_external_id,
   pickup_date:q?.start_date,return_date:q?.end_date,pickup_time:pickupTime,return_time:returnTime};
 }
+// Public launch is independent of historical certification evidence. Fail closed.
+export async function arventPublicOneWayEnabled(admin, partnerId) {
+ if(partnerId!=="bf29a373-c464-4cec-87a7-c3218ea1ea51")return false;
+ try {
+  const {data:p,error}=await admin.from("partners").select("active,api_enabled,api_provider,api_settings").eq("id",partnerId).maybeSingle();
+  return !error && p?.active===true && p?.api_enabled===true && p?.api_provider===ARVENT_PROVIDER
+    && p?.api_settings?.arvent_certified===true && p?.api_settings?.arvent_public_one_way_enabled===true;
+ } catch {return false;}
+}
 export async function arventPilotAccess(admin, userId, input, now=Date.now()) {
  if(!arventPilotRoute(input) || typeof userId!=="string" || !/^[0-9a-f-]{36}$/i.test(userId)
     || !Number.isFinite(now) || now>=Date.parse("2026-12-15T00:00:00Z")) return false;
