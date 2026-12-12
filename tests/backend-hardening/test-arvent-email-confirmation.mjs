@@ -349,3 +349,38 @@ test('Arvent emailed certificate confirms the certified daily driver plus one-wa
  assert.equal(arventLiveSummary(live,{...ctx,evidence:{...ev,extras:[]}}).extras_verified,false);
  assert.equal(arventLiveSummary(live,{...ctx,quote:{...q,raw_response:{ride24_options:{arvent_extra:{...accepted,pricing_certified:false}}}}}).extras_verified,false);
 });
+
+
+test('Arvent signed PDF accepts exact daily driver receipt alias only after document verification',async()=>{
+ const {arventLiveSummary}=await import('../../supabase/functions/_shared/arvent-confirmation-document.mjs');
+ const original=(await fixture('unpdf')).replace(/Selected Extras[ \t]*\n[ \t]*(?=\n?\s*Payment Information)/,'Selected Extras   Ek Sürücü - (1)\n');
+ const parsed=parseArventCertificate(original,{title:TITLE});
+ assert.equal(parsed.ok,true,parsed.errors.join(','));
+ assert.deepEqual(parsed.doc.extras,['Ek Sürücü - (1)']);
+ const accepted={pricing_certified:true,driver_code:'Mn41',extras_cents:1086,rental_cents:24213,
+  selected:[{code:'Mn41',kind:'additional_driver',name:'Ek Sürücü',quantity:1,billing:'day',days:3,unit_cents:362,total_cents:1086,required:false}]};
+ const q={...quote,pickup_location_external_id:'7',dropoff_location_external_id:'12',raw_response:{ride24_options:{arvent_extra:accepted}}};
+ const bk={...booking(),partner_net_price_snapshot:252.99,pickup_payment_partner_currency:252.99};
+ const ev={one_way_fee:160.05,extras:[{code:'Mn41',quantity:1}]};
+ const doc={...parsed.doc,pickup_location:'Ankara Airport',daily_rate_cents:2736,rental_amount_cents:8208,
+  extras_amount:{cents:1086,currency:'EUR'},one_way_fee:{cents:16005,currency:'EUR'},total:{cents:25299,currency:'EUR'},on_delivery:{cents:25299,currency:'EUR'}};
+ const driver={extraCode:'5',apiExtraCode:'5',extraName:'Ek Sürücü',piece:1,extraRentalType:1,price:3.62,apiPrice:3.62};
+ const live={...livePayload(0),pickupLocationId:7,pickupLocationName:'Ankara Airport',dailyPrice:27.36,
+  extraPrice:10.86,oneWayFee:160.05,totalPrice:252.99,extraPricePayToDelivery:false,oneWayFeePayToDelivery:false,reservationExtras:[driver]};
+ const ctx={booking:bk,quote:q,evidence:ev};
+ const summary=arventLiveSummary(live,ctx);
+ assert.equal(summary.terms_verified,false);assert.equal(summary.extras_verified,false);
+ assert.equal(summary.document_verification_ready,true);
+ const base={doc,...ctx,workflow:workflow(),live:summary.provider_payload,receivedAtMs:delivered};
+ assert.deepEqual(verifyArventCertificate(base),{ok:true,reasons:[]});
+ assert.ok(verifyArventCertificate({...base,doc:{...doc,on_delivery:{cents:9204,currency:'EUR'}}}).reasons.includes('PAY_ON_DELIVERY'));
+ assert.ok(verifyArventCertificate({...base,doc:{...doc,extras:['Ek Sürücü - (2)']}}).reasons.includes('EXTRAS'));
+ assert.ok(verifyArventCertificate({...base,doc:{...doc,extras:['Ek Sürücü - (1)','Baby seat']}}).reasons.includes('EXTRAS'));
+ for(const patch of [{extraCode:'2'},{apiExtraCode:'2'},{piece:2},{price:4},{extraName:'Baby seat'},{extraRentalType:2}]) {
+  const wrong=arventLiveSummary({...live,reservationExtras:[{...driver,...patch}]},ctx);
+  assert.equal(wrong.document_verification_ready,false,JSON.stringify(patch));
+ }
+ assert.equal(arventLiveSummary({...live,paidAmount:1},ctx).document_verification_ready,false);
+ assert.equal(arventLiveSummary({...live,depositPrice:100},ctx).document_verification_ready,false);
+ assert.ok(verifyArventCertificate({...base,live:{...summary.provider_payload,reservationStatusType:3}}).reasons.includes('LIVE_STATUS'));
+});
