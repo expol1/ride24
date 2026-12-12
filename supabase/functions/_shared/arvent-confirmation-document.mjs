@@ -134,7 +134,7 @@ function receiptDriverAlias(live, quote, evidence) {
   const actual = live?.reservationExtras ?? live?.extras;
   const row = Array.isArray(actual) && actual.length === 1 ? actual[0] : null;
   return accepted?.pricing_certified === true && accepted.driver_code === "Mn41"
-    && accepted.selected.length === 1 && item?.code === "Mn41" && item.kind === "additional_driver"
+    && Array.isArray(accepted.selected) && accepted.selected.length === 1 && item?.code === "Mn41" && item.kind === "additional_driver"
     && item.required === false && item.quantity === 1 && item.billing === "day"
     && Number.isSafeInteger(item.unit_cents) && item.unit_cents > 0
     && Number.isInteger(item.days) && item.days === live?.rentalDuration && item.days > 0
