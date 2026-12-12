@@ -188,6 +188,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
  const compiled=ts.transpileModule(await readFile(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
  for(const [verified,client,appVersion] of [[false,'web',null],[true,'web',null],[true,'android',30],[true,'android',null],[true,'android',31]]){
   const calls=[];
+  const selectedFields=[];
   const androidBlocked=client==='android'&&!(appVersion>=31);
   const cart={id:'b',partner_id:'p',client_id:'u',status:'awaiting_payment',api_quote_id:'q',
    provider_type:'api',online_payment_pln:35,payment_deadline:new Date(Date.now()+44*60000).toISOString(),
@@ -195,7 +196,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
    partners:{id:'bf29a373-c464-4cec-87a7-c3218ea1ea51',api_provider:'arvent_kolaycar',provider_type:'api'}};
   const quote={booking_id:'b',expires_at:cart.payment_deadline,raw_response:{provider_quote_data:{provider:'arvent_kolaycar'}}};
   const admin={auth:{getUser:async()=>({data:{user:{id:'u'}}})},
-   from(table){return {writing:false,select(){return this.writing?Promise.resolve({data:[{id:'b'}]}):this;},
+   from(table){return {writing:false,select(fields){if(table==='bookings'&&fields)selectedFields.push(fields);return this.writing?Promise.resolve({data:[{id:'b'}]}):this;},
     eq(){return this;},is(){return this;},update(){this.writing=true;return this;},
     async maybeSingle(){return {data:table==='bookings'?cart:table==='api_quotes'?quote:null};}};}};
   let handler;
@@ -230,6 +231,7 @@ test('checkout handler admits a validated Arvent quote without a Renteon calcula
    continue;
   }
   assert.equal(res.status,verified?200:409);
+  assert.ok(selectedFields.some(fields=>fields.includes('rental_terms_url,rental_rules_url,api_settings')),'pre-Stripe must load partner certification settings');
   assert.deepEqual(calls,verified?['revalidate','extras','stripe']:['revalidate','extras']);
  }
 });
