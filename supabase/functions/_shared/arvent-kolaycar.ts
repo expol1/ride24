@@ -248,6 +248,28 @@ function confirmedContract(d:Record<string,unknown>,expectedPrice:unknown,extras
   &&(oneWayFee===0 || d.oneWayFeePayToDelivery===true)
   &&(extrasCents===0 || d.extraPricePayToDelivery===true);
 }
+// A status-0 receipt is evidence of receipt, not of final confirmation.
+ // Arvent may omit itemized extras and payment flags in its status response.
+ // Permit pending only on the exact dispatched single additional-driver quote.
+ // Explicit contradictions, incorrect amounts or other products remain blocked.
+async function pendingDriverReceipt(d:Record<string,unknown>, input:any, evidence:any):Promise<boolean>{
+ const expected=evidence?.extras;
+ if(!evidence || !Array.isArray(expected)||expected.length!==1||expected[0]?.code!=="Mn41"||expected[0]?.quantity!==1
+  ||!sippConsistent(d,input.sipp)||evidence.sipp!==input.sipp
+  ||evidence.agency_reference!==input.agency||d.agencyReservationReference!==input.agency
+  ||!input.routeValid||input.currency!=="EUR"||d.currencyCode!=="EUR"
+  ||typeof d.totalPrice!=="number"||d.totalPrice!==Number(input.total)
+  ||d.depositPrice!==0||d.depositCreditCardRequired!==false||d.totalKMLimit!==0||d.paidAmount!==0
+  ||typeof d.oneWayFee!=="number"||d.oneWayFee!==Number(evidence.one_way_fee)
+  ||!Number.isSafeInteger(input.extrasCents)||input.extrasCents<=0
+  ||typeof d.extraPrice!=="number"||Math.abs(d.extraPrice*100-input.extrasCents)>1e-6
+  ||(d.oneWayFeePayToDelivery!=null&&d.oneWayFeePayToDelivery!==true)
+  ||(d.extraPricePayToDelivery!=null&&d.extraPricePayToDelivery!==true))return false;
+ if((d.excess!=null||d.rentalConditions!=null)&&!arventInsuranceIncluded(d))return false;
+ if(typeof d.reservationTokenText==="string"&&(await tokenDigest(d.reservationTokenText))!==evidence.token_digest)return false;
+ const items=d.reservationExtras??d.extras;
+ return items==null||(Array.isArray(items)&&items.length===0)||arventReceiptExtrasMatch(items,expected);
+}
 export async function arventBookingStatus(c:PartnerApiCredentials,reference:string,bookingId?:string):Promise<Record<string,unknown>> {
  const booking=await bookingContextFor(c,reference,bookingId);
  const response=await request(c,ARVENT_PATHS.booking_status+"?"+arventQuery({
@@ -283,13 +305,19 @@ export async function arventBookingStatus(c:PartnerApiCredentials,reference:stri
  // If status is "approved" but supplier price/terms cannot be proved, do
  // NOT return confirmed to the shared booking-status-sync handler.
  const confirmed=status.status==="confirmed"&&verified;
+ const receivedVerified=status.supplier_status_type===0 && (verified || await pendingDriverReceipt(d,{
+   sipp:quote?.external_group_id,agency:booking.reservation_code,routeValid:routeValid===true,
+   currency:booking.partner_currency,total:booking.partner_net_price_snapshot,
+   extrasCents:quote?.raw_response?.ride24_options?.arvent_extra?.extras_cents
+ },evidence));
  return {...status,status:status.supplier_status_type===6&&verified?"rejected":status.status==="confirmed"&&!confirmed?"pending":status.status,
   // A cancelled booking can trigger an irreversible customer refund.
   // Verify its EUR amount, route, SIPP, deposit, agency reference and extras
   // with the same rigor as an approved booking before automated processing.
   definitive_rejection:status.supplier_status_type===6&&verified,
   needs_manual_review:(status.needs_manual_review && status.supplier_status_type!==6)||agencyMismatch
-    ||!verified,
+    ||!(verified||receivedVerified),
+  received_verified:receivedVerified,
   // Not returned is "unknown", never misreported as a verified match.
   agency_reference_verified:supplierAgency?(!agencyMismatch):null,
   // Money, EUR, zero deposit/card hold, unlimited km, route, times and SIPP
@@ -504,10 +532,16 @@ export async function arventCreateBooking(c:PartnerApiCredentials,input:BookingI
  // additional driver was accepted. Missing reservationExtras means review.
  const expectedExtras=payload.extras.map((x:{code:string;piece:number})=>({code:x.code,quantity:x.piece}));
  const extrasMismatch=!arventReceiptExtrasMatch(d.reservationExtras??d.extras,expectedExtras);
+ const receivedVerified=status.supplier_status_type===0 && !priceMismatch && !termsMismatch && !routeMismatch
+  && await pendingDriverReceipt(d,{sipp:input.vehicle_group_id,agency:payload.agencyReservationReference,
+   routeValid:true,currency:"EUR",total:input.partner_amount,
+   extrasCents:Math.round(Number(input.extras_amount??0)*100)},
+   await dispatchEvidence(c,input.ride24_booking_id));
  return {...status,
   // Do not leak "confirmed" into generic handlers without full verification.
   status:status.status==="confirmed"?"pending":status.status,
-  needs_manual_review:status.needs_manual_review||priceMismatch||termsMismatch||routeMismatch||extrasMismatch,
+  needs_manual_review:status.needs_manual_review||priceMismatch||termsMismatch||routeMismatch||(extrasMismatch&&!receivedVerified),
+  received_verified:receivedVerified,
   provider_payload:statusEvidence(d),
   price_mismatch:priceMismatch,terms_mismatch:termsMismatch,route_mismatch:routeMismatch,
   extras_mismatch:extrasMismatch,
