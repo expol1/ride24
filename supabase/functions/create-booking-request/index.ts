@@ -1301,6 +1301,22 @@ serve(async (req) => {
       }
 
       const quote = quoteClaim.row;
+      // A server-minted pilot quote is strictly bound to the prior test
+      // account. Never let a shared quote ID expose a test reservation.
+      if(isArventBooking && isRecord(quote.raw_response) && quote.raw_response.arvent_pilot===true){
+        const {arventPilotAccess,arventPilotQuoteRoute}=await import("../_shared/arvent-kolaycar-contract.mjs");
+        if(!await arventPilotAccess(admin,user.id,arventPilotQuoteRoute(quote,body.pickup_time,body.return_time)))
+          throw quoteChanged();
+        const raw=quote.raw_response as any;
+        const accepted=raw.ride24_options?.arvent_extra;
+        if(body.pricing_version!==2 || accepted?.pricing_certified!==true || accepted.driver_code!=="Mn41"
+          || !Array.isArray(accepted.selected) || accepted.selected.length!==1
+          || accepted.selected[0]?.code!=="Mn41" || accepted.selected[0]?.quantity!==1
+          || accepted.selected[0]?.kind!=="additional_driver" || !(accepted.extras_cents>0))
+          throw new BookingOptionsError("ARVENT_PILOT_DRIVER_REQUIRED",
+            "W rezerwacji certyfikacyjnej wybierz dodatkowego kierowcę.",
+            "Select the additional driver for the certification booking.",409);
+      }
       baseTotal = finiteNumber(quote.partner_net_total)!;
       commission = finiteNumber(quote.commission_total)!;
       finalTotal = finiteNumber(quote.final_total)!;
