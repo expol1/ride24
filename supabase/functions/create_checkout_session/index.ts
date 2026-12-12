@@ -142,7 +142,7 @@ serve(async (req) => {
       if(premtimi || booking.partners?.api_provider==='arvent_kolaycar') {
         // Bind the server-owned SIPP quote before returning even a reused Stripe URL.
         const {data:cart,error:cartError}=await admin.from('bookings')
-          .select('*,partners!bookings_partner_id_fkey(api_provider,rental_terms_url,rental_rules_url)')
+          .select('*,partners!bookings_partner_id_fkey(api_provider,rental_terms_url,rental_rules_url,api_settings)')
           .eq('id',booking.id).eq('client_id',user.id).maybeSingle();
         const {data:quote,error:quoteError}=await admin.from('api_quotes').select('*')
           .eq('id',booking.api_quote_id).eq('booking_id',booking.id).maybeSingle();
