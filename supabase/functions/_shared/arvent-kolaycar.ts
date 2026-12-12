@@ -275,7 +275,7 @@ async function pendingDriverReceipt(d:Record<string,unknown>, input:any, evidenc
  // This alias is accepted only for status-0 receipt, not final approval.
  if(!Array.isArray(items)||items.length!==1)return false;
  const x=items[0],days=Number(d.rentalDuration);
- return String(x?.code)==="5"&&String(x?.extraCode)==="5"&&String(x?.apiExtraCode)==="5"
+ return (x?.code==null||String(x.code)==="5")&&String(x?.extraCode)==="5"&&String(x?.apiExtraCode)==="5"
    &&/^(ek sürücü|additional driver)$/iu.test(String(x?.extraName??"").trim())
    &&Number(x?.piece)===1&&Number(x?.extraRentalType)===1
    &&Number.isInteger(days)&&days>0&&days<=366
