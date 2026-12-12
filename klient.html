@@ -2673,7 +2673,9 @@ window.openDetailsModal = function(
         ? "is-cancelled" : ["accepted","paid"].includes(status)
         ? "is-confirmed" : status==="awaiting_payment" ? "is-waiting" : "is-pending";
     let statusLabel = booking ? translateStatus(status,isEn?"en":"pl") : "";
-    if (booking?.status==="pending" && ["payment_provider_pending","payment_unknown"].includes(booking.api_status)) {
+    if (booking?.status==="pending" && ["payment_provider_pending","payment_unknown"].includes(booking.api_status)
+        && booking?.car_classes?.partners?.api_provider !== "arvent_kolaycar"
+        && booking?.partner_id !== "bf29a373-c464-4cec-87a7-c3218ea1ea51") {
         statusLabel = booking.api_status==="payment_unknown"
             ? t("Wymaga weryfikacji","Under review")
             : t("Opłacona – oczekuje na potwierdzenie","Paid – awaiting confirmation");
@@ -4222,16 +4224,16 @@ if (badge) {
 
 
 // --- DYNAMICZNE STATUSY (PREMIUM TILES) ---
-if (arventWaiting) {
+if (arventWaiting && !isArvent) {
     statusHtml = `<div class="status-tile pending" data-pl="⏳ Oczekuje na potwierdzenie partnera" data-en="⏳ Awaiting partner confirmation">⏳ ${isEn ? 'Awaiting partner confirmation' : 'Oczekuje na potwierdzenie partnera'}</div>`;
 }
-else if (arventReview) {
+else if (arventReview && !isArvent) {
     statusHtml = `<div class="status-tile awaiting_payment" data-pl="🔎 Wymaga weryfikacji" data-en="🔎 Under review">🔎 ${isEn ? 'Under review' : 'Wymaga weryfikacji'}</div>`;
 }
-else if (arventRefund) {
+else if (arventRefund && !isArvent) {
     statusHtml = `<div class="status-tile cancelled" data-pl="🚫 Anulowana – zwrot płatności" data-en="🚫 Cancelled – payment refunded">🚫 ${isEn ? 'Cancelled – payment refunded' : 'Anulowana – zwrot płatności'}</div>`;
 }
-else if (awaitingSupplier) {
+else if (awaitingSupplier && !isArvent) {
     statusHtml = `<div class="status-tile pending" data-pl="💳 Opłacona – czeka na potwierdzenie" data-en="💳 Paid – awaiting confirmation">💳 ${isEn ? 'Paid – awaiting confirmation' : 'Opłacona – czeka na potwierdzenie'}</div>`;
 }
 else if (booking.status === 'pending') {
@@ -4286,9 +4288,10 @@ else if (arventWaiting) {
     actionsHtml += `<span class="timer-badge supplier-timer" data-deadline="${booking.supplier_confirmation_deadline || ''}" style="font-size:13px; margin-top:0; color:var(--orange);">⌛ --:--:--</span>`;
 }
 else if (arventReview) {
-    actionsHtml += `<span style="font-size:11px; color:var(--gray); max-width:240px;">${isEn
-        ? 'We are clarifying the status of this booking with the rental company. Your payment is safe; Ride24 will contact you.'
-        : 'Wyjaśniamy status tej rezerwacji z wypożyczalnią. Twoja płatność jest bezpieczna – Ride24 skontaktuje się z Tobą.'}</span>`;
+    actionsHtml += `<span style="font-size:11px; color:var(--gray); max-width:240px;">${isArvent
+        ? (isEn ? 'Ride24 is verifying the booking.' : 'Ride24 weryfikuje rezerwację.')
+        : (isEn ? 'We are clarifying the status of this booking with the rental company. Your payment is safe; Ride24 will contact you.'
+        : 'Wyjaśniamy status tej rezerwacji z wypożyczalnią. Twoja płatność jest bezpieczna – Ride24 skontaktuje się z Tobą.')}</span>`;
 }
 else if (arventRefund) {
     const reason = ['ARVENT_APPROVAL_TIMEOUT','KAYFLEET_APPROVAL_TIMEOUT'].includes(booking.refund_reason)
@@ -5943,18 +5946,17 @@ window.r24OpenPaymentBookingCard = async function(bookingId, trigger = null) {
         if (!modal || !body) return;
         const status = booking.status || "";
         const refund = booking.refund_status || "";
-        const isArvent = booking.car_classes?.partners?.api_provider === "arvent_kolaycar";
+        const isArvent = booking.car_classes?.partners?.api_provider === "arvent_kolaycar" || booking.partner_id === "bf29a373-c464-4cec-87a7-c3218ea1ea51";
         const isFast = booking.car_classes?.partners?.api_provider === "kayfleet" || booking.partner_id === "776e8e67-0d41-4349-801c-f48fecfdc1d5";
         const supplierPending = status === "pending" && ["payment_provider_pending","payment_unknown"].includes(booking.api_status);
         let statusText = translateStatus(status, isEn ? "en" : "pl");
-        if ((isArvent || isFast) && status === "pending" && booking.api_status === "payment_provider_pending") {
+        if (!isArvent && isFast && status === "pending" && booking.api_status === "payment_provider_pending") {
             statusText = isEn ? "Awaiting partner confirmation" : "Oczekuje na potwierdzenie partnera";
-        } else if ((isArvent || isFast) && status === "pending" && booking.api_status === "payment_unknown") {
+        } else if (!isArvent && isFast && status === "pending" && booking.api_status === "payment_unknown") {
             statusText = isEn ? "Under review" : "Wymaga weryfikacji";
-        } else if (supplierPending) {
+        } else if (!isArvent && supplierPending) {
             statusText = isEn ? "Paid – awaiting confirmation" : "Opłacona – czeka na potwierdzenie";
-        } else if (isArvent && ["rejected","expired"].includes(status) && ["pending","completed","failed"].includes(refund)) {
-            statusText = isEn ? "Cancelled – payment refund" : "Anulowana – zwrot płatności";
+        
         }
         // Same red/green/yellow meaning as the payment row, independent from refund label.
         const cardState = ["cancelled","rejected","expired","payment_expired"].includes(status) || refund === "completed"
