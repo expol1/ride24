@@ -262,13 +262,25 @@ async function pendingDriverReceipt(d:Record<string,unknown>, input:any, evidenc
   ||d.depositPrice!==0||d.depositCreditCardRequired!==false||d.totalKMLimit!==0||d.paidAmount!==0
   ||typeof d.oneWayFee!=="number"||d.oneWayFee!==Number(evidence.one_way_fee)
   ||!Number.isSafeInteger(input.extrasCents)||input.extrasCents<=0
-  ||typeof d.extraPrice!=="number"||Math.abs(d.extraPrice*100-input.extrasCents)>1e-6
-  ||(d.oneWayFeePayToDelivery!=null&&d.oneWayFeePayToDelivery!==true)
-  ||(d.extraPricePayToDelivery!=null&&d.extraPricePayToDelivery!==true))return false;
+  ||typeof d.extraPrice!=="number"||Math.abs(d.extraPrice*100-input.extrasCents)>1e-6)return false;
+ // Status 0 proves receipt, not final payment terms. Live Arvent returned
+ // false for both pay-to-delivery flags despite the true request and paidAmount=0.
+ // Never use this limited receipt check to approve, issue a voucher or refund.
  if((d.excess!=null||d.rentalConditions!=null)&&!arventInsuranceIncluded(d))return false;
  if(typeof d.reservationTokenText==="string"&&(await tokenDigest(d.reservationTokenText))!==evidence.token_digest)return false;
  const items=d.reservationExtras??d.extras;
- return items==null||(Array.isArray(items)&&items.length===0)||arventReceiptExtrasMatch(items,expected);
+ if(arventReceiptExtrasMatch(items,expected))return true;
+ // Live Arvent 17C1D1A169DE: request Mn41, receipt code/extraCode/apiExtraCode 5
+ // with Ek Sürücü, one piece, daily rate and exact aggregate amount.
+ // This alias is accepted only for status-0 receipt, not final approval.
+ if(!Array.isArray(items)||items.length!==1)return false;
+ const x=items[0],days=Number(d.rentalDuration);
+ return String(x?.code)==="5"&&String(x?.extraCode)==="5"&&String(x?.apiExtraCode)==="5"
+   &&/^(ek sürücü|additional driver)$/iu.test(String(x?.extraName??"").trim())
+   &&Number(x?.piece)===1&&Number(x?.extraRentalType)===1
+   &&Number.isInteger(days)&&days>0&&days<=366
+   &&typeof x?.price==="number"&&x.price>0&&x.apiPrice===x.price
+   &&Math.abs(x.price*days*100-input.extrasCents)<1e-6;
 }
 export async function arventBookingStatus(c:PartnerApiCredentials,reference:string,bookingId?:string):Promise<Record<string,unknown>> {
  const booking=await bookingContextFor(c,reference,bookingId);
