@@ -95,6 +95,12 @@ serve(async(req: Request)=>{
       // Do not query supplier offers for a different time or pickup/return
       // than the Ride24 quote. This also protects against tampered form data.
       assertApiQuoteContext(q.raw_response,body);
+      const pilot=q.raw_response?.arvent_pilot===true;
+      if(pilot){
+        const {arventPilotAccess,arventPilotQuoteRoute}=await import('../_shared/arvent-kolaycar-contract.mjs');
+        if(!await arventPilotAccess(admin,user.id,arventPilotQuoteRoute(q,time(body.pickup_time),time(body.return_time))))
+          throw new BookingOptionsError('QUOTE_EXPIRED','Oferta testowa niedostępna.','Certification offer unavailable.',409);
+      }
       const rental=Number(q.partner_net_total), fee=Number(q.commission_total), total=Number(q.final_total);
       if(![rental,fee,total].every(v=>Number.isFinite(v)&&v>=0)||total<=0||Math.abs(rental+fee-total)>0.05)
         throw new BookingOptionsError('QUOTE_EXPIRED','Nie można potwierdzić ceny. Wyszukaj ponownie.','The price cannot be confirmed. Please search again.',409);
@@ -143,14 +149,14 @@ serve(async(req: Request)=>{
         'Nie można potwierdzić konfiguracji dodatków. Spróbuj ponownie.',
         'Cannot verify the extras configuration. Please try again.',503);
       const settings=configuration?.api_settings||{};
-      const certified=settings.arvent_extras_pricing_certified===true;
+      const certified=pilot || settings.arvent_extras_pricing_certified===true;
       if(body.additional_driver_id)
         throw new BookingOptionsError('ARVENT_ADDITIONAL_DRIVER_IDENTITY_NOT_REQUIRED',
           'W Arvent wybierz płatny dodatek „Dodatkowy kierowca” bez podawania danych tej osoby.',
           'For Arvent select the paid Additional driver option; personal details are not collected online.',400);
       const typeMap=settings.arvent_extra_billing_types && typeof settings.arvent_extra_billing_types==='object'
          && !Array.isArray(settings.arvent_extra_billing_types) ? settings.arvent_extra_billing_types : {};
-      const driverCode=settings.arvent_additional_driver_certified===true
+      const driverCode=pilot ? 'Mn41' : settings.arvent_additional_driver_certified===true
         ? settings.arvent_additional_driver_code : null;
       const effectiveItems=arventPricedExtrasCatalog(offerExtras.items,typeMap,certified,driverCode);
       const selected=body.extras||[];

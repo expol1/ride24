@@ -793,11 +793,21 @@ let query = db
                 let apiSurchargesUnconfirmed = false;
                 let apiUnavailable = [];
                 try {
+                    // Only the controlled certification period needs the
+                    // authenticated user. Server verifies identity and exact route.
+                    let pilotAuthorization = {};
+                    if (filters.pickup_date === "2027-03-10" && filters.drop_date === "2027-03-14") {
+                        try {
+                            const {data:{session}} = await db.auth.getSession();
+                            if (session?.access_token) pilotAuthorization = {Authorization: "Bearer " + session.access_token};
+                        } catch { /* anonymous search remains unchanged */ }
+                    }
                     const apiResponse = await fetch(supabaseUrl + "/functions/v1/search-api", {
                         method: "POST",
                         headers: {
                             "Content-Type": "application/json",
-                            "apikey": supabaseKey
+                            "apikey": supabaseKey,
+                            ...pilotAuthorization
                         },
                         body: JSON.stringify({
                             caravelDriverAge: await driverAge,

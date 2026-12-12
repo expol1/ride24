@@ -297,3 +297,29 @@ test("supplier oneWayFee is included once in totalPrice and missing drop fees bl
  assert.equal(offer.public_price_total,150);
  for(const fee of [undefined,-1,0,151])assert.equal(arventOfferRows(ok([{...vehicle,oneWayFee:fee}]),route).length,0);
 });
+
+test("Arvent pilot requires verified prior test owner, enabled switch, exact route and unexpired window",async()=>{
+ const {arventPilotAccess,arventPilotRoute,arventPilotVerifiedUser}=await import("../../supabase/functions/_shared/arvent-kolaycar-contract.mjs");
+ const owner="00000000-0000-4000-8000-000000000123",other="00000000-0000-4000-8000-000000000456";
+ const route={pickup_location_id:"7",dropoff_location_id:"12",pickup_date:"2027-03-10",return_date:"2027-03-14",pickup_time:"12:00",return_time:"12:00"};
+ const now=Date.parse("2026-12-12T10:00:00Z");
+ let enabled=true,priorStatus="completed",active=true;
+ const admin={auth:{getUser:async token=>token==="owner-token"?{data:{user:{id:owner}}}:{error:{message:"invalid"}}},
+  from(table){const where={};return {select(){return this;},eq(k,v){where[k]=v;return this;},
+    async maybeSingle(){return {data:table==="partners"?{active,api_enabled:true,api_provider:"arvent_kolaycar",
+      api_settings:{arvent_pilot_enabled:enabled,arvent_certified:true}}:
+      where.client_id===owner&&where.reservation_code==="R24-C6A7DA"&&where.refund_status===priorStatus?{id:"previous"}:null};}};}};
+ const request=token=>new Request("https://example.invalid",{headers:token?{Authorization:"Bearer "+token}:{}});
+ assert.equal(await arventPilotVerifiedUser(admin,request("owner-token")),owner);
+ assert.equal(await arventPilotVerifiedUser(admin,request("forged")),null);
+ assert.equal(await arventPilotVerifiedUser(admin,request()),null);
+ assert.equal(arventPilotRoute(route),true);
+ assert.equal(await arventPilotAccess(admin,owner,route,now),true);
+ for(const id of [null,other,"admin",undefined])assert.equal(await arventPilotAccess(admin,id,route,now),false);
+ for(const patch of [{pickup_location_id:"12"},{dropoff_location_id:"13"},{return_date:"2027-03-15"},{pickup_time:"10:00"}])
+  assert.equal(await arventPilotAccess(admin,owner,{...route,...patch},now),false);
+ assert.equal(await arventPilotAccess(admin,owner,route,Date.parse("2026-12-15T00:00:00Z")),false);
+ enabled=false;assert.equal(await arventPilotAccess(admin,owner,route,now),false);
+ enabled=true;priorStatus="pending";assert.equal(await arventPilotAccess(admin,owner,route,now),false);
+ priorStatus="completed";active=false;assert.equal(await arventPilotAccess(admin,owner,route,now),false);
+});
