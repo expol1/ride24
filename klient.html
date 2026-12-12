@@ -4274,10 +4274,15 @@ if (arventDispatching) {
 }
 else if (arventWaiting) {
     // Paid, not confirmed yet: no voucher. Countdown uses the server clock.
-    actionsHtml += `<span style="font-size:11px; color:var(--gray); max-width:240px;">${isEn
-        ? 'The rental company has received your booking. We are waiting for confirmation that the car is available. Once approved you will automatically receive the voucher.'
-        : 'Wypożyczalnia otrzymała Twoją rezerwację. Oczekujemy na potwierdzenie dostępności samochodu. Po zatwierdzeniu automatycznie otrzymasz voucher.'}</span>`;
-    actionsHtml += `<span style="font-size:10px; color:var(--gray); font-weight:700; text-transform:uppercase;">${isEn ? 'Time left for confirmation:' : 'Pozostały czas na potwierdzenie:'}</span>`;
+    if (isArvent) {
+        // Match the compact local-partner countdown; the status tile already explains the wait.
+        actionsHtml += `<span style="font-size:10px; color:var(--gray); font-weight:700; text-transform:uppercase;" data-pl="Decyzja partnera:" data-en="Partner decision:">${isEn ? 'Partner decision:' : 'Decyzja partnera:'}</span>`;
+    } else {
+        actionsHtml += `<span style="font-size:11px; color:var(--gray); max-width:240px;">${isEn
+            ? 'The rental company has received your booking. We are waiting for confirmation that the car is available. Once approved you will automatically receive the voucher.'
+            : 'Wypożyczalnia otrzymała Twoją rezerwację. Oczekujemy na potwierdzenie dostępności samochodu. Po zatwierdzeniu automatycznie otrzymasz voucher.'}</span>`;
+        actionsHtml += `<span style="font-size:10px; color:var(--gray); font-weight:700; text-transform:uppercase;">${isEn ? 'Time left for confirmation:' : 'Pozostały czas na potwierdzenie:'}</span>`;
+    }
     actionsHtml += `<span class="timer-badge supplier-timer" data-deadline="${booking.supplier_confirmation_deadline || ''}" style="font-size:13px; margin-top:0; color:var(--orange);">⌛ --:--:--</span>`;
 }
 else if (arventReview) {
