@@ -5,7 +5,7 @@ import {isCaravelBooking} from "../_shared/caravel-production-hold.mjs";
 import {loadCaravelRelease, type CaravelRelease} from "../_shared/caravel-release.ts";
 import {caravelFeeLabel} from "../_shared/caravel-fee-label.ts";
 import {searchCaravelOffers} from "../_shared/caravel-search.ts";
-import {arventLeadTimeAllowed,ARVENT_MIN_LEAD_HOURS,ARVENT_MIN_LEAD_MESSAGE,arventPilotAccess,arventPilotVerifiedUser} from "../_shared/arvent-kolaycar-contract.mjs";
+import {arventLeadTimeAllowed,ARVENT_MIN_LEAD_HOURS,ARVENT_MIN_LEAD_MESSAGE,arventPilotAccess,arventPilotVerifiedUser,arventPublicOneWayEnabled} from "../_shared/arvent-kolaycar-contract.mjs";
 import {caravelProductionReadClient} from "../_shared/caravel-paid-fulfillment.ts";
 import { rentalDuration, meetsMinimumRental } from "../_shared/rental-duration.ts";
 import {
@@ -634,7 +634,7 @@ async function searchPartner(
       return_time: returnTime,
       currency: partnerCurrency,
     };
-  const pilot = partner.api_provider === "arvent_kolaycar" && await arventPilotAccess(admin, pilotUserId, searchInput);
+  const pilot = partner.api_provider === "arvent_kolaycar" && !!pilotUserId && !await arventPublicOneWayEnabled(admin,pickupLocation.partner_id) && await arventPilotAccess(admin, pilotUserId, searchInput);
   const groups = (pilot
     ? await (await import("../_shared/arvent-kolaycar.ts")).arventSearch(credentials, searchInput, true)
     : await searchProvider(partner.api_provider, credentials, searchInput))
