@@ -7,7 +7,7 @@ import {
  ARVENT_ORIGIN, ARVENT_PATHS, arventDate, arventQuery, supplierData,
  arventLocationRows, arventGroupRows, arventOfferRows, arventCatalogRows, arventOfferExtrasRows, arventAssertVehicleOnlyExtrasSafe,
  arventOneWayFee, arventTermsKey, arventInsuranceIncluded, arventOfferMatchesTerms, arventReservationStatus, arventSavePayload, arventSavedRouteMatches,
- arventLeadTimeAllowed,
+ arventLeadTimeAllowed, arventPilotRoute, arventPilotAccess,
 } from "./arvent-kolaycar-contract.mjs";
 
 type SearchInput={
@@ -119,13 +119,13 @@ function searchPath(input:SearchInput):string {
   currencyCode:"EUR",languageCode:"EN",
  });
 }
-export async function arventSearch(c:PartnerApiCredentials,input:SearchInput):Promise<ApiVehicleGroup[]>{
+export async function arventSearch(c:PartnerApiCredentials,input:SearchInput,authorizedPilot=false):Promise<ApiVehicleGroup[]>{
  // Less than 47h before pickup: no offers. The same search runs again before
  // SaveReservation, so a paid booking that crosses the limit is refunded
  // before anything is sent to Arvent.
  if(rentalDuration(input.pickup_date,input.return_date,input.pickup_time||"",input.return_time||"").fullDays<3 ||
     !arventLeadTimeAllowed(input.pickup_date,input.pickup_time) ||
-    (input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true"))return [];
+    (input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true" && !(authorizedPilot===true && arventPilotRoute(input))))return [];
  const response=await request(c,searchPath(input));
  return arventOfferRows(response,{...input,currency:"EUR"}) as ApiVehicleGroup[];
 }
@@ -329,8 +329,22 @@ function allowSupplierMutation():void {
   throw Error("PARTNER_API_ERROR:ARVENT_WRITES_NOT_CERTIFIED");
 }
 async function prepareReservation(c:PartnerApiCredentials,input:BookingInput){
- if(input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true")
-  throw Error("PARTNER_API_ERROR:ARVENT_ONE_WAY_PAYMENT_UNVERIFIED");
+ if(input.pickup_location_id!==input.dropoff_location_id && Deno.env.get("ARVENT_ONE_WAY_CERTIFIED")!=="true"){
+  // A paid workflow may not inherit a browser-controlled override. Re-check
+  // the actual booking owner and server-created pilot quote on every write.
+  if(!arventPilotRoute(input))throw Error("PARTNER_API_ERROR:ARVENT_ONE_WAY_PAYMENT_UNVERIFIED");
+  const admin=serviceClient();
+  const {data:b,error:be}=await admin.from("bookings").select("client_id,api_quote_id")
+   .eq("id",input.ride24_booking_id).eq("partner_id",c.partner_id).maybeSingle();
+  if(be||!b?.api_quote_id||!await arventPilotAccess(admin,b.client_id,input))
+   throw Error("PARTNER_API_ERROR:ARVENT_ONE_WAY_PAYMENT_UNVERIFIED");
+  const {data:q,error:qe}=await admin.from("api_quotes").select("raw_response,booking_id")
+   .eq("id",b.api_quote_id).eq("partner_id",c.partner_id).maybeSingle();
+  if(qe||q?.booking_id!==input.ride24_booking_id||q?.raw_response?.arvent_pilot!==true
+   ||input.driver_code!=="Mn41"||input.extra_selections?.length!==1
+   ||input.extra_selections[0]?.code!=="Mn41"||input.extra_selections[0]?.quantity!==1)
+   throw Error("PARTNER_API_ERROR:ARVENT_ONE_WAY_PAYMENT_UNVERIFIED");
+ }
  if(Number(input.partner_discount_percent??0)!==0||!Number.isFinite(input.partner_amount)
   ||(input.partner_amount??0)<=0)
   throw Error("PARTNER_API_ERROR:ARVENT_PRICING_OR_EXTRAS_UNSUPPORTED");
