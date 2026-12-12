@@ -6,6 +6,8 @@
 // an authenticated sender (DKIM), the paid Ride24 booking it names, the live
 // Arvent API record (status 0 or 1, never 3/6) and a successful Stripe payment.
 
+import { arventReceiptExtrasMatch } from "./arvent-extras-pricing.mjs";
+
 const MAX_TEXT = 40000;
 export const ARVENT_DOCUMENT_TITLE = "VEHICLE DELIVERY CERTIFICATE";
 export const ARVENT_SENDER_DOMAIN = "arventcarrental.com";
@@ -114,13 +116,35 @@ export function parseArventCertificate(input, meta = {}) {
     if (["extras", "vehicle_category"].includes(k)) continue;
     if (v === null || v === undefined || (typeof v === "object" && v.cents == null)) errors.push("FIELD_" + k.toUpperCase());
   }
-  // A blank extras section is the only accepted extras state until
-  // Arvent paid extras are certified (code 2 is verified separately).
+  // The parsed extras block is verified against the accepted paid quote and live receipt below.
   return { ok: errors.length === 0, doc, errors };
 }
 
 const sameMoney = (m, cents, cur = "EUR") => !!m && m.currency === cur && m.cents === cents;
 const toCents = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
+// The only paid optional service currently certified for this supplier is
+// the exact offer-bound additional driver. Never equate catalogue ID 2
+// with a reservation product code or accept an unexpected receipt item.
+function verifiedReceiptExtras(live, quote, evidence) {
+  const accepted = quote?.raw_response?.ride24_options?.arvent_extra;
+  const cents = accepted?.extras_cents ?? 0;
+  const actual = live?.reservationExtras ?? live?.extras;
+  if (cents === 0) return arventReceiptExtrasMatch(actual, []) && toCents(live?.extraPrice ?? 0) === 0;
+  if (!Number.isSafeInteger(cents) || cents <= 0 || accepted?.pricing_certified !== true
+      || !Array.isArray(accepted.selected) || accepted.selected.length !== 1) return false;
+  const item = accepted.selected[0];
+  const driver = typeof accepted.driver_code === "string" && accepted.driver_code !== "2"
+    && /^[a-z0-9_-]{1,60}$/i.test(accepted.driver_code)
+    && item?.code === accepted.driver_code && item.kind === "additional_driver"
+    && item.required === false && item.quantity === 1 && item.billing === "day"
+    && Number.isSafeInteger(item.unit_cents) && item.unit_cents > 0
+    && Number.isInteger(item.days) && item.days === live?.rentalDuration
+    && item.total_cents === cents && item.unit_cents * item.days === cents;
+  return driver && live?.extraPricePayToDelivery === true
+    && typeof live.extraPrice === "number" && live.extraPrice === cents / 100
+    && arventReceiptExtrasMatch(evidence?.extras, accepted.selected)
+    && arventReceiptExtrasMatch(actual, accepted.selected);
+}
 const timeHHMM = (t) => String(t ?? "").slice(0, 5);
 function maskedEmailMatches(masked, email) {
   // Arvent masks as "rid****@t.pl": visible prefix + full domain.
@@ -178,8 +202,10 @@ export function verifyArventCertificate({ doc, booking, workflow, live, quote, e
   fail("RENTAL_AMOUNT", doc.daily_rate_cents * doc.billed_days === doc.rental_amount_cents
     && doc.daily_rate_cents === toCents(live?.dailyPrice));
   fail("EXTRAS", sameMoney(doc.extras_amount, extrasCents) && toCents(live?.extraPrice ?? 0) === extrasCents
-    && (extrasCents === 0 ? doc.extras.length === 0 && (!Array.isArray(live?.reservationExtras) || live.reservationExtras.length === 0) : true));
-  fail("ONE_WAY_FEE", sameMoney(doc.one_way_fee, oneWay) && toCents(live?.oneWayFee ?? 0) === oneWay);
+    && verifiedReceiptExtras(live, quote, evidence)
+    && (extrasCents === 0 ? doc.extras.length === 0 : doc.extras.some(line => /(?:^| )(?:additional driver|extra driver|ek surucu)(?: |$)/.test(norm(line)))));
+  fail("ONE_WAY_FEE", sameMoney(doc.one_way_fee, oneWay) && toCents(live?.oneWayFee ?? 0) === oneWay
+    && (oneWay === 0 || live?.oneWayFeePayToDelivery === true));
   fail("TOTAL", sameMoney(doc.total, total) && toCents(live?.totalPrice) === total
     && doc.rental_amount_cents + doc.extras_amount.cents + doc.one_way_fee.cents === total);
   fail("PAID_AMOUNT", sameMoney(doc.paid, 0) && toCents(live?.paidAmount ?? 0) === 0);
@@ -208,12 +234,14 @@ export function verifyArventCertificate({ doc, booking, workflow, live, quote, e
 const LIVE_FIELDS = ["reservationNumber","agencyReservationReference","reservationStatusType","currencyCode","totalPrice",
   "depositPrice","depositCreditCardRequired","totalKMLimit","pickupLocationId","returnLocationId","pickupDate","returnDate",
   "pickupLocationName","returnLocationName","vehicleName","rentalDuration","vehicleCategoryTypeName","transmissionTypeName",
-  "fuelTypeName","dailyPrice","extraPrice","oneWayFee","paidAmount","reservationDate","reservationExtras","statusName"];
+  "fuelTypeName","dailyPrice","extraPrice","oneWayFee","paidAmount","reservationDate","reservationExtras","statusName",
+  "oneWayFeePayToDelivery","extraPricePayToDelivery"];
 export function arventLiveSummary(data, { booking, quote, evidence }) {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("ARVENT_BOOKING_SHAPE");
   const raw = typeof data.reservationStatusType === "number" ? data.reservationStatusType : null;
-  const extrasCents = Number(quote?.raw_response?.ride24_options?.arvent_extra?.extras_cents ?? 0);
-  const extras = Array.isArray(data.reservationExtras) ? data.reservationExtras : [];
+  const actualExtras = data.reservationExtras ?? data.extras;
+  const extras = Array.isArray(actualExtras) ? actualExtras : [];
+  const extrasVerified = verifiedReceiptExtras(data, quote, evidence);
   const terms = booking?.partner_currency === "EUR" && data.currencyCode === "EUR"
     && toCents(data.totalPrice) === toCents(booking?.partner_net_price_snapshot)
     && data.depositPrice === 0 && data.depositCreditCardRequired === false && data.totalKMLimit === 0
@@ -221,17 +249,18 @@ export function arventLiveSummary(data, { booking, quote, evidence }) {
     && String(data.pickupLocationId) === String(quote?.pickup_location_external_id)
     && String(data.returnLocationId) === String(quote?.dropoff_location_external_id)
     && toCents(data.oneWayFee ?? 0) === toCents(evidence?.one_way_fee ?? 0)
+    && (toCents(evidence?.one_way_fee ?? 0) === 0 || data.oneWayFeePayToDelivery === true)
     && (data.agencyReservationReference == null || data.agencyReservationReference === booking?.reservation_code);
   const provider_payload = Object.fromEntries(LIVE_FIELDS.filter((k) => data[k] !== undefined)
     .map((k) => [k, k === "reservationExtras" ? extras.slice(0, 20) : typeof data[k] === "string" ? data[k].slice(0, 500) : data[k]]));
+  if (Array.isArray(actualExtras) && data.reservationExtras === undefined) provider_payload.reservationExtras = extras.slice(0, 20);
   return {
     booking_reference: typeof data.reservationNumber === "string" ? data.reservationNumber : null,
     supplier_status_type: raw,
     status: raw === 1 ? "confirmed" : raw === 3 ? "cancelled" : "pending",
     terms_verified: terms === true,
-    // Paid extras remain uncertified: only an extras-free reservation passes.
-    extras_verified: extrasCents === 0 && extras.length === 0 && toCents(data.extraPrice ?? 0) === 0,
-    needs_manual_review: !(terms === true),
+    extras_verified: extrasVerified === true,
+    needs_manual_review: !(terms === true && extrasVerified === true),
     provider_payload,
   };
 }
