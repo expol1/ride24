@@ -1367,6 +1367,10 @@
         .equipment-info-actions{position:sticky;bottom:-26px;padding-top:12px;background:white;z-index:2;}
         #equipmentInfoModal[data-r24-arvent] .equipment-info-actions{position:static;bottom:auto;}
         #termsModal .r24-extras-callout[hidden]{display:none!important;}
+        #arventAdditionalDriverNote[hidden]{display:none!important;}
+        #arventAdditionalDriverStatus .booking-extra-row{margin:0;padding:10px 12px;}
+        #arventAdditionalDriverStatus small{display:block;color:#64748b;font-size:12px;line-height:1.5;}
+        #arventAdditionalDriverStatus .r24-extra-switch{flex-shrink:0;}
         @media(max-width:560px){.booking-extra-row{padding:11px;gap:9px}.equipment-info-box{padding:18px!important}.equipment-info-actions{bottom:-18px}}
         #termsModal .modal-box,.equipment-info-box {max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;}
     
@@ -2522,7 +2526,7 @@ Dodaj opinię w Trustpilot
     </script>
     <script src="assets/caravel-consent.js?v=20261120-extras-label-1"></script>
     <script type="module">
-    import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261208-rcz-age1";
+    import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261212-arvent-driver-summary1";
     import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
@@ -3428,7 +3432,7 @@ document.addEventListener("click", async function(e) {
            // supplier catalogue entries from offer-priced/bookable extras.
            // All other partners retain the original title and picker behavior.
            if (callout) {
-               callout.hidden = false;
+               callout.hidden = !!on;
                callout.style.removeProperty("display");
            }
            if (extrasInfo) extrasInfo.hidden = true;
@@ -3950,7 +3954,7 @@ document.addEventListener("click", async function(e) {
         }
                 window.openEquipmentInfoModal = function() {
             const modal = document.getElementById("equipmentInfoModal");
-            if (!modal) return;
+            if (!modal || (window.r24ArventForm && document.querySelector("#termsModal .r24-extras-callout")?.hidden)) return;
             modal.style.display = "flex";
         }
 
@@ -6170,8 +6174,7 @@ window.closeReviewModal = function() {
                    </button>
                 </p>
                 <div id="arventAdditionalDriverNote" hidden>
-                    <strong data-pl="Dodatkowy kierowca" data-en="Additional driver">Dodatkowy kierowca</strong>
-                    <div id="arventAdditionalDriverStatus" role="status"></div>
+                    <div id="arventAdditionalDriverStatus"></div>
                 </div>
             </div>
 
