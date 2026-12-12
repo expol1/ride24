@@ -85,3 +85,30 @@ test('Arvent voucher stays pending until supplier confirms every requested code 
  assert.equal(arventReceiptExtrasMatch([{code:'2',piece:1},{code:'6',piece:2},{code:'6',piece:2}],selected),false);
  assert.equal(arventReceiptExtrasMatch(undefined,[]),true);
 });
+
+test('Arvent certified Mn41 uses the live daily price, including supplier price changes',()=>{
+ const driver={code:'Mn41',name:'Ek Sürücü',price_eur:3.62,billing_type:'1',
+  quantity_increasable:false,required:false};
+ for(const [price,cents] of [[3.62,1448],[4,1600],[5.15,2060]]){
+  const quote=arventSelectedExtrasQuote({items:[{...driver,price_eur:price}],
+    selections:[{id:'Mn41',quantity:1}],billedDays:4,certified:true,driverCode:'Mn41'});
+  assert.equal(quote.total_cents,cents);
+  assert.deepEqual(quote.selected,[{code:'Mn41',piece:1}]);
+  assert.equal(quote.items[0].kind,'additional_driver');
+  const totals=arventBookingTotals({rentalCents:26949,ride24FeeCents:1000,
+    extrasCents:cents,loyaltyPercent:0,nbpRate:4.25});
+  assert.equal(totals.partner_cents,26949+cents);
+  assert.equal(totals.online_pln_cents,4250);
+ }
+ for(const changed of [{price_eur:0},{price_eur:-1},{price_eur:3.621},{price_eur:NaN},
+  {billing_type:'0'},{required:true},{name:'IMM insurance'}]){
+  assert.throws(()=>arventSelectedExtrasQuote({items:[{...driver,...changed}],
+   selections:[{id:'Mn41',quantity:1}],billedDays:4,certified:true,driverCode:'Mn41'}));
+ }
+ for(const config of [{certified:false,driverCode:'Mn41'},{certified:true,driverCode:'different'}]){
+  assert.throws(()=>arventSelectedExtrasQuote({items:[driver],
+   selections:[{id:'Mn41',quantity:1}],billedDays:4,...config}));
+ }
+ assert.throws(()=>arventSelectedExtrasQuote({items:[driver],
+  selections:[{id:'Mn41',quantity:2}],billedDays:4,certified:true,driverCode:'Mn41'}));
+});

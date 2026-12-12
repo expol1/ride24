@@ -36,7 +36,10 @@ export function arventPricedExtrasCatalog(items, certifiedMap = {}, certified = 
     const maxQuantity=driver ? 1 :
       x.quantity_increasable===true && Number.isInteger(x.max_quantity) && x.max_quantity>=1
         ? Math.min(x.max_quantity,10) : 1;
-    const driverTermsMatch = !driver || (!x.required && mode==="day" && x.price_eur===4);
+    // Arvent confirmed a daily charge paid at pickup on 2026-12-12.
+    // Use the live, validated EUR price, not the previously negotiated 4 EUR rate.
+    // Re-quote before checkout and SaveReservation to reject changed prices.
+    const driverTermsMatch = !driver || (!x.required && mode==="day" && valid && x.price_eur>0);
     const paidOptionalAllowed = x.required || driver || x.price_eur===0;
     return {...x, kind:driver?"additional_driver":"other", billing:mode, max_quantity:maxQuantity,
       bookable:certified===true && valid && x.code!=="2" && driverTermsMatch
