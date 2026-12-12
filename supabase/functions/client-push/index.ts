@@ -134,7 +134,7 @@ Deno.serve(async (req) => {
     const testAllowlist = Deno.env.get("PUSH_TEST_ALLOWLIST") ?? "";
     if (notification.type === "booking_confirmed" && booking.partner_id !== FAST_PARTNER_ID) {
       const b = booking;
-      if (!confirmedScopeAllows(String(b.partner_id ?? ""), Deno.env.get("CLIENT_CONFIRMED_SCOPE") ?? "", FAST_PARTNER_ID)) {
+      if (b.partner_id !== "bf29a373-c464-4cec-87a7-c3218ea1ea51" && !confirmedScopeAllows(String(b.partner_id ?? ""), Deno.env.get("CLIENT_CONFIRMED_SCOPE") ?? "", FAST_PARTNER_ID)) {
         return await skip("CONFIRMED_SCOPE");
       }
       const { data: partner, error: pe } = await admin.from("partners")
