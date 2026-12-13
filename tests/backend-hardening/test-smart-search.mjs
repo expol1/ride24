@@ -372,3 +372,121 @@ test("Exact country search scopes results before limit and keeps ordinary locati
   assert.deepEqual((await search("oman", "drop")).sort(), ["mct", "sll"]);
   assert.deepEqual(await search("romania", "drop"), []);
 });
+
+
+// Exercise actual homepage code with its real DOM, without any production network calls.
+function returnSwitchFixture() {
+  const dom = new JSDOM(home, { url: "https://ride24.pl/", runScripts: "outside-only" });
+  const w = dom.window, el = id => w.document.getElementById(id);
+  const notices = [], cancelled = [], timers = new Map();
+  let timerId = 0;
+  w.showToast = (message) => notices.push(message);
+  w.Ride24SearchMiss = { cancel: type => cancelled.push(type) };
+  w.Ride24LocationNames = { displayName: item => item.name };
+  w.Ride24RentalDuration = { calculate() {} };
+  w.closeWorldMap = () => {};
+  w.getRide24LocationType = () => "airport";
+  w.setTimeout = (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; };
+  w.clearTimeout = id => timers.delete(id);
+  const start = home.indexOf("    let SELECTED_PICKUP = null;");
+  const end = home.indexOf('    document.addEventListener("DOMContentLoaded", async () => {', start);
+  const mapStart = home.indexOf("    function selectWorldLocation(location)");
+  const mapEnd = home.indexOf('    document.addEventListener("DOMContentLoaded", () => {', mapStart);
+  assert(start >= 0 && end > start && mapStart >= 0 && mapEnd > mapStart);
+  w.eval(home.slice(start, end) + "\n" + home.slice(mapStart, mapEnd) + `
+    setupSmartSearch("smart-search-pickup", "pickup-results", "pickup");
+    setupSmartSearch("smart-search-drop", "drop-results", "drop");
+    setupReturnLocationSwitch();
+    window.returnSwitchTest = {
+      choose: applySearch, map: selectWorldLocation,
+      current: () => ({ pickup: SELECTED_PICKUP, drop: SELECTED_DROP, query: lastQueryId }),
+      enable: differentReturnEnabled
+    };
+  `);
+  const pickupDate = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const dropDate = new Date(Date.now() + 35 * 86400000).toISOString().slice(0, 10);
+  el("pickup-date").value = pickupDate;
+  el("drop-date").value = dropDate;
+  for (const id of ["pickup-time", "drop-time"]) {
+    const option = w.document.createElement("option");
+    option.value = "10:00"; option.textContent = "10:00";
+    el(id).append(option); el(id).value = "10:00";
+  }
+  const point = (id, name) => ({ id, name, location_name: name, city: name, country: "Cyprus", partner_id: "p1", region: "Cyprus", type: "airport" });
+  const a = point("a", "Larnaca Airport (LCA)"), b = point("b", "Paphos Airport (PFO)");
+  const api = w.returnSwitchTest;
+  const toggle = () => el("r24-different-return").click();
+  const type = (id, value) => { el(id).value = value; el(id).dispatchEvent(new w.Event("input", { bubbles: true })); };
+  const submit = () => el("searchBtn").click();
+  const payload = () => JSON.parse(w.localStorage.getItem("searchParams"));
+  return { w, el, a, b, api, toggle, type, submit, payload, notices, cancelled, timers, close: () => w.close() };
+}
+test("Return switch defaults to same location, keeps payload shape and does not search for hidden drop", () => {
+  const s = returnSwitchFixture();
+  try {
+    assert.equal(s.api.enable(), false);
+    assert.equal(s.el("r24-return-switch-row").hidden, false);
+    assert.equal(s.el("r24-return-location-group").hidden, true);
+    assert.equal(s.el("smart-search-drop").disabled, true);
+    s.api.choose(s.a, "pickup");
+    assert.equal(s.api.current().drop.id, s.a.id);
+    const before = s.api.current().query;
+    s.type("smart-search-drop", "Paphos");
+    assert.equal(s.api.current().query, before);
+    s.submit();
+    assert.equal(s.payload().pickup_location.id, s.a.id);
+    assert.deepEqual(s.payload().drop_location, s.payload().pickup_location);
+    assert.deepEqual(Object.keys(s.payload()).sort(), ["drop_date", "drop_location", "drop_time", "pickup_date", "pickup_location", "pickup_time"]);
+  } finally { s.close(); }
+});
+test("Different return requires a real selection and sends the selected point", () => {
+  const s = returnSwitchFixture();
+  try {
+    s.api.choose(s.a, "pickup"); s.toggle();
+    assert.equal(s.el("r24-return-location-group").hidden, false);
+    assert.equal(s.el("smart-search-drop").disabled, false);
+    assert.equal(s.api.current().drop, null);
+    s.submit(); assert.equal(s.payload(), null); assert.equal(s.notices.length, 1);
+    s.type("smart-search-drop", "Paphos");
+    s.submit(); assert.equal(s.payload(), null);
+    s.api.choose(s.b, "drop"); s.submit();
+    assert.equal(s.payload().pickup_location.id, s.a.id);
+    assert.equal(s.payload().drop_location.id, s.b.id);
+  } finally { s.close(); }
+});
+test("Switching off cancels stale drop lookup and restores same-location; reopening discards stale point", () => {
+  const s = returnSwitchFixture();
+  try {
+    s.api.choose(s.a, "pickup"); s.toggle();
+    s.type("smart-search-drop", "Paphos"); const pending = s.api.current().query;
+    s.toggle(); assert(s.api.current().query > pending);
+    assert.equal(s.api.current().drop.id, s.a.id);
+    assert.equal(s.el("drop-results").classList.contains("show"), false);
+    s.toggle(); assert.equal(s.api.current().drop, null);
+    s.api.choose(s.b, "drop"); s.toggle(); s.toggle();
+    assert.equal(s.api.current().drop, null);
+  } finally { s.close(); }
+});
+test("Changing pickup invalidates another return; map selection preserves mode without synthetic searches", () => {
+  const s = returnSwitchFixture();
+  try {
+    s.api.choose(s.a, "pickup"); s.toggle(); s.api.choose(s.b, "drop");
+    s.type("smart-search-pickup", "Larnaca");
+    assert.equal(s.api.current().pickup, null); assert.equal(s.api.current().drop, null);
+    s.api.map(s.a);
+    assert.equal(s.api.current().pickup.id, s.a.id);
+    assert.equal(s.api.current().drop, null);
+    assert.equal(s.api.enable(), true);
+    assert.equal(s.el("smart-search-pickup").value, s.a.name);
+    s.toggle(); s.api.map(s.b);
+    assert.deepEqual(s.api.current().pickup, s.api.current().drop);
+    assert.equal(s.el("smart-search-drop").value, s.b.name);
+  } finally { s.close(); }
+});
+test("Toggling return does not invalidate a pending pickup search", () => {
+  const s = returnSwitchFixture();
+  try {
+    s.type("smart-search-pickup", "Larnaca"); const pending = s.api.current().query;
+    s.toggle(); s.toggle(); assert.equal(s.api.current().query, pending);
+  } finally { s.close(); }
+});

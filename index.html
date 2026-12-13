@@ -1405,6 +1405,31 @@
             letter-spacing: 0.5px;
         }
 
+        /* Homepage-only return location switch. */
+        #searchForm #r24-return-switch-row[hidden],
+        #searchForm #r24-return-location-group[hidden] { display: none !important; }
+        #searchForm .r24-return-switch {
+            display: inline-flex; align-items: center; gap: 10px;
+            width: fit-content; max-width: 100%; cursor: pointer;
+            font-size: 13px; font-weight: 600; color: var(--blue-dark);
+            text-transform: none; letter-spacing: normal; margin: 0;
+        }
+        #searchForm .r24-return-switch input {
+            appearance: none; -webkit-appearance: none;
+            width: 44px; height: 24px; flex: 0 0 44px;
+            border: 1px solid #64748b; border-radius: 999px;
+            background: #64748b; position: relative; margin: 0; cursor: pointer;
+        }
+        #searchForm .r24-return-switch input::after {
+            content: ""; position: absolute; width: 18px; height: 18px;
+            top: 2px; left: 2px; border-radius: 50%; background: #fff;
+        }
+        #searchForm .r24-return-switch input:checked {
+            background: var(--blue-dark, #0074a6); border-color: var(--blue-dark, #0074a6);
+        }
+        #searchForm .r24-return-switch input:checked::after { left: 22px; }
+        #searchForm .r24-return-switch input:focus-visible { outline: 2px solid #0074a6; outline-offset: 3px; }
+
         .split-inputs {
             display: flex;
             gap: 10px;
@@ -3552,8 +3577,13 @@ body .world-explorer.world-explorer-mobile::before {
                         </div>
                     </div>
 
-                    <div class="form-group full-width">
-                  
+                    <div id="r24-return-switch-row" class="full-width" hidden>
+                        <label class="r24-return-switch">
+                            <input type="checkbox" id="r24-different-return" role="switch" aria-controls="r24-return-location-group" autocomplete="off">
+                            <span data-pl="Zwrot w innym miejscu" data-en="Return to a different location">Zwrot w innym miejscu</span>
+                        </label>
+                    </div>
+                    <div class="form-group full-width" id="r24-return-location-group">
                         <label data-pl="Miejsce zwrotu" data-en="Drop-off location">Miejsce zwrotu</label>
                         <div class="input-wrapper">
                             <img src="icons/location-arrow.svg">
@@ -5251,10 +5281,45 @@ function collectSearchData() {
     // --- 🧠 INTELIGENTNA WYSZUKIWARKA (Wersja Pro) ---
     let SELECTED_PICKUP = null;
     let SELECTED_DROP = null;
-    let isDropManuallyChanged = false; 
+    let isDropManuallyChanged = false;
+    let lastSmartSearchType = null;
     let lastQueryId = 0;
     let isSelectingLocation = false;
     // 🔥 NOWA FLAGA MOBILE
+
+    // The checkbox is only a UI choice; the existing search/booking payload is unchanged.
+    function differentReturnEnabled() {
+        return document.getElementById("r24-different-return").checked;
+    }
+
+    function syncReturnLocation() {
+        const input = document.getElementById("smart-search-drop");
+        const different = differentReturnEnabled();
+        // Cancel only a pending return search, never an unrelated pickup query.
+        if (lastSmartSearchType === 'drop') ++lastQueryId;
+        window.Ride24SearchMiss?.cancel('drop');
+        const results = document.getElementById("drop-results");
+        results.classList.remove("show");
+        results.replaceChildren();
+        isDropManuallyChanged = false;
+        SELECTED_DROP = different ? null : SELECTED_PICKUP;
+        input.value = different || !SELECTED_PICKUP ? "" : document.getElementById("smart-search-pickup").value;
+    }
+
+    function setupReturnLocationSwitch() {
+        const toggle = document.getElementById("r24-different-return");
+        const group = document.getElementById("r24-return-location-group");
+        const input = document.getElementById("smart-search-drop");
+        const update = () => {
+            group.hidden = !toggle.checked;
+            input.disabled = !toggle.checked;
+            syncReturnLocation();
+        };
+        toggle.checked = false;
+        toggle.addEventListener("change", update);
+        update();
+        document.getElementById("r24-return-switch-row").hidden = false;
+    }
 
     async function fetchSmartLocations(query, resultsBox, type) {
         // 🛡️ POPRAWKA: Pobieramy klienta bezpośrednio z okna, tak jak w results.html
@@ -5533,14 +5598,16 @@ function collectSearchData() {
 
         input.addEventListener("input", (e) => {
             // 🔥 BLOKADA MOBILE: Jeśli właśnie wybieramy z listy, ignorujemy event
-            if (isSelectingLocation) return; 
+            if (isSelectingLocation || (type === 'drop' && !differentReturnEnabled())) return;
 
             if (type === 'drop') {
                 isDropManuallyChanged = true;
                 SELECTED_DROP = null; // ręczna zmiana unieważnia poprzedni wybór
             } else {
                 SELECTED_PICKUP = null;
+                syncReturnLocation();
             }
+            lastSmartSearchType = type;
             const query = e.target.value.trim().toLowerCase();
             window.Ride24SearchMiss?.cancel(type);
             clearTimeout(timeout);
@@ -5563,6 +5630,7 @@ function collectSearchData() {
 
     // Funkcja wyboru lokalizacji z listy
     function applySearch(item, type) {
+        if (type === 'drop' && !differentReturnEnabled()) return;
         // Formatujemy to, co wpadnie do inputa po kliknięciu
         let inputDetails = [];
         if (item.city && item.city !== item.name) inputDetails.push(item.city);
@@ -5582,18 +5650,7 @@ function collectSearchData() {
         document.getElementById(resId)?.classList.remove("show");
         if (type === 'pickup') {
             SELECTED_PICKUP = item;
-            // Jeśli user nie grzebał w polu "Zwrot", kopiujemy tam Odbiór
-            if (!isDropManuallyChanged) {
-                const dropInput = document.getElementById("smart-search-drop");
-                if(dropInput) dropInput.value = formattedName;
-                SELECTED_DROP = item;
-            } else {
-                // Zmiana odbioru wymaga ponownego wskazania innego miejsca zwrotu.
-                const dropInput = document.getElementById("smart-search-drop");
-                if (dropInput) dropInput.value = '';
-                SELECTED_DROP = null;
-                isDropManuallyChanged = false;
-            }
+            syncReturnLocation();
         } else {
             SELECTED_DROP = item;
         }
@@ -5614,18 +5671,17 @@ function collectSearchData() {
             return;
         }
 
-        // 3. Inteligenta poprawka: jeśli user wpisał odbiór, a olał zwrot - kopiujemy dane
-        if (!SELECTED_DROP && SELECTED_PICKUP) {
-            const dropInput = document.getElementById("smart-search-drop");
-            if (isDropManuallyChanged && dropInput?.value.trim()) {
+        // Same-location is explicit; a different return requires a supported selection.
+        if (SELECTED_PICKUP) {
+            if (!differentReturnEnabled()) {
+                SELECTED_DROP = SELECTED_PICKUP;
+            } else if (!SELECTED_DROP) {
                 window.showToast((localStorage.getItem("lang") || "pl") === "pl"
                     ? "Wybierz punkt zwrotu z listy obsługiwanej przez partnera."
                     : "Select a return location from the supported list.", "error");
-                dropInput.focus();
+                document.getElementById("smart-search-drop").focus();
                 return;
             }
-            SELECTED_DROP = SELECTED_PICKUP;
-            if (dropInput) dropInput.value = document.getElementById("smart-search-pickup").value;
         }
 
         const lang = localStorage.getItem("lang") || "pl";
@@ -5754,6 +5810,7 @@ function collectSearchData() {
         document.getElementById("pickup-time")?.addEventListener("change", syncDropTime);
         setupSmartSearch("smart-search-pickup", "pickup-results", "pickup");
         setupSmartSearch("smart-search-drop", "drop-results", "drop");
+        setupReturnLocationSwitch();
         try {
             const { data: { session } } = await window.db.auth.getSession();
             if (session) {
@@ -6511,32 +6568,12 @@ data-en="🌍 Ride24 World Map">
 
     function selectWorldLocation(location){
         const locationName = window.Ride24LocationNames.displayName(location);
-        const pickupInput =
-        document
-        .getElementById(
-        'smart-search-pickup'
-        );
-        const dropoffInput =
-        document
-        .getElementById(
-        'smart-search-drop'
-        );
-
-        if (pickupInput) {
-            pickupInput.value =
-            locationName;
-
-            pickupInput.dispatchEvent(new Event("input", { bubbles: true }));
-            pickupInput.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-
-        if (dropoffInput) {
-            dropoffInput.value =
-            locationName;
-
-            dropoffInput.dispatchEvent(new Event("input", { bubbles: true }));
-            dropoffInput.dispatchEvent(new Event("change", { bubbles: true }));
-        }
+        // Map selection is a pickup selection; never dispatch synthetic return searches.
+        ++lastQueryId;
+        window.Ride24SearchMiss?.cancel('pickup');
+        window.Ride24SearchMiss?.cancel('drop');
+        document.getElementById("smart-search-pickup").value = locationName;
+        document.getElementById("pickup-results").classList.remove("show");
         closeWorldMap();
 
 setTimeout(() => {
@@ -6570,13 +6607,7 @@ setTimeout(() => {
             SELECTED_PICKUP = selectedLocation;
         }
 
-        if (typeof SELECTED_DROP !== "undefined") {
-            SELECTED_DROP = selectedLocation;
-        }
-
-        if (typeof isDropManuallyChanged !== "undefined") {
-            isDropManuallyChanged = false;
-        }
+        syncReturnLocation();
 
         closeWorldMap();
     }
