@@ -1407,9 +1407,7 @@
 
         /* Homepage-only return location switch. */
         #searchForm #r24-return-switch-row[hidden],
-        #searchForm #r24-return-location-group[hidden],
-        #searchForm #ride24-search-hours[hidden],
-        #searchForm #ride24-search-hours-fix[hidden] { display: none !important; }
+        #searchForm #r24-return-location-group[hidden] { display: none !important; }
         #searchForm .r24-return-switch {
             display: inline-flex; align-items: center; gap: 10px;
             width: fit-content; max-width: 100%; cursor: pointer;
@@ -3628,10 +3626,6 @@ body .world-explorer.world-explorer-mobile::before {
                   
                     </div>
 
-                    <div id="ride24-search-hours" class="form-group full-width" hidden style="font-size:13px;color:#1E3A8A;">
-                        <div id="ride24-search-hours-note" role="status" aria-live="polite"></div>
-                        <button id="ride24-search-hours-fix" type="button" class="btn-blue" hidden style="margin-top:8px;">Popraw godziny</button>
-                    </div>
                     <button id="searchBtn" type="button" class="btn-submit" data-pl="Szukaj aut" data-en="Search cars" style="margin-top: 8px;">Szukaj aut</button>
                     
                 </div>
@@ -5310,10 +5304,6 @@ function collectSearchData() {
     const deskFingerprint=()=>JSON.stringify([deskSelection(),deskForm()]);
     function renderSearchHours(state) {
         const en=localStorage.getItem("lang")==="en";
-        const box=document.getElementById("ride24-search-hours");
-        const note=document.getElementById("ride24-search-hours-note");
-        const fix=document.getElementById("ride24-search-hours-fix");
-        if (!box || !note || !fix) return;
         for (const [id,blocked] of [["pickup-time",state?.pickupBlocked || []],["drop-time",state?.returnBlocked || []]]) {
             const select=document.getElementById(id);
             if (!select) continue;
@@ -5321,27 +5311,6 @@ function collectSearchData() {
                 opt.disabled=blocked.includes(opt.value);
                 opt.textContent=opt.value+(opt.disabled?(en?" — unavailable":" — niedostępna"):"");
             }
-        }
-        box.hidden=!state;
-        note.textContent="";
-        fix.hidden=true;
-        fix.onclick=null;
-        if (!state) return;
-        const lines=[];
-        if (state.pickupBlocked.length) lines.push((en?"Unavailable pickup slots: ":"Niedostępne godziny odbioru: ")+window.Ride24PickupAdjust.slotRanges(state.pickupBlocked)+".");
-        if (state.returnBlocked.length) lines.push((en?"Unavailable return slots: ":"Niedostępne godziny zwrotu: ")+window.Ride24PickupAdjust.slotRanges(state.returnBlocked)+".");
-        if (state.blocked) lines.push(en?"No rental company can handle both selected times. Choose different times.":"Żaden partner nie obsługuje obu wybranych godzin. Zmień godziny.");
-        note.textContent=lines.join(" ");
-        if (state.suggestion) {
-            const proposed=state.suggestion, fingerprint=deskFingerprint();
-            fix.textContent=(en?"Correct times: ":"Popraw godziny: ")+proposed.pickup_time+" / "+proposed.drop_time;
-            fix.hidden=false;
-            fix.onclick=()=>{
-                if (fingerprint!==deskFingerprint()) { void refreshSearchHours(); return; }
-                document.getElementById("pickup-time").value=proposed.pickup_time;
-                document.getElementById("drop-time").value=proposed.drop_time;
-                void refreshSearchHours();
-            };
         }
     }
     async function refreshSearchHours() {
@@ -6920,8 +6889,8 @@ document.addEventListener("keydown", event => {
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/booking-lead-time.js?v=20261208-north-cyprus"></script>
-<script src="assets/js/pickup-lead-adjust.js?v=20261214-local-hours1"></script>
-<script src="assets/js/min-rental-search.js?v=20261201-lead"></script>
+<script src="assets/js/pickup-lead-adjust.js?v=20261214-local-hours2"></script>
+<script src="assets/js/min-rental-search.js?v=20261214-local-hours2"></script>
 <script src="/assets/js/affiliate-referral.js?v=20261112-pause" defer></script>
 </body>
 </html>

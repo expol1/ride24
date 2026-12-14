@@ -184,14 +184,17 @@
     overlay.querySelector("#r24-minimum-cancel").addEventListener("click", close);
     overlay.querySelector("#r24-minimum-accept").addEventListener("click", () => {
       if (!pending) return;
-      const {search, minimum, button, advanceRules, proposal} = pending;
+      const {search, minimum, button, advanceRules, proposal, deskRoutes, deskOnly, noDesk} = pending;
       close();
+      if(noDesk) return;
       if(proposal){
         const current=window.collectSearchData();
         if(JSON.stringify(current)!==JSON.stringify(search))return button.click();
-        const refreshed=advanceProposal(search,advanceRules);
+        const nextAdvance=advanceProposal(search,advanceRules);
+        const refreshed=nextAdvance && deskRoutes?.length ? window.Ride24PickupAdjust.deskProposal(deskRoutes,nextAdvance) : nextAdvance;
+        if(nextAdvance && !refreshed) { showDesk(search,null,button);return; }
         if(refreshed && JSON.stringify(refreshed)!==JSON.stringify(proposal)) {
-          showAdvance(search,advanceRules,refreshed,button);return;
+          showAdvance(search,advanceRules,refreshed,button,deskRoutes);return;
         }
         const pickup=document.getElementById("pickup-date"),drop=document.getElementById("drop-date");
         const pt=document.getElementById("pickup-time"),dt=document.getElementById("drop-time");
@@ -200,7 +203,7 @@
         window.ride24DateRangePicker?.setDate([proposal.pickup_date,proposal.drop_date],false,"Y-m-d");
         pt.value=proposal.pickup_time;dt.value=proposal.drop_time;
         window.updateRide24DateRangeHint?.();
-        originalSearch(button);return;
+        if(deskOnly) button.click(); else originalSearch(button);return;
       }
       const dropInput = document.getElementById("drop-date");
       if (!dropInput) return;
@@ -244,18 +247,36 @@
     overlay.querySelector("#r24-minimum-accept").focus();
   }
 
-  function showAdvance(search,rules,proposal,button){
+  function showAdvance(search,rules,proposal,button,deskRoutes=null){
     const overlay=modalElement();
     returnFocus=document.activeElement;
-    pending={search,button,advanceRules:rules,proposal};
+    pending={search,button,advanceRules:rules,proposal,deskRoutes};
     overlay.querySelector("#r24-minimum-title").textContent=t("Najwcześniejszy termin odbioru","Earliest pickup date");
     overlay.querySelector("#r24-minimum-description").textContent=t(
-      "W tej lokalizacji rezerwacje wymagają minimum "+rules.advance+" godzin wyprzedzenia. Możemy dostosować odbiór i zwrot, zachowując co najmniej wybrany okres wynajmu.",
-      "Bookings at this location require at least "+rules.advance+" hours' advance notice. We can adjust pickup and return while retaining at least your selected rental duration.");
+      "W tej lokalizacji rezerwacje wymagają minimum "+rules.advance+" godzin wyprzedzenia. Proponowany termin uwzględnia godziny pracy i zachowuje co najmniej wybrany okres wynajmu.",
+      "Bookings at this location require at least "+rules.advance+" hours' advance notice. The suggested dates respect desk hours and retain at least your selected rental duration.");
     overlay.querySelector("#r24-minimum-dates").textContent=t("Odbiór: ","Pickup: ")+proposal.pickup_date+" "+proposal.pickup_time+
       " · "+t("Zwrot: ","Return: ")+proposal.drop_date+" "+proposal.drop_time;
     overlay.querySelector("#r24-minimum-cancel").textContent=t("Anuluj","Cancel");
     overlay.querySelector("#r24-minimum-accept").textContent=t("Dostosuj daty","Adjust dates");
+    overlay.classList.add("r24-minimum-visible");
+    overlay.querySelector("#r24-minimum-accept").focus();
+  }
+
+
+  function showDesk(search,proposal,button){
+    const overlay=modalElement();
+    returnFocus=document.activeElement;
+    pending={search,button,proposal,deskOnly:true,noDesk:!proposal};
+    overlay.querySelector("#r24-minimum-title").textContent=t("Godziny niedostępne","Times unavailable");
+    overlay.querySelector("#r24-minimum-description").textContent=proposal
+      ? t("Proponujemy najbliższy termin w godzinach pracy, bez skracania wynajmu.","We suggest the next available times without shortening your rental.")
+      : t("Wybierz inne godziny lub daty odbioru i zwrotu.","Choose different pickup and return times or dates.");
+    overlay.querySelector("#r24-minimum-dates").textContent=proposal
+      ? t("Odbiór: ","Pickup: ")+proposal.pickup_date+" "+proposal.pickup_time+" · "+t("Zwrot: ","Return: ")+proposal.drop_date+" "+proposal.drop_time
+      : t("Sprawdź dostępne godziny na listach wyboru.","Check available times in the time selectors.");
+    overlay.querySelector("#r24-minimum-cancel").textContent=t("Anuluj","Cancel");
+    overlay.querySelector("#r24-minimum-accept").textContent=proposal?t("Dostosuj termin","Adjust times"):t("Zmień termin","Change dates");
     overlay.classList.add("r24-minimum-visible");
     overlay.querySelector("#r24-minimum-accept").focus();
   }
@@ -299,9 +320,21 @@
     checking = true;
     try {
       const rules = await rulesAtLocation(search);
+      if(JSON.stringify(window.collectSearchData())!==JSON.stringify(search)) return;
       const proposal = advanceProposal(search,rules);
-      if (proposal) showAdvance(search,rules,proposal,button);
-      else if (rules?.minimum && !rentalRules.meetsMinimum(rental, rules.minimum)) showMinimum(search, rules.minimum, button);
+      let desks=null;
+      try { desks=await window.Ride24PickupAdjust?.hoursFor(window.supabaseClient,search.pickup_location,search.drop_location||search.pickup_location); } catch (_) {}
+      if(JSON.stringify(window.collectSearchData())!==JSON.stringify(search)) return;
+      const needsMin=rules?.minimum && !rentalRules.meetsMinimum(rental,rules.minimum);
+      const base=proposal||{pickup_date:search.pickup_date,pickup_time:search.pickup_time,
+        drop_date:needsMin?rentalRules.earliestReturnDate(search.pickup_date,search.pickup_time,search.drop_time,rules.minimum):search.drop_date,drop_time:search.drop_time};
+      const closed=window.Ride24PickupAdjust?.hoursState(desks,base)?.blocked;
+      if(closed){
+        const corrected=window.Ride24PickupAdjust.deskProposal(desks,base);
+        if(proposal&&corrected)showAdvance(search,rules,corrected,button,desks);
+        else showDesk(search,corrected,button);
+      }else if(proposal)showAdvance(search,rules,proposal,button,desks);
+      else if(needsMin)showMinimum(search,rules.minimum,button);
       else originalSearch(button);
     } catch (error) {
       console.error("Ride24 minimum rental availability lookup failed", error);

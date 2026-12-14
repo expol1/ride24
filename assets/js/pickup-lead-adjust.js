@@ -126,7 +126,7 @@
         if (cached && Date.now()-cached.at<DESK_TTL) return cached.promise;
         const promise=(async () => {
             let q=db.from("partner_locations")
-                .select("id,partner_id,return_only,partners!inner(id,provider_type,active,account_status,min_rental_days,partner_time_blocks(id,location_id,applies_to,starts_at,ends_at,active))")
+                .select("id,partner_id,return_only,partners!inner(id,provider_type,active,account_status,min_rental_days,seasonal_min_rental_days,seasonal_min_rental_months,partner_time_blocks(id,location_id,applies_to,starts_at,ends_at,active))")
                 .eq("active",true).eq("partners.active",true).eq("partners.account_status","active")
                 .eq("country",loc.country).eq("location_name",loc.location_name);
             if (loc.city) q=q.eq("city",loc.city);
@@ -193,5 +193,34 @@
         return groups.map(g=>g.length===1 ? g[0] : g[0]+"–"+g[g.length-1]).join(", ");
     }
 
-    root.Ride24PickupAdjust = Object.freeze({ RCZ_PARTNER_ID, adjust, rulesFor, message, hoursFor, hoursState, localRoutes, slotRanges });
+
+    // Apply desk windows after existing lead/minimum correction; never move pickup
+    // earlier or shorten the rental, including the 48 h advance threshold.
+    function deskProposal(routes,form) {
+        const state=hoursState(routes,form);
+        if (!state?.blocked) return form;
+        const ms=(date,time)=>Date.parse(date+"T"+time+":00Z");
+        const start=ms(form.pickup_date,form.pickup_time), end=ms(form.drop_date,form.drop_time);
+        const length=end-start, day=86400000, step=1800000;
+        if(!Number.isFinite(length)||length<=0||length>366*day)return null;
+        const ceil=v=>Math.ceil(v/step)*step;
+        const iso=v=>new Date(v).toISOString();
+        for(let p=ceil(start);p<=ceil(start)+96*step;p+=step){
+            const pickupDate=iso(p).slice(0,10), pickupTime=iso(p).slice(11,16);
+            let best=null;
+            for(const route of routes){
+                if(!pointOpen(route.pickup,"pickup",pickupTime))continue;
+                const partner=route.pickup.partners;
+                const min=root.Ride24SeasonalMinimum?.effectiveForPickup(partner,pickupDate)?.days || Math.max(1,Number(partner.min_rental_days)||1);
+                const earliest=ceil(Math.max(end,p+length,p+min*day));
+                for(let d=earliest;d<=earliest+96*step && d-p<=366*day;d+=step){
+                    if(pointOpen(route.drop,"return",iso(d).slice(11,16))){if(best===null||d<best)best=d;break;}
+                }
+            }
+            if(best!==null)return {pickup_date:pickupDate,pickup_time:pickupTime,drop_date:iso(best).slice(0,10),drop_time:iso(best).slice(11,16)};
+        }
+        return null;
+    }
+
+    root.Ride24PickupAdjust = Object.freeze({ RCZ_PARTNER_ID, adjust, rulesFor, message, hoursFor, hoursState, localRoutes, slotRanges, deskProposal });
 })(typeof window !== "undefined" ? window : globalThis);
