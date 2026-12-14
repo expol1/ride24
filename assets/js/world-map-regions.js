@@ -4,7 +4,7 @@
 
   // Emergency switch: false restores the previous map without changing any data.
   const ENABLED = true;
-  const VERSION = '20261211-country-hierarchy1';
+  const VERSION = '20261214-azores1';
   const legacyRequested = new URLSearchParams(window.location.search).get('ride24Map') === 'legacy';
   if (!ENABLED || legacyRequested) return;
 
@@ -248,7 +248,7 @@
     'PT-MADEIRA': { pl: 'Madera', en: 'Madeira' }
   };
   function destinationForLocation(id) {
-    if (id === 'PT-AZORES-UNSPECIFIED') return 'PT-AZORES';
+    if (id === 'PT-AZORES-UNSPECIFIED' || ISLANDS[id]?.region === 'PT-AZORES') return 'PT-AZORES';
     // Known Canary islands are individual destinations; do not imply coverage of the whole archipelago.
     if (id === 'ES-CANARIES-UNSPECIFIED') return 'ES-CANARIES';
     if (id === 'PT-MADEIRA') return 'PT-MADEIRA';
