@@ -3626,6 +3626,10 @@ body .world-explorer.world-explorer-mobile::before {
                   
                     </div>
 
+                    <div id="ride24-search-hours" class="form-group full-width" hidden style="font-size:13px;color:#1E3A8A;">
+                        <div id="ride24-search-hours-note" role="status" aria-live="polite"></div>
+                        <button id="ride24-search-hours-fix" type="button" class="btn-blue" hidden style="margin-top:8px;">Popraw godziny</button>
+                    </div>
                     <button id="searchBtn" type="button" class="btn-submit" data-pl="Szukaj aut" data-en="Search cars" style="margin-top: 8px;">Szukaj aut</button>
                     
                 </div>
@@ -4321,6 +4325,7 @@ function setLang(lang) {
         updateWorldExplorerLanguage();
     }
 
+    window.ride24RefreshSearchHours?.();
     // Keep the shared pick-up / drop-off calendar in the selected language.
     if (window.ride24DateRangePicker && window.flatpickr) {
         const pickerLocale = lang === "pl"
@@ -5216,6 +5221,7 @@ function collectSearchData() {
                 }
 
                 window.updateRide24DateRangeHint();
+                void refreshSearchHours();
             },
             onClose: function(selectedDates) {
                 // If the user leaves after selecting only pick-up, keep search valid
@@ -5227,6 +5233,7 @@ function collectSearchData() {
                     rangePicker.setDate([selectedDates[0], autoReturn], false);
                 }
                 window.updateRide24DateRangeHint();
+                void refreshSearchHours();
             }
         });
 
@@ -5287,6 +5294,75 @@ function collectSearchData() {
     let isSelectingLocation = false;
     // 🔥 NOWA FLAGA MOBILE
 
+
+    // The existing search form consumes the public LOCAL booking-hour rules.
+    // No additional form, provider-specific module or background polling.
+    let deskRevision=0, deskRouteKey="";
+    const deskForm=()=>({
+        pickup_date:document.getElementById("pickup-date").value,
+        pickup_time:document.getElementById("pickup-time").value,
+        drop_date:document.getElementById("drop-date").value,
+        drop_time:document.getElementById("drop-time").value
+    });
+    const deskSelection=()=>[SELECTED_PICKUP,differentReturnEnabled()?SELECTED_DROP:SELECTED_PICKUP];
+    const deskFingerprint=()=>JSON.stringify([deskSelection(),deskForm()]);
+    function renderSearchHours(state) {
+        const en=localStorage.getItem("lang")==="en";
+        const box=document.getElementById("ride24-search-hours");
+        const note=document.getElementById("ride24-search-hours-note");
+        const fix=document.getElementById("ride24-search-hours-fix");
+        if (!box || !note || !fix) return;
+        for (const [id,blocked] of [["pickup-time",state?.pickupBlocked || []],["drop-time",state?.returnBlocked || []]]) {
+            const select=document.getElementById(id);
+            if (!select) continue;
+            for (const opt of select.options) {
+                opt.disabled=blocked.includes(opt.value);
+                opt.textContent=opt.value+(opt.disabled?(en?" — unavailable":" — niedostępna"):"");
+            }
+        }
+        box.hidden=!state;
+        note.textContent="";
+        fix.hidden=true;
+        fix.onclick=null;
+        if (!state) return;
+        const lines=[];
+        if (state.pickupBlocked.length) lines.push((en?"Unavailable pickup slots: ":"Niedostępne godziny odbioru: ")+window.Ride24PickupAdjust.slotRanges(state.pickupBlocked)+".");
+        if (state.returnBlocked.length) lines.push((en?"Unavailable return slots: ":"Niedostępne godziny zwrotu: ")+window.Ride24PickupAdjust.slotRanges(state.returnBlocked)+".");
+        if (state.blocked) lines.push(en?"No rental company can handle both selected times. Choose different times.":"Żaden partner nie obsługuje obu wybranych godzin. Zmień godziny.");
+        note.textContent=lines.join(" ");
+        if (state.suggestion) {
+            const proposed=state.suggestion, fingerprint=deskFingerprint();
+            fix.textContent=(en?"Correct times: ":"Popraw godziny: ")+proposed.pickup_time+" / "+proposed.drop_time;
+            fix.hidden=false;
+            fix.onclick=()=>{
+                if (fingerprint!==deskFingerprint()) { void refreshSearchHours(); return; }
+                document.getElementById("pickup-time").value=proposed.pickup_time;
+                document.getElementById("drop-time").value=proposed.drop_time;
+                void refreshSearchHours();
+            };
+        }
+    }
+    async function refreshSearchHours() {
+        const rev=++deskRevision;
+        const [pickup,drop]=deskSelection();
+        const key=JSON.stringify([pickup,drop]);
+        if (deskRouteKey!==key) { deskRouteKey=key; renderSearchHours(null); }
+        if (!pickup || !drop || !window.Ride24PickupAdjust?.hoursFor) { renderSearchHours(null); return null; }
+        try {
+            const routes=await window.Ride24PickupAdjust.hoursFor(window.supabaseClient,pickup,drop);
+            if (rev!==deskRevision) return null;
+            const state=window.Ride24PickupAdjust.hoursState(routes,deskForm());
+            renderSearchHours(state);
+            return state;
+        } catch (_) {
+            // Search remains usable on a network/schema error. The existing
+            // server-side quote and booking guards remain authoritative.
+            if (rev===deskRevision) renderSearchHours(null);
+            return null;
+        }
+    }
+    window.ride24RefreshSearchHours=refreshSearchHours;
+
     // The checkbox is only a UI choice; the existing search/booking payload is unchanged.
     function differentReturnEnabled() {
         return document.getElementById("r24-different-return").checked;
@@ -5304,6 +5380,7 @@ function collectSearchData() {
         isDropManuallyChanged = false;
         SELECTED_DROP = different ? null : SELECTED_PICKUP;
         input.value = different || !SELECTED_PICKUP ? "" : document.getElementById("smart-search-pickup").value;
+        void refreshSearchHours();
     }
 
     function setupReturnLocationSwitch() {
@@ -5603,6 +5680,7 @@ function collectSearchData() {
             if (type === 'drop') {
                 isDropManuallyChanged = true;
                 SELECTED_DROP = null; // ręczna zmiana unieważnia poprzedni wybór
+                void refreshSearchHours();
             } else {
                 SELECTED_PICKUP = null;
                 syncReturnLocation();
@@ -5653,6 +5731,7 @@ function collectSearchData() {
             syncReturnLocation();
         } else {
             SELECTED_DROP = item;
+            void refreshSearchHours();
         }
     }
             
@@ -5745,6 +5824,17 @@ function collectSearchData() {
             return;
         }
 
+        // Recheck the same cached desk rules before navigating (including a fast click).
+        const deskBefore=deskFingerprint();
+        this.disabled=true;
+        let deskStatus;
+        try { deskStatus=await refreshSearchHours(); } finally { this.disabled=false; }
+        if (deskBefore!==deskFingerprint()) return;
+        if (deskStatus?.blocked) {
+            window.showToast(lang === "en" ? "Choose available pickup and return times." : "Wybierz dostępne godziny odbioru i zwrotu.", "error");
+            return;
+        }
+
         // --- ✅ WSZYSTKO OK -> PRZECHODZIMY DO WYNIKÓW ---
         
         this.disabled = true;
@@ -5807,7 +5897,8 @@ function collectSearchData() {
         setDefaultTime();
         syncDropTime();
 
-        document.getElementById("pickup-time")?.addEventListener("change", syncDropTime);
+        document.getElementById("pickup-time")?.addEventListener("change", () => { syncDropTime(); void refreshSearchHours(); });
+        document.getElementById("drop-time")?.addEventListener("change", () => { void refreshSearchHours(); });
         setupSmartSearch("smart-search-pickup", "pickup-results", "pickup");
         setupSmartSearch("smart-search-drop", "drop-results", "drop");
         setupReturnLocationSwitch();
@@ -6827,7 +6918,7 @@ document.addEventListener("keydown", event => {
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/booking-lead-time.js?v=20261208-north-cyprus"></script>
-<script src="assets/js/pickup-lead-adjust.js?v=20261208-rcz1"></script>
+<script src="assets/js/pickup-lead-adjust.js?v=20261214-local-hours1"></script>
 <script src="assets/js/min-rental-search.js?v=20261201-lead"></script>
 <script src="/assets/js/affiliate-referral.js?v=20261112-pause" defer></script>
 </body>
