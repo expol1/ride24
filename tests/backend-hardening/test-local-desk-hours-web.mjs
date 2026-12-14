@@ -27,3 +27,29 @@ test("LOCAL desk hours in existing WEB form: half-open windows and partner isola
   assert.equal(s([p],[other],"14:00","14:00"),null);
   assert.equal(a.slotRanges(["00:00","00:30","01:00","14:00"]),"00:00–01:00, 14:00");
 });
+
+test("desk correction runs after lead/minimum, preserves length and handles midnight", async () => {
+  const window={};
+  for (const path of ["rentalDuration.js","pickup-lead-adjust.js"]) vm.runInNewContext(await readFile(new URL("../../assets/js/"+path,import.meta.url),"utf8"),{window,Date,Intl});
+  const a=window.Ride24PickupAdjust;
+  const b=(starts_at,ends_at)=>({starts_at,ends_at,location_id:"p",applies_to:"either",active:true});
+  const p={id:"p",partner_id:"P",partners:{provider_type:"local",min_rental_days:4,partner_time_blocks:[b("12:30","17:30"),b("21:00","08:30")]}};
+  const routes=a.localRoutes([p],[p]);
+  const form=(t)=>({pickup_date:"2099-07-01",pickup_time:t,drop_date:"2099-07-05",drop_time:t});
+  const late=a.deskProposal(routes,form("15:30"));
+  assert.equal(late.pickup_time,"17:30");
+  assert.equal(late.drop_time,"17:30");
+  assert.equal(late.drop_date,"2099-07-05");
+  const night=a.deskProposal(routes,form("22:00"));
+  assert.equal(night.pickup_date,"2099-07-02");
+  assert.equal(night.pickup_time,"08:30");
+  assert.equal(night.drop_date,"2099-07-06");
+  assert.equal(night.drop_time,"08:30");
+  assert.equal(a.deskProposal(routes,form("10:00")).pickup_time,"10:00");
+  const html=await readFile(new URL("../../index.html",import.meta.url),"utf8");
+  assert.doesNotMatch(html,/id="ride24-search-hours"/);
+  assert.match(html,/opt\.disabled=blocked\.includes/);
+  const modal=await readFile(new URL("../../assets/js/min-rental-search.js",import.meta.url),"utf8");
+  assert.match(modal,/function showDesk/);
+  assert.match(modal,/deskProposal\(desks,base\)/);
+});
