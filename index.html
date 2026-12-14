@@ -1407,7 +1407,9 @@
 
         /* Homepage-only return location switch. */
         #searchForm #r24-return-switch-row[hidden],
-        #searchForm #r24-return-location-group[hidden] { display: none !important; }
+        #searchForm #r24-return-location-group[hidden],
+        #searchForm #ride24-search-hours[hidden],
+        #searchForm #ride24-search-hours-fix[hidden] { display: none !important; }
         #searchForm .r24-return-switch {
             display: inline-flex; align-items: center; gap: 10px;
             width: fit-content; max-width: 100%; cursor: pointer;
@@ -5350,9 +5352,9 @@ function collectSearchData() {
         if (!pickup || !drop || !window.Ride24PickupAdjust?.hoursFor) { renderSearchHours(null); return null; }
         try {
             const routes=await window.Ride24PickupAdjust.hoursFor(window.supabaseClient,pickup,drop);
-            if (rev!==deskRevision) return null;
+            if (key!==JSON.stringify(deskSelection())) return null;
             const state=window.Ride24PickupAdjust.hoursState(routes,deskForm());
-            renderSearchHours(state);
+            if (rev===deskRevision) renderSearchHours(state);
             return state;
         } catch (_) {
             // Search remains usable on a network/schema error. The existing
