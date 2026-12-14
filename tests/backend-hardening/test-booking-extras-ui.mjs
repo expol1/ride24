@@ -221,10 +221,10 @@ test('Arvent: neutral server summary, only selectable extras shown; booking may 
   const box=document.getElementById('bookingPriceBreakdown');
   assert.equal(box.hidden,false);
   const picker=document.getElementById('bookingExtrasPicker');
-  assert.equal(picker.hidden,false);
+  assert.equal(picker.hidden,true);
   // Only really selectable extras are shown: the unpriced supplier catalogue
-  // and uncertified offer items stay hidden (AVIA standard wording instead).
-  assert.equal(picker.textContent,'This partner has no extras available to book online.');
+  // and uncertified offer items stay hidden.
+  assert.equal(picker.textContent,'');
   assert.equal(picker.querySelectorAll('button,input,select').length,0);
   assert.doesNotMatch(picker.textContent,/GPS|IMM|Infant seat|Additional driver|Unknown|23|43/);
   assert.equal(picker.querySelectorAll('ul li').length,0);
@@ -237,20 +237,15 @@ test('Arvent: neutral server summary, only selectable extras shown; booking may 
   assert.ok(/14\.35/.test(text));
   assert.doesNotMatch(text,/Car category|Economy|EDMR|Antalya Airport|Pickup •|Stripe/);
   assert.equal(box.querySelectorAll('h4').length,1);
-  const currentTotal=document.getElementById('bookingExtrasTotal');
-  assert.equal(currentTotal.hidden,false);
-  assert.match(currentTotal.textContent,/Total/);
-  assert.match(currentTotal.textContent,/€88.14/);
-  assert.doesNotMatch(currentTotal.textContent,/Ride24 reservation fee/);
+  assert.equal(document.getElementById('bookingExtrasTotal').hidden,true);
   const rentRow=[...box.querySelectorAll('.booking-price-row')]
     .find(r=>r.firstElementChild?.textContent==='Car rental');
   assert.ok(rentRow);
   assert.match(rentRow.lastElementChild.textContent,/€88.14/);
   assert.doesNotMatch(box.textContent,/Ride24 reservation fee/);
-  assert.match(currentTotal.textContent,/Payable to partner/);
   await ui.refresh();
   assert.equal(box.querySelectorAll('h4').length,1);
-  assert.equal(picker.querySelectorAll('p').length,1);
+  assert.equal(picker.querySelectorAll('p').length,0);
   assert.equal(ui.canSubmit(),true);
   assert.deepEqual(ui.payload(),{});
 });
@@ -277,7 +272,7 @@ test('Arvent mobile modal uses only financial lines, translates extras into sele
       url:'https://example.test',key:'public',context:()=>({...ctx}),isEn:()=>english});
    globalThis.fetch=async()=>response(price);
    await ui.start();
-   const picker=document.getElementById('bookingExtrasPicker').textContent;
+   const picker=document.getElementById('arventAdditionalDriverStatus').textContent;
    const summary=document.getElementById('bookingPriceBreakdown').textContent;
    assert.match(picker,new RegExp(translated));
    assert.doesNotMatch(picker,/Ek Sürücü/);
@@ -299,15 +294,17 @@ test('Arvent empty offer shows no unavailable extras and charges nothing',async(
   online_pln:14.35,pay_on_pickup:84.75}});
  await ui.start();
  const picker=document.getElementById('bookingExtrasPicker');
- assert.equal(picker.hidden,false);
-  assert.equal(picker.textContent,'This partner has no extras available to book online.');
+ assert.equal(picker.hidden,true);
+ assert.equal(picker.textContent,'');
  assert.equal(picker.querySelectorAll('input,select').length,0);
- assert.equal(document.getElementById('bookingExtrasTotal').hidden,false);
+ assert.equal(document.getElementById('bookingExtrasTotal').hidden,true);
  assert.deepEqual(ui.payload(),{});
  assert.equal(ui.canSubmit(),true);
 });
 test('Arvent verified checkbox requotes server at 4 EUR per day, without second-driver identity',async()=>{
  const {ui}=setup();
+ const client=await readFile(new URL('../../klient.html',import.meta.url),'utf8');
+ globalThis.document=new JSDOM(client).window.document;
  const base={api_quote_id:'vehicle-quote',currency:'EUR',billed_days:3,start_date:'2026-12-10',end_date:'2026-12-13',
   pickup_time:'10:00',return_time:'10:00',pickup_location:'Antalya Airport (AYT)',
   return_location:'Antalya Airport (AYT)',category:{sipp:'EDMR'},
@@ -327,18 +324,19 @@ test('Arvent verified checkbox requotes server at 4 EUR per day, without second-
      total:100.14,pay_on_pickup:96.75}});
  };
  await ui.start();
- const picker=document.getElementById('bookingExtrasPicker');
- const checkbox=picker.querySelector('input[type=checkbox]');
+ const driverPanel=document.getElementById('arventAdditionalDriverStatus');
+ assert.equal(driverPanel.closest('[hidden]'),null);
+ assert.ok(document.querySelector('#termsModal .r24-extras-callout').hidden);
+ const checkbox=driverPanel.querySelector('input[type=checkbox]');
  assert.ok(checkbox,'supplier-quoted extra driver checkbox available');
  assert.equal(checkbox.getAttribute('role'),'switch');
  assert.equal(checkbox.closest('.r24-extra-switch')!==null,true);
- assert.equal(document.querySelector('.r24-extra-switch-value').textContent,'No');
- checkbox.checked=true;checkbox.onchange();
+ assert.equal(driverPanel.querySelector('.r24-extra-switch-value').textContent,'No');
+ checkbox.click();
  await new Promise(resolve=>setTimeout(resolve,0));
  assert.deepEqual(requests.at(-1).extras,[{id:'TEST-driver',quantity:1}]);
  assert.equal(requests.at(-1).additional_driver_id,null);
- assert.equal(document.getElementById('bookingPriceBreakdown').textContent.includes('€100.14'),true);
- const selectedTotal=document.getElementById('bookingExtrasTotal');
+ const selectedTotal=document.getElementById('bookingPriceBreakdown');
  assert.equal(selectedTotal.hidden,false);
  assert.match(selectedTotal.textContent,/Additional driver × 3 days/);
  assert.match(selectedTotal.textContent,/€12.00/);
@@ -347,15 +345,31 @@ test('Arvent verified checkbox requotes server at 4 EUR per day, without second-
  assert.doesNotMatch(selectedTotal.textContent,/Ride24 reservation fee/);
  assert.match(selectedTotal.textContent,/€96.75/);
  assert.match(selectedTotal.textContent,/Payable to partner/);
- assert.equal(document.querySelector('.r24-extra-switch-value').textContent,'Yes');
- assert.equal(document.getElementById('arventAdditionalDriverStatus').textContent,'Selected');
+ assert.equal(driverPanel.querySelector('.r24-extra-switch-value').textContent,'Yes');
+ assert.ok(document.querySelector('#arventAdditionalDriverStatus input').checked);
  const payload=ui.payload();
  assert.equal(payload.pricing_version,2);
  assert.equal(payload.api_quote_id,'derived-quote');
  assert.equal(payload.pricing_fingerprint,'proof');
  assert.deepEqual(payload.extras,[{id:'TEST-driver',quantity:1}]);
+
+ // Removing the driver must restore the base quote and clear the selection.
+ driverPanel.querySelector('input').click();
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert.equal(requests.at(-1).extras.length,0);
+ assert.ok(!document.getElementById('bookingPriceBreakdown').textContent.includes('€100.14'));
+ assert.ok(document.getElementById('bookingPriceBreakdown').textContent.includes('€88.14'));
+ assert.deepEqual(ui.payload(),{});
+
+ // A separate bookable item enables the extras dialog.
+ base.offer_extras.items.push({code:'1',kind:'gps',bookable:true,price_eur:3,billing:'day'});
+ await ui.refresh();
+ assert.equal(document.querySelector('#termsModal .r24-extras-callout').hidden,false);
+ assert.match(document.querySelector('#bookingExtrasPicker').textContent,/GPS navigation/);
+ assert.equal(document.getElementById('bookingExtrasPicker').hidden,false);
+ assert.match(document.getElementById('bookingExtrasTotal').textContent,/€88.14/);
 });
-test('Arvent extras catalogue tile is visible; other partners keep their normal selectable extras tile', async () => {
+test('Arvent extras tile starts hidden pending quote; other partners keep their normal selectable extras tile', async () => {
   const source = await readFile(new URL('../../klient.html', import.meta.url), 'utf8');
   const start = source.indexOf('window.ride24ArventFormMode = function(on) {');
   const stop = source.indexOf('window.ride24ArventGoToProfile = function', start);
@@ -377,7 +391,7 @@ test('Arvent extras catalogue tile is visible; other partners keep their normal 
   const docs=win.document.querySelector('.docs-container');
   const price=win.document.querySelector('#bookingPriceBreakdown');
   win.ride24ArventFormMode(true);
-  assert.equal(callout.hidden,false);
+  assert.equal(callout.hidden,true);
   assert.equal(callout.style.getPropertyValue('display'),'');
   assert.equal(title.textContent,'Wybierz dodatki do wynajmu');
   assert.match(note.textContent,/Zobacz dostępne usługi/);
