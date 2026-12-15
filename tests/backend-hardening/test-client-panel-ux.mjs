@@ -265,3 +265,129 @@ test('profile mobile shows owner, additional drivers, then invoice without chang
     for(const action of ['window.saveProfile()','onclick="addDriverRow()"','window.saveDrivers(row)','window.saveInvoiceData()','onclick="clearInvoiceForm()"','onclick="deleteInvoiceData()"'])
         assert.ok(html.includes(action),'Original action missing: '+action);
 });
+
+
+// ACCOUNT age guard: real DOM, and server parity with the existing backend rule.
+import {configureLocalDriverAge} from '../../assets/js/local-driver-age.mjs';
+import {driverAgeAllowed} from '../../supabase/functions/_shared/driver-age.mjs';
+
+function localAgeFixture({car={},partner={},ownerAge=35,ages=[21,23,67,68],isEn=false}={}) {
+    const dom=new JSDOM('<select id="main"></select><select id="extra"></select>');
+    const doc=dom.window.document;
+    const mainSelect=doc.getElementById('main'), extraSelect=doc.getElementById('extra');
+    const owner={name:'Owner',age:ownerAge};
+    const drivers=ages.map((age,i)=>({id:'driver-'+i,name:'Driver '+i,age}));
+    for(const select of [mainSelect,extraSelect]) {
+        if(select===extraSelect) select.add(new dom.window.Option('None','none'));
+        select.add(new dom.window.Option('Owner',''));
+        for(const d of drivers) select.add(new dom.window.Option(d.name,d.id));
+    }
+    const p={provider_type:'local',min_driver_age:23,max_driver_age:null,...partner};
+    const guard=configureLocalDriverAge({car,partner:p,owner,drivers,mainSelect,extraSelect,isEn});
+    return {dom,doc,car,partner:p,owner,drivers,mainSelect,extraSelect,guard};
+}
+
+test('ACCOUNT disabled options follow backend minimum, class overrides and maximum',()=>{
+    for(const scenario of [
+        {partner:{min_driver_age:23,max_driver_age:null}},
+        {partner:{min_driver_age:25,max_driver_age:67}},
+        {partner:{min_driver_age:21,max_driver_age:70},car:{min_driver_age:25}},
+        {partner:{min_driver_age:20,max_driver_age:null},car:{min_driver_age:18}},
+        {partner:{min_driver_age:null,max_driver_age:null}},
+        {partner:{min_driver_age:19,max_driver_age:80}},
+        {partner:{min_driver_age:28,max_driver_age:null}},
+    ]){
+        const f=localAgeFixture({...scenario,ownerAge:18,ages:Array.from({length:84},(_,i)=>i+17)});
+        for(const person of [f.owner,...f.drivers]){
+            const value=person.id||'';
+            const allowed=driverAgeAllowed(person.age,f.car,f.partner);
+            for(const select of [f.mainSelect,f.extraSelect]){
+                assert.equal(Array.from(select.options).find(o=>o.value===value).disabled,!allowed);
+            }
+            f.mainSelect.value=value;
+            f.extraSelect.value='none';
+            assert.equal(f.guard.valid(),allowed);
+        }
+        f.dom.window.close();
+    }
+});
+
+test('ACCOUNT invalid main driver remains unselected, explicit alternative is required',()=>{
+    const f=localAgeFixture({ownerAge:21,ages:[21,23,70,71,null],partner:{max_driver_age:70}});
+    assert.equal(f.mainSelect.value,'__r24_choose_eligible_driver__');
+    assert.equal(f.guard.valid(),false);
+    assert.match(f.mainSelect.options[1].textContent,/za młody/);
+    f.mainSelect.value='driver-1';
+    assert.equal(f.guard.valid(),true);
+    f.extraSelect.value='driver-0';
+    assert.equal(f.guard.valid(),false);
+    f.extraSelect.value='driver-2';
+    assert.equal(f.guard.valid(),true);
+    f.extraSelect.value='driver-3';
+    assert.equal(f.guard.valid(),false);
+    assert.match(f.extraSelect.selectedOptions[0].textContent,/maks. 70/);
+    f.extraSelect.value='driver-4';
+    assert.equal(f.guard.valid(),false);
+    assert.match(f.extraSelect.selectedOptions[0].textContent,/uzupełnij wiek/);
+    f.dom.window.close();
+});
+
+test('ACCOUNT labels are bilingual; API and chauffeur flows are unchanged',()=>{
+    const f=localAgeFixture({ownerAge:21,isEn:true});
+    const owner=f.mainSelect.options[1];
+    assert.match(owner.textContent,/too young/);
+    assert.match(owner.dataset.pl,/za młody/);
+    assert.match(owner.dataset.en,/min. age 23/);
+    f.dom.window.close();
+    for(const args of [{partner:{provider_type:'api'}},{car:{driver_included:true}}]){
+        const v=localAgeFixture({...args,ownerAge:18});
+        assert.equal(v.guard,null);
+        assert.equal(v.mainSelect.value,'');
+        assert.equal(v.extraSelect.value,'none');
+        assert.ok([...v.mainSelect.options,...v.extraSelect.options].every(o=>!o.disabled));
+        v.dom.window.close();
+    }
+});
+
+test('ACCOUNT quotation starts only with eligible main driver and catalog loads before additional driver selection',async()=>{
+    const body=part('        let localAgeGuard = null;','        const requoteCaravelDrivers = async () => {');
+    const dom=new JSDOM('<select id="main"><option></option></select><select id="extra"><option>none</option></select><div id="bookingPriceBreakdown"></div><div id="bookingExtrasTotal"></div><div id="bookingExtrasPicker"></div><div id="equipmentLegacyInfo"></div><input id="acceptTerms" type="checkbox" checked><button id="confirmBookingBtn"></button>');
+    const document=dom.window.document, window=dom.window;
+    const select=document.getElementById('main'), addSelect=document.getElementById('extra');
+    let eligible=false, starts=0, refreshes=0, closes=0, finish;
+    const guard={valid:()=>eligible,mainValid:()=>eligible};
+    window.r24LocalAgeGuard=guard;
+    const extras={close(){closes++},start(){starts++;return new Promise(resolve=>{finish=resolve;})},async refresh(){refreshes++}};
+    const run=new Function('window','document','select','addSelect','bookingExtras','isEn','guard',body+'\nlocalAgeGuard=guard; return requoteLocalDrivers;')(window,document,select,addSelect,extras,false,guard);
+    await run();
+    assert.equal(starts,0);
+    assert.equal(refreshes,0);
+    assert.equal(closes,1);
+    assert.equal(addSelect.disabled,true);
+    assert.equal(document.getElementById('confirmBookingBtn').disabled,true);
+    assert.equal(document.getElementById('acceptTerms').checked,false);
+    assert.equal(document.getElementById('equipmentLegacyInfo').hidden,true);
+    eligible=true;
+    const first=run();
+    assert.equal(starts,1);
+    assert.equal(select.disabled,true);
+    assert.equal(addSelect.disabled,true);
+    finish(); await first;
+    assert.equal(select.disabled,false);
+    assert.equal(addSelect.disabled,false);
+    await run();
+    assert.equal(refreshes,1);
+    eligible=false; await run();
+    assert.equal(closes,2);
+    assert.equal(refreshes,1);
+    dom.window.close();
+});
+
+test('ACCOUNT guard is configured before quote and cannot be bypassed by confirm click',()=>{
+    const init=part('        const bookingData = await window.loadPartnerDocuments(carClassId);','        // 2. Pobieranie linków partnera');
+    assert.ok(init.indexOf('configureLocalDriverAge') < init.indexOf('await requoteLocalDrivers()'));
+    assert.match(init,/else await bookingExtras\.start\(\)/);
+    const confirm=part('window.confirmBooking = async function()','window.closeTermsModal = function()');
+    assert.match(confirm,/window\.r24LocalAgeGuard && !window\.r24LocalAgeGuard\.valid\(\)/);
+    assert.ok(confirm.indexOf('window.r24LocalAgeGuard.valid()') < confirm.indexOf('bookingExtras.payload()'));
+});
