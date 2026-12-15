@@ -2613,6 +2613,7 @@ Dodaj opinię w Trustpilot
     <script src="assets/caravel-consent.js?v=20261120-extras-label-1"></script>
     <script type="module">
     import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261212-arvent-oneway-breakdown2";
+    import { configureLocalDriverAge } from "./assets/js/local-driver-age.mjs?v=20261215";
     import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
@@ -3624,6 +3625,7 @@ document.addEventListener("click", async function(e) {
     if (rczInfo) rczInfo.hidden = true;
     window.ride24ArventFormMode(false);
     window.r24LocalMinLicenceYears = 0;
+    window.r24LocalAgeGuard = null;
     window.r24BookingLicencePeople = null;
     const licenceNotice = document.getElementById("bookingDriverLicenceInfo");
     if (licenceNotice) licenceNotice.hidden = true;
@@ -3633,6 +3635,8 @@ document.addEventListener("click", async function(e) {
     const select = document.getElementById("driverSelect");
     const addSelect = document.getElementById("additionalDriverSelect");
 
+    select.disabled = true;
+    addSelect.disabled = true;
     select.innerHTML = `<option data-pl="⏳ Ładowanie..." data-en="⏳ Loading...">${isEn ? "⏳ Loading..." : "⏳ Ładowanie..."}</option>`;
     addSelect.innerHTML = `<option data-pl="⏳ Ładowanie..." data-en="⏳ Loading...">${isEn ? "⏳ Loading..." : "⏳ Ładowanie..."}</option>`;
 
@@ -3726,7 +3730,49 @@ document.addEventListener("click", async function(e) {
             return problem;
         };
 
+        let localAgeGuard = null;
+        let localQuoteStarted = false;
+        async function requoteLocalDrivers() {
+            if (!localAgeGuard.valid()) {
+                bookingExtras.close();
+                localQuoteStarted = false;
+                const text = isEn
+                    ? "Select a main driver and, if needed, an additional driver who meet the age requirements."
+                    : "Wybierz głównego kierowcę i ewentualnie dodatkowego kierowcę spełniających wymagania wiekowe.";
+                for (const id of ["bookingPriceBreakdown", "bookingExtrasTotal"]) {
+                    const el = document.getElementById(id);
+                    if (el) { el.hidden = false; el.textContent = text; }
+                }
+                const picker = document.getElementById("bookingExtrasPicker");
+                if (picker) { picker.replaceChildren(); picker.hidden = true; }
+                const legacy = document.getElementById("equipmentLegacyInfo");
+                if (legacy) legacy.hidden = true;
+                document.getElementById("acceptTerms").checked = false;
+                document.getElementById("confirmBookingBtn").disabled = true;
+                addSelect.disabled = !localAgeGuard.mainValid();
+                return;
+            }
+            if (localQuoteStarted) return bookingExtras.refresh();
+            // The first quote must load the paid-driver catalogue before a
+            // second driver can be selected. Never send an unmatched extra.
+            localQuoteStarted = true;
+            select.disabled = true;
+            addSelect.disabled = true;
+            const picker = document.getElementById("bookingExtrasPicker");
+            if (picker) { picker.replaceChildren(); picker.hidden = true; }
+            const legacy = document.getElementById("equipmentLegacyInfo");
+            if (legacy) legacy.hidden = true;
+            try {
+                await bookingExtras.start();
+            } finally {
+                if (window.r24LocalAgeGuard === localAgeGuard) {
+                    select.disabled = false;
+                    addSelect.disabled = false;
+                }
+            }
+        }
         const requoteCaravelDrivers = async () => {
+            if (localAgeGuard) return requoteLocalDrivers();
             if (!window.Ride24CaravelConsent?.active()) return bookingExtras.refresh();
             if (window.Ride24CaravelConsent.isBusy()) return;
             const extra=(myDrivers || []).find(d=>d.id===addSelect.value);
@@ -3764,7 +3810,14 @@ document.addEventListener("click", async function(e) {
             await requoteCaravelDrivers();
         };
 
-        await window.loadPartnerDocuments(carClassId);
+        const bookingData = await window.loadPartnerDocuments(carClassId);
+        localAgeGuard = configureLocalDriverAge({
+            car: bookingData?.car, partner: bookingData?.partner,
+            owner: profileCheck, drivers: myDrivers || [],
+            mainSelect: select, extraSelect: addSelect, isEn
+        });
+        window.r24LocalAgeGuard = localAgeGuard;
+        select.disabled = false;
         if (window.Ride24CaravelConsent?.active()) {
             bookingExtras.close();
             const price = document.getElementById("bookingPriceBreakdown");
@@ -3801,7 +3854,8 @@ document.addEventListener("click", async function(e) {
             if(window.r24IsRczBooking) addSelect.querySelectorAll('option[value=""]').forEach(opt => opt.remove());
             window.ride24ArventFormMode(!!window.r24IsArventBooking);
             window.ride24RczDriverCheck?.();
-            await bookingExtras.start();
+            if (localAgeGuard) await requoteLocalDrivers();
+            else await bookingExtras.start();
             window.ride24ArventLicenceCheck?.();
             window.ride24RczDriverCheck?.();
         }
@@ -3858,6 +3912,7 @@ document.addEventListener("click", async function(e) {
                         apiQuoteId: localStorage.getItem("selectedApiQuoteId") || null,
                         accessToken: session?.access_token || "", supabaseUrl, supabaseKey });
                 }
+                return {car, partner};
             } catch (err) { console.error(err); }
         }
 
@@ -3866,6 +3921,9 @@ document.addEventListener("click", async function(e) {
             const isEn = localStorage.getItem("client_lang") === "en";
             const btn = document.getElementById("confirmBookingBtn");
 
+            if (window.r24LocalAgeGuard && !window.r24LocalAgeGuard.valid()) {
+                return window.showToast(isEn ? "Select drivers who meet the age requirements." : "Wybierz kierowców spełniających wymagania wiekowe.", "error");
+            }
             if (!document.getElementById("acceptTerms")?.checked) {
                 return window.showToast(isEn ? "Please accept the terms!" : "Zaakceptuj regulaminy!", "error");
             }
@@ -4036,6 +4094,7 @@ document.addEventListener("click", async function(e) {
         };
 
        window.closeTermsModal = function() {
+            window.r24LocalAgeGuard = null;
             bookingExtras.close();
             if(window.Ride24CaravelConsent?.active())window.Ride24CaravelConsent.reset();
             document.getElementById("termsModal").style.display = "none";
