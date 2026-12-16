@@ -4,7 +4,7 @@ import { driverAgeAllowed, driverAgeLimits } from "../_shared/driver-age.mjs";
 import { arventLicenseYears } from "../_shared/arvent-driver-eligibility.mjs";
 import { arventLeadTimeAllowed, ARVENT_MIN_LEAD_MESSAGE } from "../_shared/arvent-kolaycar-contract.mjs";
 import {isCaravelBooking,CARAVEL_PRE_CERTIFICATION_ERROR} from "../_shared/caravel-production-hold.mjs";
-import { BookingOptionsError, assertAcceptedQuote, loadBookingOptions, makeBookingQuote, pricedExtrasEnabled, pricingContext, quoteChanged } from "../_shared/booking-options.mjs";
+import { BookingOptionsError, assertAcceptedQuote, loadBookingOptions, makeBookingQuote, pricedExtrasEnabled, pricingContext, quoteChanged, pacoYoungDriverPricingRequired } from "../_shared/booking-options.mjs";
 import { apiOnlinePaymentPln, assertApiOptionsQuote, assertApiPricingCompatible, assertApiQuoteContext, assertApiRequestedOptions } from "../_shared/api-quote-contract.mjs";
 import { apiPaymentEnabled } from "../_shared/api-payment-runtime.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
@@ -1598,6 +1598,9 @@ serve(async (req) => {
     } else if (await pricedExtrasEnabled(admin)) {
       const options = await loadBookingOptions(admin, car.partner_id, pickupName, returnName);
       if (body.pricing_version !== 2) {
+        if (pacoYoungDriverPricingRequired(car.partner_id,[mainDriverAge,...(additionalDriverAge !== null ? [additionalDriverAge] : [])])) {
+          throw new BookingOptionsError('PRICING_UPDATE_REQUIRED','Zaktualizuj aplikację lub dokończ rezerwację na ride24.pl, aby naliczyć dopłatę za młodego kierowcę.','Update the app or book at ride24.pl to calculate the young-driver surcharge.');
+        }
         assertAcceptedQuote(body, {}, options);
         if (additionalDriverId && options.catalog.some(x => x.code === "additional_driver")) {
           throw new BookingOptionsError("PRICING_UPDATE_REQUIRED", "Zaktualizuj aplikację lub dokończ rezerwację na ride24.pl.", "Update the app or book at ride24.pl.");
@@ -1609,7 +1612,8 @@ serve(async (req) => {
       )) throw new BookingOptionsError("TIME_REQUIRED", "Wybierz poprawną godzinę odbioru i zwrotu.", "Select valid pickup and return times.", 400);
       const context = pricingContext({userId:user.id, carId:car.id, startDate:startDate.text,
         endDate:endDate.text, pickupTime, returnTime, additionalDriverId}, options);
-      const { snapshot, publicQuote } = await makeBookingQuote({options, selections,
+      const { snapshot, publicQuote } = await makeBookingQuote({options, selections, partnerId:car.partner_id,
+        driverAges:[mainDriverAge,...(additionalDriverAge !== null ? [additionalDriverAge] : [])],
         hasAdditionalDriver:Boolean(additionalDriverId), context,
         rental:{base_total:baseTotal, final_total:finalTotal}, days:bookingDays,
         marginPercent:platformMarginSnapshot, loyaltyPercent:discountPercent,
@@ -1622,7 +1626,7 @@ serve(async (req) => {
         onlinePaymentPln = snapshot.online_pln_cents / 100;
       }
       }
-    } else if (body.pricing_version === 2 || selections.length) {
+    } else if (body.pricing_version === 2 || selections.length || pacoYoungDriverPricingRequired(car.partner_id,[mainDriverAge,...(additionalDriverAge !== null ? [additionalDriverAge] : [])])) {
       // Emergency switch must never silently discard already-selected extras.
       throw quoteChanged();
     }
