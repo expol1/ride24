@@ -81,18 +81,51 @@ export function cappedCatalogForQuote(catalog, days) {
   });
 }
 
-export async function makeBookingQuote({options,selections,hasAdditionalDriver,context,...pricing}) {
+// Specific Mallorca agreement: one mandatory surcharge per rental when any verified
+// driver is under 23. Keep other local/API partners and existing extras unchanged.
+export const PACO_MALLORCA_PARTNER_ID = '13b036a3-76cb-4b7d-8e0d-681b4f25ec20';
+const PACO_YOUNG_DRIVER_EXTRA_ID = 'eaa104bf-4c8d-48a0-a32a-dd5b6e68712b';
+
+export function pacoYoungDriverPricingRequired(partnerId, driverAges) {
+  if (partnerId !== PACO_MALLORCA_PARTNER_ID) return false;
+  if (!Array.isArray(driverAges) || driverAges.length < 1 || driverAges.length > 2
+      || driverAges.some(age => !Number.isInteger(age) || age < 19 || age > 120)) {
+    throw new BookingOptionsError('DRIVER_AGE_NOT_ALLOWED','Sprawdź zapisany wiek kierowców.','Verify the saved driver ages.',400);
+  }
+  return driverAges.some(age => age < 23);
+}
+
+function pacoAutomaticYoungDriver({catalog,selections,partnerId,driverAges}) {
+  if (partnerId !== PACO_MALLORCA_PARTNER_ID) return {selections,visibleCatalog:catalog};
+  if (!Array.isArray(selections) || selections.length > 20) throw quoteChanged();
+  const young = pacoYoungDriverPricingRequired(partnerId,driverAges);
+  const fees = catalog.filter(x => x.id === PACO_YOUNG_DRIVER_EXTRA_ID && x.active === true);
+  // A missing/incorrect surcharge is a configuration error, not permission to waive it.
+  if (fees.length !== 1 || fees[0].code !== 'custom' || fees[0].billing !== 'rental'
+      || fees[0].max_quantity !== 1 || cents(fees[0].amount) > 10000
+      || cents(fees[0].amount) <= 0) {
+    throw new BookingOptionsError('PACO_YOUNG_DRIVER_CONFIG','Nie można obliczyć dopłaty za młodego kierowcę. Skontaktuj się z Ride24.','The young-driver surcharge cannot be calculated. Contact Ride24.');
+  }
+  // Old clients may still send the former optional extra. Remove it before injecting
+  // the server-selected item, so it can neither be omitted nor charged twice.
+  const effective = selections.filter(x => x?.id !== PACO_YOUNG_DRIVER_EXTRA_ID);
+  if (young) effective.push({id:PACO_YOUNG_DRIVER_EXTRA_ID,quantity:1});
+  return {selections:effective,visibleCatalog:catalog.filter(x => x.id !== PACO_YOUNG_DRIVER_EXTRA_ID)};
+}
+
+export async function makeBookingQuote({options,selections,hasAdditionalDriver,context,partnerId,driverAges,...pricing}) {
   const quoteOptions={...options,catalog:cappedCatalogForQuote(options.catalog,pricing.days)};
-  validateDriverExtra(quoteOptions.catalog,selections,hasAdditionalDriver);
+  const mandatory = pacoAutomaticYoungDriver({catalog:quoteOptions.catalog,selections,partnerId,driverAges});
+  validateDriverExtra(quoteOptions.catalog,mandatory.selections,hasAdditionalDriver);
   let snapshot;
-  try { snapshot=calculateBookingItems({...pricing,...quoteOptions,selections,pickupTime:context.pickupTime,returnTime:context.returnTime}); }
+  try { snapshot=calculateBookingItems({...pricing,...quoteOptions,selections:mandatory.selections,pickupTime:context.pickupTime,returnTime:context.returnTime}); }
   catch(error) {
     if(error instanceof BookingOptionsError) throw error;
     if(error?.message === 'PICKUP_UNAVAILABLE_TIME') throw new BookingOptionsError('PICKUP_UNAVAILABLE_TIME','Odbiór auta o wybranej godzinie nie jest dostępny w tej lokalizacji. Wybierz inną godzinę.','Pickup is unavailable at the selected time at this location. Choose a different time.');
     if(error?.message === 'RETURN_UNAVAILABLE_TIME') throw new BookingOptionsError('RETURN_UNAVAILABLE_TIME','Zwrot auta o wybranej godzinie nie jest dostępny w tej lokalizacji. Wybierz inną godzinę.','Return is unavailable at the selected time at this location. Choose a different time.');
     throw new BookingOptionsError('INVALID_BOOKING_OPTIONS','Wybrane dodatki lub cena nie są już dostępne. Odśwież podsumowanie.','Selected extras or prices are no longer available. Refresh the summary.',400);
   }
-  return {snapshot,publicQuote:{enabled:true,pricing:customerPricing(snapshot),fingerprint:await priceFingerprint(snapshot,context),catalog:publicCatalog(quoteOptions.catalog,pricing.marginPercent)}};
+  return {snapshot,publicQuote:{enabled:true,pricing:customerPricing(snapshot),fingerprint:await priceFingerprint(snapshot,context),catalog:publicCatalog(mandatory.visibleCatalog,pricing.marginPercent)}};
 }
 export function assertAcceptedQuote(body, quote, options) {
   if(body.pricing_version!==2) {
