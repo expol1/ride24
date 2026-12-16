@@ -5,7 +5,7 @@ import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { authenticatedUser, corsHeaders, enforceRateLimit, isUuid, jsonResponse, publicErrorMessage, serviceClient } from "../_shared/ride24-security.ts";
 import { readJsonObject } from "../_shared/booking-request.ts";
 import { exchangeRate } from "../_shared/booking-exchange-rate.ts";
-import { BookingOptionsError, loadBookingOptions, makeBookingQuote, pricedExtrasEnabled, pricingContext, priceFingerprint } from "../_shared/booking-options.mjs";
+import { BookingOptionsError, loadBookingOptions, makeBookingQuote, pricedExtrasEnabled, pricingContext, priceFingerprint, pacoYoungDriverPricingRequired } from "../_shared/booking-options.mjs";
 import {arventPricedExtrasCatalog,arventSelectedExtrasQuote,arventOptionsSnapshot} from "../_shared/arvent-extras-pricing.mjs";
 import { apiOnlinePaymentPln, assertApiPricingCompatible, assertApiQuoteContext, assertApiRequestedOptions } from "../_shared/api-quote-contract.mjs";
 import { rentalDuration, meetsMinimumRental } from "../_shared/rental-duration.ts";
@@ -272,7 +272,10 @@ serve(async(req: Request)=>{
       await assertApiPricingCompatible(admin, car.partner_id, partner.api_provider);
       return jsonResponse(req,{enabled:false});
     }
-    if(!await pricedExtrasEnabled(admin)) return jsonResponse(req,{enabled:false});
+    if(!await pricedExtrasEnabled(admin)) {
+      if(pacoYoungDriverPricingRequired(car.partner_id,driverAges)) throw new BookingOptionsError('PRICING_UPDATE_REQUIRED','Dopłaty za młodego kierowcę są chwilowo niedostępne. Spróbuj ponownie.','Young-driver pricing is temporarily unavailable. Please try again.');
+      return jsonResponse(req,{enabled:false});
+    }
     const start=date(body.start_date), end=date(body.end_date);
     const duration=rentalDuration(start,end,time(body.pickup_time),time(body.return_time));
     const days=duration.billedDays;
@@ -314,7 +317,7 @@ serve(async(req: Request)=>{
     const rawCurrency=String(partner.currency || 'EUR').trim().toUpperCase();
     const currency=rawCurrency==='TRL' ? 'TRY' : rawCurrency;
     const context=pricingContext({userId:user.id,carId:car.id,startDate:start,endDate:end,pickupTime:time(body.pickup_time),returnTime:time(body.return_time),additionalDriverId:body.additional_driver_id},options);
-    const {publicQuote}=await makeBookingQuote({options,selections:body.extras ?? [],hasAdditionalDriver:Boolean(body.additional_driver_id),context,rental,days,marginPercent:Number(rental.platform_margin_percent),loyaltyPercent:discount,currency,exchangeRate:await exchangeRate(currency)});
+    const {publicQuote}=await makeBookingQuote({options,partnerId:car.partner_id,driverAges,selections:body.extras ?? [],hasAdditionalDriver:Boolean(body.additional_driver_id),context,rental,days,marginPercent:Number(rental.platform_margin_percent),loyaltyPercent:discount,currency,exchangeRate:await exchangeRate(currency)});
     return jsonResponse(req,publicQuote);
   } catch(error) {
     if(error instanceof BookingOptionsError) return jsonResponse(req,{error:error.message,error_en:error.en,code:error.code},error.status);
