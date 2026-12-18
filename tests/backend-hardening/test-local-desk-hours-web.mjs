@@ -61,7 +61,7 @@ test("Azores: recurring closures and distinct airport/office night rules are che
   const block=(location_id,applies_to,starts_at,ends_at)=>({location_id,applies_to,starts_at,ends_at,active:true});
   const partner={provider_type:"local",min_rental_days:2,partner_closed_days:[{month:1,day:1},{month:12,day:25}],partner_time_blocks:[
     block("airport","pickup","23:45","07:00"),block("airport","return","21:30","05:00"),
-    block("office","pickup","00:00","08:25"),block("office","pickup","18:05","23:45"),block("office","return","18:05","23:45")
+    block("office","pickup","18:05","08:25"),block("office","return","18:05","08:25")
   ]};
   const airport={id:"airport",partner_id:"azores",partners:partner};
   const office={id:"office",partner_id:"azores",partners:partner};
@@ -83,6 +83,11 @@ test("Azores: recurring closures and distinct airport/office night rules are che
   assert.equal(a.deskProposal(routes,lateReturn).drop_time,"05:00");
   assert.equal(a.deskProposal(routes,lateReturn).drop_date,"2099-12-24");
   assert.equal(a.hoursState(a.localRoutes([office],[office]),form("2099-12-20","2099-12-23","23:00","23:00")).blocked,true);
+  for(const time of ["00:00","06:00","08:00","18:30","23:00","23:30"]) {
+    assert.equal(a.hoursState(a.localRoutes([office],[office]),form("2099-12-20","2099-12-23",time,"10:00")).blocked,true);
+    assert.equal(a.hoursState(a.localRoutes([office],[office]),form("2099-12-20","2099-12-23","10:00",time)).blocked,true);
+  }
+  assert.equal(a.hoursState(a.localRoutes([office],[office]),form("2099-12-20","2099-12-23","08:30","18:00")).blocked,false);
   const other={id:"other",partner_id:"other",partners:{provider_type:"local",min_rental_days:1,partner_time_blocks:[],partner_closed_days:[]}};
   assert.equal(a.hoursState(a.localRoutes([airport,other],[airport,other]),christmas),null);
   const html=await readFile(new URL("../../results.html",import.meta.url),"utf8");
