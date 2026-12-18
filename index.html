@@ -4916,7 +4916,7 @@ async function handleAuth() {
                 email, password: pass, options: { captchaToken: token }
             });
             if (error) throw error;
-            await smartRedirect(data.session);
+            if (data.session) window.location.href = "klient.html";
         } else {
             const { data, error } = await db.auth.signUp({
                 email, password: pass,
@@ -4932,7 +4932,7 @@ async function handleAuth() {
             if (data.user && !data.session) {
                 openRegSuccess();
             } else {
-                await smartRedirect(data.session);
+                window.location.href = "klient.html";
             }
         }
     } catch (err) {
@@ -4944,23 +4944,20 @@ async function handleAuth() {
     }
 }
 
-async function smartRedirect(session) {
-    const db = window.supabaseClient;
-    const message = localStorage.getItem("lang") === "en"
-        ? "Unable to verify your account. Please try again."
-        : "Nie udało się potwierdzić rodzaju konta. Spróbuj ponownie.";
-    if (!session?.user?.id) throw new Error(message);
-    const { data: profile, error } = await db
+async function smartRedirect() {
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) return;
+    const { data: profile } = await db
         .from("profiles")
         .select("role")
         .eq("id", session.user.id)
         .maybeSingle();
-    if (error) throw new Error(message);
-    switch (profile?.role) {
-        case "partner": window.location.href = "partner-dashboard.html"; break;
-        case "admin": window.location.href = "admin/index.html"; break;
-        case "client": window.location.href = "klient.html"; break;
-        default: throw new Error(message);
+    if (profile && profile.role === "admin") {
+        window.location.href = "admin/index.html";
+    } else if (profile && profile.role === "partner") {
+        window.location.href = "partner-dashboard.html";
+    } else {
+        window.location.href = "klient.html";
     }
 }
 
@@ -5024,13 +5021,13 @@ async function partnerLogin() {
     btn.disabled = true;
     btn.innerText = localStorage.getItem("lang") === "en" ? "Loading..." : "Ładowanie...";
     try {
-        const { data, error } = await db.auth.signInWithPassword({
+        const { error } = await db.auth.signInWithPassword({
             email,
             password: pass,
             options: { captchaToken: turnstileToken }
         });
         if (error) throw error;
-        await smartRedirect(data.session);
+        await smartRedirect();
     } catch (err) {
         alert(err.message);
         btn.disabled = false;
@@ -5885,15 +5882,9 @@ function collectSearchData() {
                     btn.dataset.pl = "Mój profil";
                     btn.dataset.en = "My profile";
                     btn.innerText = lang === "en" ? "My profile" : "Mój profil";
-                    btn.onclick = async (e) => {
+                    btn.onclick = (e) => { 
                         e.preventDefault();
-                        try {
-                            const { data } = await window.db.auth.getSession();
-                            if (!data.session) return window.location.reload();
-                            await smartRedirect(data.session);
-                        } catch (err) {
-                            window.showToast(err.message, "error");
-                        }
+                        window.location.href = "klient.html"; 
                     };
                 }
             }

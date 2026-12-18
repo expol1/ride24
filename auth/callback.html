@@ -142,13 +142,12 @@
       .eq("id", session.user.id)
       .maybeSingle();
 
-    if (profileError || !["client", "partner", "admin"].includes(profile?.role)) {
-        updateUI(true, "Błąd logowania", "Nie udało się potwierdzić rodzaju konta. Spróbuj ponownie.");
-        setTimeout(() => { window.location.href = "/"; }, 3000);
-        return;
+    if (profileError) {
+        console.warn("Błąd pobierania profilu:", profileError);
     }
 
-    const role = profile.role;
+    // 5. Przekierowanie zależne od roli (z fallbackiem na klienta)
+    const role = profile?.role || "klient";
 
     if (role === "admin") {
       window.location.href = "/admin/index.html";
