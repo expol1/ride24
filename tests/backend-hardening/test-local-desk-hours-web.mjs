@@ -53,3 +53,41 @@ test("desk correction runs after lead/minimum, preserves length and handles midn
   assert.match(modal,/function showDesk/);
   assert.match(modal,/deskProposal\(desks,base\)/);
 });
+
+test("Azores: recurring closures and distinct airport/office night rules are checked before search", async () => {
+  const window={};
+  for (const path of ["rentalDuration.js","pickup-lead-adjust.js"]) vm.runInNewContext(await readFile(new URL("../../assets/js/"+path,import.meta.url),"utf8"),{window,Date,Intl});
+  const a=window.Ride24PickupAdjust;
+  const block=(location_id,applies_to,starts_at,ends_at)=>({location_id,applies_to,starts_at,ends_at,active:true});
+  const partner={provider_type:"local",min_rental_days:2,partner_closed_days:[{month:1,day:1},{month:12,day:25}],partner_time_blocks:[
+    block("airport","pickup","23:45","07:00"),block("airport","return","21:30","05:00"),
+    block("office","pickup","00:00","08:25"),block("office","pickup","18:05","23:45"),block("office","return","18:05","23:45")
+  ]};
+  const airport={id:"airport",partner_id:"azores",partners:partner};
+  const office={id:"office",partner_id:"azores",partners:partner};
+  const form=(pickup_date,drop_date,pickup_time="10:00",drop_time="10:00")=>({pickup_date,drop_date,pickup_time,drop_time});
+  const routes=a.localRoutes([airport],[airport]);
+  const christmas=form("2099-12-25","2099-12-28");
+  assert.equal(a.hoursState(routes,christmas).dateBlocked,true);
+  assert.equal(a.deskProposal(routes,christmas).pickup_date,"2099-12-26");
+  assert.equal(a.deskProposal(routes,christmas).drop_date,"2099-12-29");
+  const xmasReturn=form("2099-12-22","2099-12-25");
+  assert.equal(a.deskProposal(routes,xmasReturn).pickup_date,"2099-12-22");
+  assert.equal(a.deskProposal(routes,xmasReturn).drop_date,"2099-12-26");
+  const newYear=form("2100-01-01","2100-01-04");
+  assert.equal(a.deskProposal(routes,newYear).pickup_date,"2100-01-02");
+  assert.equal(a.hoursState(routes,form("2099-12-24","2099-12-27")).blocked,false);
+  assert.equal(a.hoursState(routes,form("2099-12-20","2099-12-23","23:00","10:00")).blocked,false);
+  const lateReturn=form("2099-12-20","2099-12-23","10:00","23:00");
+  assert.equal(a.hoursState(routes,lateReturn).blocked,true);
+  assert.equal(a.deskProposal(routes,lateReturn).drop_time,"05:00");
+  assert.equal(a.deskProposal(routes,lateReturn).drop_date,"2099-12-24");
+  assert.equal(a.hoursState(a.localRoutes([office],[office]),form("2099-12-20","2099-12-23","23:00","23:00")).blocked,true);
+  const other={id:"other",partner_id:"other",partners:{provider_type:"local",min_rental_days:1,partner_time_blocks:[],partner_closed_days:[]}};
+  assert.equal(a.hoursState(a.localRoutes([airport,other],[airport,other]),christmas),null);
+  const html=await readFile(new URL("../../results.html",import.meta.url),"utf8");
+  assert.doesNotMatch(html,/partner-closure-notice|closureProposal/);
+  const modal=await readFile(new URL("../../assets/js/min-rental-search.js",import.meta.url),"utf8");
+  assert.match(modal,/if\(deskState\?\.blocked\)/);
+  assert.match(modal,/Wypożyczalnia zamknięta/);
+});

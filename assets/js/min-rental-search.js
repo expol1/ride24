@@ -40,9 +40,11 @@
   async function rulesAtLocation(search) {
     const db = window.supabaseClient;
     if (!db) return null;
-    const pickup = await locationsFor(db, search.pickup_location);
+    const dropLocation=search.drop_location || search.pickup_location;
+    const same=JSON.stringify(search.pickup_location)===JSON.stringify(dropLocation);
+    const pickupPromise=locationsFor(db,search.pickup_location);
+    const [pickup,drop]=await Promise.all([pickupPromise,same?pickupPromise:locationsFor(db,dropLocation)]);
     if (!pickup.length) return null;
-    const drop = await locationsFor(db, search.drop_location || search.pickup_location);
     const dropIds = new Set(drop.map(item => item.partner_id));
     const companies = new Map();
     for (const row of pickup) {
@@ -264,13 +266,15 @@
   }
 
 
-  function showDesk(search,proposal,button){
+  function showDesk(search,proposal,button,dateBlocked=false){
     const overlay=modalElement();
     returnFocus=document.activeElement;
     pending={search,button,proposal,deskOnly:true,noDesk:!proposal};
-    overlay.querySelector("#r24-minimum-title").textContent=t("Godziny niedostępne","Times unavailable");
+    overlay.querySelector("#r24-minimum-title").textContent=dateBlocked?t("Wypożyczalnia zamknięta","Rental office closed"):t("Godziny niedostępne","Times unavailable");
     overlay.querySelector("#r24-minimum-description").textContent=proposal
-      ? t("Proponujemy najbliższy termin w godzinach pracy, bez skracania wynajmu.","We suggest the next available times without shortening your rental.")
+      ? (dateBlocked
+        ? t("Wybrana data odbioru lub zwrotu przypada w dniu zamknięcia. Proponujemy najbliższy termin bez skracania wynajmu.","The pickup or return date falls on a closed day. We suggest the next eligible dates without shortening your rental.")
+        : t("Proponujemy najbliższy termin w godzinach pracy, bez skracania wynajmu.","We suggest the next available times without shortening your rental."))
       : t("Wybierz inne godziny lub daty odbioru i zwrotu.","Choose different pickup and return times or dates.");
     overlay.querySelector("#r24-minimum-dates").textContent=proposal
       ? t("Odbiór: ","Pickup: ")+proposal.pickup_date+" "+proposal.pickup_time+" · "+t("Zwrot: ","Return: ")+proposal.drop_date+" "+proposal.drop_time
@@ -319,20 +323,30 @@
     if (checking || pending) return;
     checking = true;
     try {
+      let desks=null;
+      try { desks=await window.Ride24PickupAdjust?.hoursFor(window.supabaseClient,search.pickup_location,search.drop_location||search.pickup_location); }
+      catch (_) {
+        // Do not launch an expensive results search when the desk-rule lookup fails.
+        window.showToast?.(t("Nie udało się sprawdzić godzin i dni pracy. Spróbuj ponownie.","Could not check opening hours and days. Please try again."),"error");
+        return;
+      }
+      if(JSON.stringify(window.collectSearchData())!==JSON.stringify(search)) return;
+      const deskState=window.Ride24PickupAdjust?.hoursState(desks,search);
+      if(deskState?.blocked) {
+        showDesk(search,window.Ride24PickupAdjust.deskProposal(desks,search),button,deskState.dateBlocked);
+        return;
+      }
       const rules = await rulesAtLocation(search);
       if(JSON.stringify(window.collectSearchData())!==JSON.stringify(search)) return;
       const proposal = advanceProposal(search,rules);
-      let desks=null;
-      try { desks=await window.Ride24PickupAdjust?.hoursFor(window.supabaseClient,search.pickup_location,search.drop_location||search.pickup_location); } catch (_) {}
-      if(JSON.stringify(window.collectSearchData())!==JSON.stringify(search)) return;
       const needsMin=rules?.minimum && !rentalRules.meetsMinimum(rental,rules.minimum);
       const base=proposal||{pickup_date:search.pickup_date,pickup_time:search.pickup_time,
         drop_date:needsMin?rentalRules.earliestReturnDate(search.pickup_date,search.pickup_time,search.drop_time,rules.minimum):search.drop_date,drop_time:search.drop_time};
-      const closed=window.Ride24PickupAdjust?.hoursState(desks,base)?.blocked;
-      if(closed){
+      const closed=window.Ride24PickupAdjust?.hoursState(desks,base);
+      if(closed?.blocked){
         const corrected=window.Ride24PickupAdjust.deskProposal(desks,base);
         if(proposal&&corrected)showAdvance(search,rules,corrected,button,desks);
-        else showDesk(search,corrected,button);
+        else showDesk(search,corrected,button,closed.dateBlocked);
       }else if(proposal)showAdvance(search,rules,proposal,button,desks);
       else if(needsMin)showMinimum(search,rules.minimum,button);
       else originalSearch(button);

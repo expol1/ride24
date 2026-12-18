@@ -96,6 +96,10 @@
         if (a===b) throw new Error("INVALID_TIME_WINDOW");
         return a<b ? t>=a && t<b : t>=a || t<b;
     }
+    function dateOpen(row,date) {
+        const [,month,day]=String(date || "").split("-").map(Number);
+        return !(row.partners.partner_closed_days || []).some(x => Number(x.month)===month && Number(x.day)===day);
+    }
     function pointOpen(row, event, time) {
         return !row.partners.partner_time_blocks.some(b => b.active === true &&
             (b.applies_to === "either" || b.applies_to === event) &&
@@ -126,7 +130,7 @@
         if (cached && Date.now()-cached.at<DESK_TTL) return cached.promise;
         const promise=(async () => {
             let q=db.from("partner_locations")
-                .select("id,partner_id,return_only,partners!inner(id,provider_type,active,account_status,min_rental_days,seasonal_min_rental_days,seasonal_min_rental_months,partner_time_blocks(id,location_id,applies_to,starts_at,ends_at,active))")
+                .select("id,partner_id,country,return_only,partners!inner(id,provider_type,active,account_status,min_rental_days,min_booking_lead_hours,seasonal_min_rental_days,seasonal_min_rental_months,partner_closed_days(month,day),partner_time_blocks(id,location_id,applies_to,starts_at,ends_at,active))")
                 .eq("active",true).eq("partners.active",true).eq("partners.account_status","active")
                 .eq("country",loc.country).eq("location_name",loc.location_name);
             if (loc.city) q=q.eq("city",loc.city);
@@ -157,21 +161,23 @@
         const candidates=routes.map(r=>({
             p:deskSlots.filter(t=>pointOpen(r.pickup,"pickup",t)),
             d:deskSlots.filter(t=>pointOpen(r.drop,"return",t)),
-            min:Math.max(1,Number(r.pickup.partners.min_rental_days)||1)
+            min:Math.max(1,Number(r.pickup.partners.min_rental_days)||1),
+            openDates:dateOpen(r.pickup,form.pickup_date)&&dateOpen(r.drop,form.drop_date)
         }));
         const pickupBlocked=deskSlots.filter(t=>!candidates.some(r=>r.p.includes(t)));
         const returnBlocked=deskSlots.filter(t=>!candidates.some(r=>r.d.includes(t)));
-        const blocked=!candidates.some(r=>r.p.includes(p)&&r.d.includes(d));
+        const dateBlocked=!candidates.some(r=>r.openDates);
+        const blocked=!candidates.some(r=>r.openDates&&r.p.includes(p)&&r.d.includes(d));
         if (!pickupBlocked.length && !returnBlocked.length && !blocked) return null;
         let suggestion=null, best=Infinity;
         // Offer an explicit correction without moving dates or shortening the
         // number of full rental days. Preserve existing minimum-rental validation.
-        if (blocked && root.Ride24RentalDuration) {
+        if (blocked && !dateBlocked && root.Ride24RentalDuration) {
             const dur=root.Ride24RentalDuration;
             let original;
             try { original=dur.calculate(form.pickup_date,form.drop_date,p,d); } catch (_) {}
             if (original) {
-                for (const r of candidates) for (const pp of r.p) for (const dd of r.d) {
+                for (const r of candidates.filter(x=>x.openDates)) for (const pp of r.p) for (const dd of r.d) {
                     let next;
                     try { next=dur.calculate(form.pickup_date,form.drop_date,pp,dd); } catch (_) { continue; }
                     if (next.fullDays<original.fullDays || !dur.meetsMinimum(next,r.min)) continue;
@@ -181,7 +187,7 @@
                 }
             }
         }
-        return {pickupBlocked,returnBlocked,blocked,suggestion};
+        return {pickupBlocked,returnBlocked,blocked,dateBlocked,suggestion};
     }
     function slotRanges(slots) {
         const groups=[];
@@ -205,19 +211,40 @@
         if(!Number.isFinite(length)||length<=0||length>366*day)return null;
         const ceil=v=>Math.ceil(v/step)*step;
         const iso=v=>new Date(v).toISOString();
-        for(let p=ceil(start);p<=ceil(start)+96*step;p+=step){
-            const pickupDate=iso(p).slice(0,10), pickupTime=iso(p).slice(11,16);
+        // Precompute time slots once per route. Search by day, not nested minute loops.
+        const candidates=routes.map(route=>({route,
+            pickups:deskSlots.filter(t=>pointOpen(route.pickup,"pickup",t)),
+            returns:deskSlots.filter(t=>pointOpen(route.drop,"return",t))}));
+        const firstDay=Date.parse(form.pickup_date+"T00:00:00Z");
+        const range=45; // 720h maximum lead time + buffer for consecutive holidays.
+        const now=Date.now();
+        for(let shift=0;shift<=range;shift++){
+            const pickupDate=iso(firstDay+shift*day).slice(0,10);
             let best=null;
-            for(const route of routes){
-                if(!pointOpen(route.pickup,"pickup",pickupTime))continue;
+            for(const {route,pickups,returns} of candidates){
+                if(!dateOpen(route.pickup,pickupDate)||!returns.length)continue;
                 const partner=route.pickup.partners;
                 const min=root.Ride24SeasonalMinimum?.effectiveForPickup(partner,pickupDate)?.days || Math.max(1,Number(partner.min_rental_days)||1);
-                const earliest=ceil(Math.max(end,p+length,p+min*day));
-                for(let d=earliest;d<=earliest+96*step && d-p<=366*day;d+=step){
-                    if(pointOpen(route.drop,"return",iso(d).slice(11,16))){if(best===null||d<best)best=d;break;}
+                for(const pickupTime of pickups){
+                    const p=ms(pickupDate,pickupTime);
+                    if(p<start)continue;
+                    if(root.Ride24LeadTime && !root.Ride24LeadTime.leadTimeAllowed(partner,route.pickup.country||"",pickupDate,pickupTime,now))continue;
+                    const earliest=ceil(Math.max(end,p+length,p+min*day));
+                    const returnDay=Math.floor(earliest/day)*day;
+                    let bestDrop=null;
+                    for(let offset=0;offset<=range;offset++){
+                        const dropDate=iso(returnDay+offset*day).slice(0,10);
+                        if(!dateOpen(route.drop,dropDate))continue;
+                        const dropTime=returns.find(t=>ms(dropDate,t)>=earliest && ms(dropDate,t)-p<=366*day);
+                        if(dropTime){bestDrop={drop_date:dropDate,drop_time:dropTime,ms:ms(dropDate,dropTime)};break;}
+                    }
+                    if(bestDrop && (!best || p<best.p || (p===best.p && bestDrop.ms<best.d))){
+                        best={p,d:bestDrop.ms,proposal:{pickup_date:pickupDate,pickup_time:pickupTime,drop_date:bestDrop.drop_date,drop_time:bestDrop.drop_time}};
+                    }
+                    if(bestDrop)break;
                 }
             }
-            if(best!==null)return {pickup_date:pickupDate,pickup_time:pickupTime,drop_date:iso(best).slice(0,10),drop_time:iso(best).slice(11,16)};
+            if(best)return best.proposal;
         }
         return null;
     }

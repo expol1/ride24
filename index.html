@@ -5315,6 +5315,18 @@ function collectSearchData() {
                 opt.textContent=opt.value+(opt.disabled?(en?" — unavailable":" — niedostępna"):"");
             }
         }
+        let hint=document.getElementById("ride24-desk-status");
+        if(!hint) {
+            hint=document.createElement("p");
+            hint.id="ride24-desk-status";
+            hint.setAttribute("role","status");
+            hint.style.cssText="margin:8px 0;color:#9a3412;font-size:13px;font-weight:600;line-height:1.4";
+            document.getElementById("searchBtn")?.before(hint);
+        }
+        hint.textContent=state?.blocked?(state.dateBlocked
+            ? (en?"The selected pickup or return date is a closed day. Choose another date.":"Wybrana data odbioru lub zwrotu przypada w dniu zamknięcia. Wybierz inny termin.")
+            : (en?"Selected times are unavailable. Choose available times.":"Wybrane godziny są niedostępne. Wybierz dostępne godziny.")):"";
+        hint.hidden=!hint.textContent;
     }
     async function refreshSearchHours() {
         const rev=++deskRevision;
@@ -5329,10 +5341,10 @@ function collectSearchData() {
             if (rev===deskRevision) renderSearchHours(state);
             return state;
         } catch (_) {
-            // Search remains usable on a network/schema error. The existing
-            // server-side quote and booking guards remain authoritative.
+            // Prevent the direct search button path from bypassing a failed
+            // desk lookup; the capture modal also reports the retry message.
             if (rev===deskRevision) renderSearchHours(null);
-            return null;
+            return {unavailable:true};
         }
     }
     window.ride24RefreshSearchHours=refreshSearchHours;
@@ -5804,8 +5816,14 @@ function collectSearchData() {
         let deskStatus;
         try { deskStatus=await refreshSearchHours(); } finally { this.disabled=false; }
         if (deskBefore!==deskFingerprint()) return;
+        if (deskStatus?.unavailable) {
+            window.showToast(lang === "en" ? "Could not check opening hours and days. Please try again." : "Nie udało się sprawdzić godzin i dni pracy. Spróbuj ponownie.", "error");
+            return;
+        }
         if (deskStatus?.blocked) {
-            window.showToast(lang === "en" ? "Choose available pickup and return times." : "Wybierz dostępne godziny odbioru i zwrotu.", "error");
+            window.showToast(deskStatus.dateBlocked
+                ? (lang === "en" ? "Choose dates when the rental company is open." : "Wybierz daty, w których wypożyczalnia jest otwarta.")
+                : (lang === "en" ? "Choose available pickup and return times." : "Wybierz dostępne godziny odbioru i zwrotu."), "error");
             return;
         }
 
@@ -6898,8 +6916,8 @@ document.addEventListener("keydown", event => {
 <script src="assets/js/rentalDuration.js?v=20261025b"></script>
 <script src="assets/js/seasonal-minimum-info.js?v=20261026web1"></script>
 <script src="assets/js/booking-lead-time.js?v=20261208-north-cyprus"></script>
-<script src="assets/js/pickup-lead-adjust.js?v=20261214-local-hours2"></script>
-<script src="assets/js/min-rental-search.js?v=20261214-local-hours2"></script>
+<script src="assets/js/pickup-lead-adjust.js?v=20261218-closures3"></script>
+<script src="assets/js/min-rental-search.js?v=20261218-closures3"></script>
 <script src="/assets/js/affiliate-referral.js?v=20261112-pause" defer></script>
 </body>
 </html>
