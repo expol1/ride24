@@ -272,6 +272,17 @@ serve(async(req: Request)=>{
       await assertApiPricingCompatible(admin, car.partner_id, partner.api_provider);
       return jsonResponse(req,{enabled:false});
     }
+    // Recurring partner closures apply to actual pickup/return dates, not the pricing end date.
+    const pickupDate=date(body.start_date), returnDate=date(body.end_date);
+    const [closedPickup,closedReturn]=await Promise.all([
+      admin.rpc('partner_closed_on',{p_partner_id:car.partner_id,p_date:pickupDate}),
+      admin.rpc('partner_closed_on',{p_partner_id:car.partner_id,p_date:returnDate})
+    ]);
+    if(closedPickup.error || closedReturn.error) throw new Error('BOOKING_OPTIONS_UNAVAILABLE');
+    if(closedPickup.data===true || closedReturn.data===true) throw new BookingOptionsError(
+      'PARTNER_CLOSED_DATE',
+      'Wypożyczalnia jest zamknięta w dniu odbioru lub zwrotu. Wybierz inny termin.',
+      'The rental company is closed on your pickup or return date. Choose another date.',409);
     if(!await pricedExtrasEnabled(admin)) {
       if(pacoYoungDriverPricingRequired(car.partner_id,driverAges)) throw new BookingOptionsError('PRICING_UPDATE_REQUIRED','Dopłaty za młodego kierowcę są chwilowo niedostępne. Spróbuj ponownie.','Young-driver pricing is temporarily unavailable. Please try again.');
       return jsonResponse(req,{enabled:false});
