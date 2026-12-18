@@ -769,13 +769,51 @@ let query = db
                         if (!unique.has(key)) unique.set(key, car);
                     });
                 }
-                let cars = Array.from(unique.values())
+                // Recurring closures are partner-local calendar dates. Keep the requested
+                // duration and wall-clock times when moving pickup; extend return only as needed.
+                function closedOn(partner, date) {
+                    const [, month, day] = String(date || "").split("-").map(Number);
+                    return (partner?.partner_closed_days || []).some(row =>
+                        Number(row.month) === month && Number(row.day) === day);
+                }
+                function nearestOpenDates(partner, filters, country, now = Date.now()) {
+                    const rental = window.Ride24RentalDuration;
+                    const pickupTime = filters.pickup_time || "10:00";
+                    const dropTime = filters.drop_time || "10:00";
+                    if (!closedOn(partner, filters.pickup_date) && !closedOn(partner, filters.drop_date)) return null;
+                    // 720h is the supported maximum lead time; allow several more days
+                    // for consecutive closures. Do not silently move dates indefinitely.
+                    for (let shift = 0; shift <= 45; shift++) {
+                        const pickupDate = rental.dateAfter(filters.pickup_date, shift);
+                        if (closedOn(partner, pickupDate) ||
+                            (window.Ride24LeadTime && !window.Ride24LeadTime.leadTimeAllowed(partner, country, pickupDate, pickupTime, now))) continue;
+                        const minimum = window.Ride24SeasonalMinimum.effectiveForPickup(partner, pickupDate).days;
+                        const preservedReturn = rental.dateAfter(filters.drop_date, shift);
+                        const earliestReturn = rental.earliestReturnDate(pickupDate, pickupTime, dropTime, minimum);
+                        let returnDate = minimum > 1 && earliestReturn > preservedReturn ? earliestReturn : preservedReturn;
+                        for (let extra = 0; extra <= 45; extra++, returnDate = rental.dateAfter(returnDate, 1)) {
+                            if (closedOn(partner, returnDate)) continue;
+                            try {
+                                if (!rental.meetsMinimum(rental.calculate(pickupDate, returnDate, pickupTime, dropTime), minimum)) continue;
+                            } catch { break; }
+                            return { pickup_date: pickupDate, pickup_time: pickupTime, drop_date: returnDate, drop_time: dropTime };
+                        }
+                    }
+                    return null;
+                }
+                const localCandidates = Array.from(unique.values())
                     .filter(car => (car.partners?.provider_type || "local") !== "api")
-                    .filter(car => ![filters.pickup_date, filters.drop_date].some(date => {
-                        const [,month,day]=String(date || '').split('-').map(Number);
-                        return (car.partners?.partner_closed_days || []).some(row => row.month===month && row.day===day);
-                    }))
-                    .filter(car => window.Ride24CarLocationScope.isCarAllowed(car, returnLocationRowsByPartner))
+                    .filter(car => window.Ride24CarLocationScope.isCarAllowed(car, returnLocationRowsByPartner));
+                const closedPartners = new Map(localCandidates
+                    .filter(car => closedOn(car.partners, filters.pickup_date) || closedOn(car.partners, filters.drop_date))
+                    .map(car => [car.partners.id, car.partners]));
+                const closureProposal = [...closedPartners.values()].map(partner => ({
+                    partner, dates: nearestOpenDates(partner, filters, partner.partner_locations?.[0]?.country || loc.country)
+                })).filter(item => item.dates).sort((a,b) =>
+                    a.dates.pickup_date.localeCompare(b.dates.pickup_date) ||
+                    a.dates.drop_date.localeCompare(b.dates.drop_date))[0];
+                let cars = localCandidates
+                    .filter(car => !closedOn(car.partners, filters.pickup_date) && !closedOn(car.partners, filters.drop_date))
                     .filter(car => window.Ride24RentalDuration.meetsMinimum(
                         duration,
                         window.Ride24SeasonalMinimum.effectiveForPickup(
@@ -939,6 +977,37 @@ let query = db
                     notice.append(description, adjust);
                     container.before(notice);
                 }
+                document.getElementById("partner-closure-notice")?.remove();
+                if (closedPartners.size) {
+                    const notice = document.createElement("div");
+                    notice.id = "partner-closure-notice";
+                    notice.setAttribute("role", "status");
+                    notice.style.cssText = "padding:16px;margin-bottom:16px;background:#fff4d6;color:#513c00;border-radius:12px";
+                    const description = document.createElement("p");
+                    if (closureProposal) {
+                        const {partner, dates} = closureProposal;
+                        description.textContent = (initialLang === "en"
+                            ? "The rental company is closed on your selected pickup or return date. Nearest alternative dates for "
+                            : "Wypożyczalnia jest zamknięta w wybranym dniu odbioru lub zwrotu. Najbliższy alternatywny termin dla ")
+                            + partner.company_name + ": " + dates.pickup_date + " " + dates.pickup_time
+                            + (initialLang === "en" ? " – return " : " – zwrot ") + dates.drop_date + " " + dates.drop_time + ".";
+                        const adjust = document.createElement("button");
+                        adjust.type = "button";
+                        adjust.textContent = initialLang === "en" ? "Use these dates and search" : "Ustaw ten termin i wyszukaj";
+                        adjust.style.cssText = "padding:10px 16px;border:0;border-radius:8px;background:#76c900;color:#15390a;font-weight:700;cursor:pointer";
+                        adjust.addEventListener("click", () => {
+                            localStorage.setItem("searchParams", JSON.stringify({...filters, ...dates}));
+                            window.location.reload();
+                        });
+                        notice.append(description, adjust);
+                    } else {
+                        description.textContent = initialLang === "en"
+                            ? "The rental company is closed on your selected pickup or return date. Please choose another date."
+                            : "Wypożyczalnia jest zamknięta w wybranym dniu odbioru lub zwrotu. Wybierz inny termin.";
+                        notice.append(description);
+                    }
+                    container.before(notice);
+                }
                 // A short rental is a restriction, not a supplier inventory failure.
                 document.getElementById("kayfleet-minimum-notice")?.remove();
                 const fastMinimum = apiUnavailable.find(n =>
@@ -1047,6 +1116,16 @@ let query = db
 
                 if (cars.length === 0) {
                     const lang = localStorage.getItem("lang") || "pl";
+                    if (closureProposal) {
+                        // The actionable closure notice replaces the misleading empty-results card.
+                        container.replaceChildren();
+                        const back = document.createElement("a");
+                        back.href = "index.html";
+                        back.textContent = lang === "en" ? "Choose different dates or location" : "Wybierz inny termin lub lokalizację";
+                        back.style.cssText = "color:var(--blue);font-weight:700;text-decoration:underline";
+                        container.append(back);
+                        return;
+                    }
                     let suggestion = "";
                     if (loc.type === 'city') {
                         suggestion = lang === 'pl' ? `Spróbuj wyszukać cały region: <b>${escapeHtmlValue(loc.region)}</b> lub kraj.` : `Try searching the entire region: <b>${escapeHtmlValue(loc.region)}</b> or country.`;
