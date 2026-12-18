@@ -36,12 +36,12 @@ test('mobile browser receives proper login field hints without per-keystroke han
     }
 });
 
-const start = html.indexOf('function openPartnerAuth()');
+const start = html.indexOf('async function handleAuth()');
 const end = html.indexOf('document.addEventListener("keydown", function(e)', start);
 assert.ok(start >= 0 && end > start, 'Partner login functions missing');
 const partnerLoginSource = html.slice(start, end);
 
-function fixture({token='test-captcha-token', password='  exact password!  ', error=null} = {}) {
+function fixture({token='test-captcha-token', password='  exact password!  ', error=null, role="partner", session={user:{id:"test-user"}}} = {}) {
     const sent = [], alerts = [];
     let redirects=0, resets=0;
     const emailField = {value:'  PARTNER@EXAMPLE.COM  '};
@@ -49,15 +49,32 @@ function fixture({token='test-captcha-token', password='  exact password!  ', er
     const button = {disabled:false,innerText:'Zaloguj do panelu partnera'};
     const modal = {style:{display:'none'}};
     const elements = {'partner-email':emailField,'partner-password':passwordField,partnerAuthBtn:button,partnerModal:modal};
+    Object.assign(elements, {'auth-email':emailField, 'auth-password':passwordField, mainAuthBtn:button});
     const window = {
-        supabaseClient: {auth:{signInWithPassword:async args=>{sent.push(args);return {error};}}},
+        location:{set href(url){redirects++;this.target=url;}},
+        showToast:message=>alerts.push(message),
+        Ride24ClientTurnstile:{token:()=>token,reset(){resets++;}},
+        supabaseClient: {
+            auth:{signInWithPassword:async args=>{
+                sent.push(args);
+                return {data:{session:error ? null : session}, error};
+            }},
+            from(table){
+                assert.equal(table,'profiles');
+                return {
+                    select(column){assert.equal(column,'role');return this;},
+                    eq(key,id){assert.equal(key,'id');assert.equal(id,'test-user');return this;},
+                    async maybeSingle(){return {data:role ? {role} : null,error:null};}
+                };
+            }
+        },
         Ride24Turnstile:{token:()=>token,reset(){resets++;}}
     };
     const document = {getElementById(id){return elements[id];},body:{style:{overflow:''}},
         querySelector(){return {};}};
     const ctx = vm.createContext({
         window,document,localStorage:{getItem:()=> 'pl'}, alert:message=>alerts.push(message),
-        smartRedirect:async()=>{redirects++;}
+        mode:'login'
     });
     vm.runInContext(partnerLoginSource,ctx);
     return {ctx,sent,alerts,button,get redirects(){return redirects;},get resets(){return resets;}};
@@ -72,7 +89,26 @@ test('partner login sends exact password to Supabase only on submit and retains 
     assert.equal(f.sent[0].password,'  exact password!  ');
     assert.equal(f.sent[0].options.captchaToken,'test-captcha-token');
     assert.equal(f.redirects,1);
+    assert.equal(f.ctx.window.location.target,'partner-dashboard.html');
     assert.equal(f.resets,1);
+});
+
+test('both password forms route by profile and stop without a session or known role', async () => {
+    for (const handler of ['handleAuth','partnerLogin']) {
+        for (const [role,target] of [['client','klient.html'],['partner','partner-dashboard.html'],['admin','admin/index.html']]) {
+            const f=fixture({role});
+            await f.ctx[handler]();
+            assert.equal(f.redirects,1);
+            assert.equal(f.ctx.window.location.target,target);
+        }
+        for (const options of [{session:null},{role:null},{role:'unknown'}]) {
+            const f=fixture(options);
+            await f.ctx[handler]();
+            assert.equal(f.redirects,0);
+            assert.equal(f.button.disabled,false);
+            assert.equal(f.alerts.length,1);
+        }
+    }
 });
 
 test('partner login rejects missing CAPTCHA and restores retry on authentication failure', async () => {
