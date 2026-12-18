@@ -88,3 +88,105 @@ test("saves verify all fields before any database replacement, and unlock only a
   assert.ok(driver.indexOf('additionalDriverErrors(candidate)')<driver.indexOf('.upsert(payload'));
   assert.doesNotMatch(driver, /\.delete\(/);
 });
+
+import { licenceDisplay, licenceIso, maskLicenceDate, bindLicenceInput, bindCountryPicker, matchCountry, searchCountries } from "../../assets/js/client-profile-fields.mjs";
+
+test("licence date shows DD-MM-YYYY, but persists valid ISO only; existing bounds stay intact",()=>{
+  assert.equal(licenceDisplay("2010-07-05"),"05-07-2010");
+  assert.equal(maskLicenceDate("05072010"),"05-07-2010");
+  assert.equal(maskLicenceDate("050"),"05-0");
+  assert.equal(licenceIso("05-07-2010","2026-12-18"),"2010-07-05");
+  assert.equal(licenceIso("29-02-2024","2026-12-18"),"2024-02-29");
+  assert.equal(licenceIso("01-01-1900","2026-12-18"),"1900-01-01");
+  for (const bad of ["29-02-2023","31-04-2025","19-12-2026","01-13-2010","00-01-2020","01-01-1899","05-07-201","2010-07-05",""])
+    assert.equal(licenceIso(bad,"2026-12-18"),null,bad);
+  assert.equal(licenceDisplay("2024-02-30"),"");
+});
+
+test("numeric licence mask supports mid-field editing and backspace across separators",()=>{
+  const dom=new JSDOM('<input type="text" inputmode="numeric">');
+  const w=dom.window, input=w.document.querySelector("input");
+  bindLicenceInput(input);
+  input.value="05072010";
+  input.setSelectionRange(8,8);
+  input.dispatchEvent(new w.Event("input"));
+  assert.equal(input.value,"05-07-2010");
+  assert.equal(input.selectionStart,10);
+  input.setSelectionRange(3,3);
+  input.dispatchEvent(new w.InputEvent("beforeinput",{inputType:"deleteContentBackward",cancelable:true}));
+  assert.equal(input.value,"00-72-010");
+  input.value="05-07-2010";
+  input.setSelectionRange(2,2);
+  input.dispatchEvent(new w.InputEvent("beforeinput",{inputType:"deleteContentForward",cancelable:true}));
+  assert.equal(input.value,"05-72-010");
+  dom.window.close();
+});
+
+test("offline country list is complete, Poland is first, search works in PL and EN",()=>{
+  assert.equal(searchCountries("","pl").length,249);
+  assert.equal(searchCountries("","pl")[0][0],"PL");
+  assert.equal(searchCountries("","en")[0][0],"PL");
+  assert.equal(matchCountry("Polska")[0],"PL");
+  assert.equal(matchCountry("POLAND")[0],"PL");
+  assert.equal(matchCountry("PL")[0],"PL");
+  assert.ok(searchCountries("wegry","pl").some(x=>x[0]==="HU"));
+  assert.ok(searchCountries("germa","pl").some(x=>x[0]==="DE"));
+  assert.ok(searchCountries("niem","en").some(x=>x[0]==="DE"));
+  assert.equal(searchCountries("zzzz","pl").length,0);
+});
+
+test("country picker uses actual page markup, retains old values, rejects unknown entries and localizes",()=>{
+  const dom=new JSDOM(html,{url:"https://ride24.pl/klient.html"});
+  const w=dom.window, input=w.document.querySelector("#profile-country"), list=w.document.querySelector("#profile-country-options");
+  let lang="pl";
+  const picker=bindCountryPicker(input,()=>lang);
+  assert.equal(picker.getValue(),"");
+  input.focus();
+  assert.equal(list.hidden,false);
+  assert.equal(list.firstElementChild.textContent,"Polska");
+  input.value="niem";
+  input.dispatchEvent(new w.Event("input",{bubbles:true}));
+  assert.ok([...list.children].some(el=>el.textContent==="Niemcy"));
+  list.querySelector('[id$="-DE"]').click();
+  assert.equal(input.value,"Niemcy");
+  assert.equal(picker.getValue(),"Germany");
+  assert.equal(list.hidden,true);
+  lang="en";picker.refresh();
+  assert.equal(input.value,"Germany");
+  picker.set("PL");
+  assert.equal(input.value,"Poland");
+  assert.equal(picker.getValue(),"PL");
+  picker.set("legacy custom value");
+  assert.equal(picker.getValue(),"legacy custom value");
+  input.value="unknown country";
+  input.dispatchEvent(new w.Event("input",{bubbles:true}));
+  assert.equal(picker.getValue(),"");
+  assert.equal(list.textContent,"No countries found");
+  picker.set("");
+  input.readOnly=true;
+  input.click();
+  assert.equal(list.hidden,true);
+  dom.window.close();
+});
+
+test("country selection supports keyboard and exact typed country, without selecting Poland by default",()=>{
+  const dom=new JSDOM(html,{url:"https://ride24.pl/klient.html"});
+  const w=dom.window, input=w.document.querySelector("#profile-country");
+  const picker=bindCountryPicker(input,()=>"pl");
+  input.focus();
+  input.dispatchEvent(new w.KeyboardEvent("keydown",{key:"ArrowDown",cancelable:true}));
+  input.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",cancelable:true}));
+  assert.equal(input.value,"Polska");
+  assert.equal(picker.getValue(),"Poland");
+  input.value="Czechy";
+  input.dispatchEvent(new w.Event("input",{bubbles:true}));
+  assert.equal(picker.getValue(),"Czechia");
+  dom.window.close();
+});
+
+test("profile and additional driver save paths convert display dates before existing required validation",()=>{
+  assert.match(html,/license_since: licenceIso\(document\.getElementById\("profile-license-since"\)\?\.value\)/);
+  assert.match(html,/license_since:licenceIso\(row\.querySelector\("\.driver-license-since"\)\?\.value\)/);
+  assert.match(html,/country: bindCountryPicker\(document\.getElementById\("profile-country"\),window\.getClientLang\)\?\.getValue\(\)/);
+  assert.match(html,/if\(licenseInput\) licenseInput\.value=licenceDisplay\(profile\.license_since\)/);
+});

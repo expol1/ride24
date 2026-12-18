@@ -2002,30 +2002,24 @@ async>
 <link rel="stylesheet" href="assets/css/client-mobile-dashboard-polish.css?v=20261115nav-compact-v3">
 <link rel="stylesheet" href="assets/css/booking-extras-visual-polish.css?v=20261113-switch">
 
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
-<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-<script src="https://npmcdn.com/flatpickr/dist/l10n/pl.js"></script>
 <style id="r24-profile-calendar-actions">
-/* Same Flatpickr styling as the Ride24 homepage search, scoped to profile dates. */
-.r24-profile-calendar.flatpickr-calendar{font-family:Inter,sans-serif!important;width:320px!important;border:0!important;border-top:4px solid #97d700!important;border-radius:16px!important;padding:10px!important;margin-top:8px!important;box-shadow:0 20px 50px #0002!important;z-index:100000!important}
-.r24-profile-calendar .flatpickr-months .flatpickr-month{background:transparent!important;color:#1e3a8a!important;fill:#1e3a8a!important;height:40px!important}
-.r24-profile-calendar .flatpickr-current-month{font-family:Manrope,sans-serif!important;font-size:110%!important;font-weight:800!important}
-.r24-profile-calendar .flatpickr-monthDropdown-months{font-weight:800!important;color:#1e3a8a!important}
-.r24-profile-calendar .flatpickr-weekday{color:#2563eb!important;font-size:11px!important;font-weight:800!important;text-transform:uppercase}
-.r24-profile-calendar .flatpickr-day{border-radius:8px!important;color:#102442!important;font-weight:600!important}
-.r24-profile-calendar .flatpickr-day:hover{background:#f1fce3!important;border-color:#f1fce3!important;color:#669900!important}
-.r24-profile-calendar .flatpickr-day.selected,.r24-profile-calendar .flatpickr-day.selected:hover{background:#97d700!important;border-color:#97d700!important;color:#fff!important;box-shadow:0 4px 10px #73d7004d!important}
-.r24-profile-calendar .flatpickr-day.today{border-color:#2563eb!important;color:#2563eb!important;font-weight:800!important}
-.r24-profile-calendar .flatpickr-day.today:hover{background:#2563eb!important;color:#fff!important}
-.r24-profile-calendar .flatpickr-innerContainer,.r24-profile-calendar .flatpickr-rContainer,.r24-profile-calendar .dayContainer,.r24-profile-calendar .flatpickr-days{width:100%!important;min-width:100%!important;max-width:100%!important}
-.r24-profile-calendar .dayContainer{justify-content:space-around!important}
+/* Profile-only country list and local date entry. */
+#view-profile .r24-country-field{position:relative;min-width:0}
+#view-profile .r24-country-field::after{content:"";position:absolute;right:17px;top:17px;width:7px;height:7px;border-right:2px solid #64748b;border-bottom:2px solid #64748b;transform:rotate(45deg);pointer-events:none}
+#view-profile .r24-country-field input{padding-right:36px!important;cursor:text}
+#view-profile .r24-country-options[hidden]{display:none!important}
+#view-profile .r24-country-options{max-height:min(260px,42vh);overflow-y:auto;overscroll-behavior:contain;margin-top:5px;border:1px solid #dbe3ed;border-radius:10px;background:#fff;box-shadow:0 6px 20px #10244212;padding:4px}
+#view-profile .r24-country-option{display:block;width:100%;text-align:left;padding:11px 12px;border:0;border-radius:6px;background:#fff;color:#102442;font:inherit;font-size:14px;cursor:pointer;min-height:42px}
+#view-profile .r24-country-option:hover,#view-profile .r24-country-option.r24-country-active{background:#eff6ff;color:#1d4ed8}
+#view-profile .r24-country-option[aria-selected="true"]{font-weight:750;background:#f1fce3}
+#view-profile .r24-country-empty{padding:10px 12px;color:#64748b;font-size:13px}
 #view-profile .r24-save-edit.r24-edit-mode,#view-profile .r24-driver-action.r24-edit-mode{background:#a8eb12!important;color:#16350b!important;border:1px solid #7ccb00!important;box-shadow:0 5px 14px #8bd70024!important;font-weight:800}
 #view-profile .r24-save-edit.r24-edit-mode:hover,#view-profile .r24-driver-action.r24-edit-mode:hover{background:#90d500!important}
 #view-profile .driver-row .r24-driver-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap}
 #view-profile .driver-row .r24-driver-action{padding:10px 16px;min-height:38px;border-radius:9px;font-size:12px;cursor:pointer}
 #view-profile .driver-row .btn-icon-remove{grid-column:auto;justify-self:auto}
 #view-profile .r24-fields-locked input:not([type="checkbox"]):not([type="hidden"]){background:#f8fafc;color:#334155}
-#view-profile .r24-fields-locked .flatpickr-input{cursor:default!important}
+#view-profile .r24-fields-locked .r24-country-field input{cursor:default!important}
 @media(max-width:768px){#view-profile .driver-row .r24-driver-actions{flex-direction:column-reverse}#view-profile .driver-row .r24-driver-action,#view-profile .driver-row .btn-icon-remove{width:100%}}
 </style>
 
@@ -2412,12 +2406,15 @@ async>
                             </div>
                             <div class="form-group" style="grid-column: span 2;">
                                 <label for="profile-license-since" data-pl="Data pierwszego uzyskania prawa jazdy *" data-en="Original driving licence date *">Data pierwszego uzyskania prawa jazdy *</label>
-                                <input type="date" id="profile-license-since" value="" autocomplete="off" required>
+                                <input type="text" id="profile-license-since" value="" autocomplete="off" inputmode="numeric" maxlength="10" placeholder="DD-MM-RRRR" data-pl="DD-MM-RRRR" data-en="DD-MM-YYYY" required>
                                 <small data-pl="Data pierwszego uzyskania uprawnień (nie data wydania obecnego dokumentu). Wymagana przez część wypożyczalni." data-en="The original entitlement date, not the date your current card was printed. Required by some rental companies.">Data pierwszego uzyskania uprawnień (nie data wydania obecnego dokumentu). Wymagana przez część wypożyczalni.</small>
                             </div>
                             <div class="form-group" style="grid-column: span 2;">
                                 <label for="profile-country" data-pl="Kraj zamieszkania *" data-en="Country of residence *">Kraj zamieszkania *</label>
-                                <input type="text" id="profile-country" value="" placeholder="PL" autocomplete="country-name" maxlength="80" required>
+                                <div class="r24-country-field">
+                                    <input type="text" id="profile-country" value="" placeholder="Wybierz lub wpisz kraj" autocomplete="off" maxlength="120" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="profile-country-options" aria-expanded="false" required>
+                                    <div id="profile-country-options" class="r24-country-options" role="listbox" aria-label="Kraje / Countries" hidden></div>
+                                </div>
                             </div>
                             <div style="flex: 1;"></div>
                             <div class="profile-actions">
@@ -2615,6 +2612,7 @@ Dodaj opinię w Trustpilot
     import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261212-arvent-oneway-breakdown2";
     import { configureLocalDriverAge } from "./assets/js/local-driver-age.mjs?v=20261215";
     import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
+    import { licenceDisplay, licenceIso, bindLicenceInput, bindCountryPicker } from "./assets/js/client-profile-fields.mjs?v=20261218";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
     document.getElementById('deleteModal').style.display = 'flex';
@@ -4933,19 +4931,16 @@ function calculateRefundPercent(pickupDate) {
 
             const emailInput = document.getElementById("profile-email");
             if(emailInput && currentUser.email) emailInput.value = currentUser.email;
+            const countryPicker = bindCountryPicker(document.getElementById("profile-country"), window.getClientLang);
 
             if(profile) {
                 if(document.getElementById("profile-name")) document.getElementById("profile-name").value = profile.name || "";
                 if(document.getElementById("profile-age")) document.getElementById("profile-age").value = profile.age || "";
                 if(document.getElementById("profile-phone")) document.getElementById("profile-phone").value = profile.phone || "";
                 const licenseInput=document.getElementById("profile-license-since");
-                if(licenseInput){
-                    licenseInput.value=profile.license_since || "";
-                    if(licenseInput._flatpickr)licenseInput._flatpickr.setDate(profile.license_since || "",false,"Y-m-d");
-                    else window.r24SetupLicenseCalendar(licenseInput);
-                }
-                // Never assume residence country for incomplete accounts.
-                if(document.getElementById("profile-country")) document.getElementById("profile-country").value = profile.country || "";
+                if(licenseInput) licenseInput.value=licenceDisplay(profile.license_since);
+                // Preserve existing stored country; never assume residence for incomplete accounts.
+                countryPicker?.set(profile.country || "");
 
                 const greeting = document.getElementById("topbar-greeting");
                 if(greeting) {
@@ -4958,7 +4953,7 @@ function calculateRefundPercent(pickupDate) {
                 }
             }
 
-            window.r24SetupLicenseCalendar(document.getElementById("profile-license-since"));
+            bindLicenceInput(document.getElementById("profile-license-since"));
             window.r24SetProfileSectionMode("owner",!!profile && clientProfileErrors(profile,currentUser.email).length===0);
             // Optional drivers are not loaded until the core account has been verified.
             if (clientProfileErrors(profile, currentUser.email).length > 0) return profile;
@@ -4969,7 +4964,6 @@ function calculateRefundPercent(pickupDate) {
 
             const list = document.getElementById("drivers-list");
             if(list) {
-                list.querySelectorAll(".driver-license-since").forEach(input=>input._flatpickr?.destroy());
                 list.innerHTML = "";
                 if(driversData && driversData.length > 0) {
                     driversData.forEach(driver => {
@@ -5192,19 +5186,6 @@ function calculateRefundPercent(pickupDate) {
         };
 
 
-        // Dates are displayed as DD.MM.YYYY while the underlying input stays ISO for Supabase.
-        window.r24SetupLicenseCalendar = function(input) {
-            if (!input || input._flatpickr || typeof window.flatpickr !== "function") return;
-            const lang = localStorage.getItem("client_lang") === "en" ? "en" : "pl";
-            flatpickr(input, {
-                dateFormat:"Y-m-d", altInput:true, altFormat:"d.m.Y", allowInput:false,
-                disableMobile:true, minDate:"1900-01-01", maxDate:new Date(),
-                monthSelectorType:"dropdown",
-                locale:lang === "en" ? "default" : (flatpickr.l10ns?.pl || "pl"),
-                defaultDate:window.ride24LicenseDate(input.value) || null,
-                onReady: (_dates,_date,instance)=>instance.calendarContainer.classList.add("r24-profile-calendar")
-            });
-        };
         window.r24SetProfileSectionMode = function(section,saved) {
             const root = document.querySelector(section === "invoice"
                 ? "#view-profile .profile-invoice-col" : "#view-profile .profile-owner-col");
@@ -5221,8 +5202,8 @@ function calculateRefundPercent(pickupDate) {
                 if(input.id==="profile-email")return;
                 if(input.type==="checkbox")input.disabled=!!saved;
                 else input.readOnly=!!saved;
-                if(input._flatpickr){input._flatpickr.set("clickOpens",!saved);if(input._flatpickr.altInput)input._flatpickr.altInput.disabled=!!saved;}
             });
+            if(section==="owner" && saved) bindCountryPicker(document.getElementById("profile-country"),window.getClientLang)?.close();
             if(section==="invoice"){
                 const clear=card.querySelector('[onclick="clearInvoiceForm()"]');
                 if(clear)clear.disabled=!!saved;
@@ -5254,7 +5235,6 @@ function calculateRefundPercent(pickupDate) {
             }
             row.querySelectorAll("input").forEach(input=>{
                 input.readOnly=!!saved;
-                if(input._flatpickr){input._flatpickr.set("clickOpens",!saved);if(input._flatpickr.altInput)input._flatpickr.altInput.disabled=!!saved;}
             });
         };
         window.r24ToggleDriverAction = function(button) {
@@ -5282,8 +5262,8 @@ function calculateRefundPercent(pickupDate) {
                     ? Number(document.getElementById("profile-age").value) : null,
                 age_updated_at: new Date().toISOString().slice(0, 10),
                 phone: document.getElementById("profile-phone").value.trim(),
-                country: document.getElementById("profile-country").value.trim(),
-                license_since: document.getElementById("profile-license-since")?.value || null
+                country: bindCountryPicker(document.getElementById("profile-country"),window.getClientLang)?.getValue() || "",
+                license_since: licenceIso(document.getElementById("profile-license-since")?.value)
             };
             const problems = clientProfileErrors(profileData, currentUser.email);
             if (problems.length) {
@@ -5356,7 +5336,7 @@ function calculateRefundPercent(pickupDate) {
                 </div>
                 <div class="form-group" style="margin-bottom:0">
                     <label data-pl="Data pierwszego uzyskania prawa jazdy *" data-en="Date first granted a driving licence *">Data pierwszego uzyskania prawa jazdy *</label>
-                    <input type="date" class="driver-license-since" required autocomplete="off" value="${esc(window.ride24LicenseDate(licenseSince)||"")}">
+                    <input type="text" class="driver-license-since" required autocomplete="off" inputmode="numeric" maxlength="10" placeholder="DD-MM-RRRR" data-pl="DD-MM-RRRR" data-en="DD-MM-YYYY" value="${esc(licenceDisplay(licenseSince))}">
                     <small data-pl="Podaj datę pierwszego uzyskania uprawnień, nie datę wydania nowego dokumentu." data-en="Enter the original entitlement date, not the date a replacement card was issued.">Podaj datę pierwszego uzyskania uprawnień, nie datę wydania nowego dokumentu.</small>
                 </div>
                 <div class="r24-driver-actions">
@@ -5365,7 +5345,7 @@ function calculateRefundPercent(pickupDate) {
                 </div>
             `;
             list.appendChild(row);
-            window.r24SetupLicenseCalendar(row.querySelector(".driver-license-since"));
+            bindLicenceInput(row.querySelector(".driver-license-since"));
             // Legacy partial drivers must not look successfully completed; keep them ready for correction.
             window.r24SetDriverMode(row,!!driverId && additionalDriverErrors({name,age,phone,license_since:licenseSince}).length===0);
             window.applyClientLanguage(row);
@@ -5388,7 +5368,6 @@ function calculateRefundPercent(pickupDate) {
                     return;
                 }
             }
-            row.querySelector(".driver-license-since")?._flatpickr?.destroy();
             row.remove();
             window.showToast(isEn?"Driver removed.":"Kierowca usunięty.","info");
         };
@@ -5406,7 +5385,7 @@ function calculateRefundPercent(pickupDate) {
                     name:row.querySelector(".driver-name")?.value.trim()||"",
                     age:row.querySelector(".driver-age")?.value.trim()||"",
                     phone:row.querySelector(".driver-phone")?.value.trim()||"",
-                    license_since:row.querySelector(".driver-license-since")?.value||""
+                    license_since:licenceIso(row.querySelector(".driver-license-since")?.value)
                 };
                 const errors=additionalDriverErrors(candidate);
                 if(errors.length){
@@ -5879,12 +5858,7 @@ window.cancelBooking = async function(id, currentStatus) {
             lang = lang === "en" ? "en" : "pl";
             localStorage.setItem("client_lang", lang);
             window.applyClientLanguage(document);
-            if(typeof window.flatpickr==="function"){
-                const locale=lang==="en"?"default":(flatpickr.l10ns?.pl||"pl");
-                document.querySelectorAll("#view-profile .driver-license-since, #profile-license-since").forEach(input=>{
-                    if(input._flatpickr)input._flatpickr.set("locale",locale);
-                });
-            }
+            bindCountryPicker(document.getElementById("profile-country"),window.getClientLang)?.refresh();
             window.r24RenderProfileProblems?.();
 
             document.querySelectorAll('.lang-btn').forEach(btn => btn.classList.remove('active-lang'));

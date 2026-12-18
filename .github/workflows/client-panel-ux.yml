@@ -10,6 +10,7 @@ on:
       - 'tests/backend-hardening/test-client-panel-ux.mjs'
       - 'tests/backend-hardening/test-client-profile-required.mjs'
       - 'assets/js/client-profile-required.mjs'
+      - 'assets/js/client-profile-fields.mjs'
       - '.github/workflows/client-panel-ux.yml'
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - 'tests/backend-hardening/test-client-panel-ux.mjs'
       - 'tests/backend-hardening/test-client-profile-required.mjs'
       - 'assets/js/client-profile-required.mjs'
+      - 'assets/js/client-profile-fields.mjs'
   workflow_dispatch:
 jobs:
   check:
