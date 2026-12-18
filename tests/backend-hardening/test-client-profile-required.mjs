@@ -40,14 +40,14 @@ test("client gate is fail-closed and uses SAVED profile, not unsaved form values
   const doc=new JSDOM('<!doctype html><body class="r24-profile-checking"><div id="profile-setup-missing"></div>'+
     ['dashboard','bookings','payments','android'].map(id=>'<div id="nav-'+id+'"></div>').join('')+
     ['name','age','email','phone','license-since','country'].map(id=>'<input id="profile-'+id+'">').join('')+
-    '</body>',{url:"https://ride24.pl/klient"});
+    '<button id="profile-save-required" data-saved="1"></button><div id="drivers-list"></div></body>',{url:"https://ride24.pl/klient"});
   const w=doc.window, selected=[];
   w.switchTab=tab=>selected.push(tab);
   const start=html.indexOf('window.r24ClientProfileReady = false;');
   const end=html.indexOf('        let payments = [];',start);
   assert.ok(start>=0&&end>start);
   const gate=html.slice(start,end);
-  new Function("window","document","localStorage","clientProfileErrors","currentUser",gate)(
+  new Function("window","document","localStorage","clientProfileErrors","currentUser",gate+";r24DriverListVerified=true;")(
     w,w.document,w.localStorage,clientProfileErrors,{email});
   assert.equal(w.r24ClientProfileReady,false);
   assert.equal(w.r24ApplyClientProfileGate({...good,license_since:null}),false);
@@ -80,7 +80,8 @@ test("saves verify all fields before any database replacement, and unlock only a
   assert.ok(profile.indexOf('clientProfileErrors(profileData,currentUser.email)')>=0 ||
     profile.indexOf('clientProfileErrors(profileData, currentUser.email)')>=0);
   assert.ok(profile.indexOf('clientProfileErrors(')<profile.indexOf('.upsert(profileData'));
-  assert.ok(profile.indexOf('const verified = await loadUserProfile()')<profile.indexOf('window.r24ApplyClientProfileGate(verified'));
+  assert.ok(profile.indexOf('const verified = await loadUserProfile({preserveDrivers:true})')>=0);
+  assert.ok(profile.indexOf('const verified = await loadUserProfile({preserveDrivers:true})')<profile.indexOf('window.r24ApplyClientProfileGate(verified'));
   const invoice=html.slice(html.indexOf('window.saveInvoiceData = async function()'),html.indexOf('window.deleteInvoiceData = async function()'));
   assert.ok(invoice.indexOf('invoiceProfileErrors(payload)')<invoice.indexOf('.upsert(payload'));
   const driver=html.slice(html.indexOf('window.saveDrivers=async function(targetRow=null)'),html.indexOf('window.cancelBooking = async function',html.indexOf('window.saveDrivers=async function(targetRow=null)')));
@@ -234,4 +235,121 @@ test("clicking a country in an already saved profile opens normal edit mode and 
   assert.equal(list.hidden,false);
   assert.equal(saves,1);
   dom.window.close();
+});
+
+// Exercise actual gate and profile/driver handlers against real page markup and a fake database.
+// No live customer records are created or modified.
+function gateHarness({verified=true, dbMode="success", ownerRead=good}={}) {
+  const dom=new JSDOM(html,{url:"https://ride24.pl/klient.html"});
+  const w=dom.window, d=w.document, writes=[], toasts=[], tabs=[];
+  w.getClientLang=()=>"pl";
+  w.applyClientLanguage=()=>{};
+  w.switchTab=tab=>tabs.push(tab);
+  w.showToast=(msg,type)=>toasts.push({msg,type});
+  w.r24ClientBookingsLoaded=true;
+  const db={from:table=>({
+    upsert(payload){writes.push({table,payload}); return {select:()=>({single:async()=>dbMode==="error"?{error:new Error("db failure")}:{data:dbMode==="partial"?{...payload,license_since:null}:payload}})};},
+    delete(){return {eq:()=>({eq:()=>({select:()=>({single:async()=>({data:{id:d.querySelector(".driver-entry").dataset.id}})})})})};}
+  })};
+  const gate=html.slice(html.indexOf("window.r24ClientProfileReady = false;"),html.indexOf("        let payments = [];"));
+  const actions=html.slice(html.indexOf("function r24ProfileCountryPicker()"),html.indexOf("window.cancelBooking = async function"));
+  new Function("window","document","localStorage","clientProfileErrors","additionalDriverErrors","licenceIso","licenceDisplay","bindCountryPicker","bindLicenceInput","currentUser","db","crypto","caravelProfileReturn","loadClientBookings","loadPayments","loadUserProfile",gate+actions+";r24DriverListVerified="+verified+";")(
+    w,d,w.localStorage,clientProfileErrors,additionalDriverErrors,licenceIso,licenceDisplay,bindCountryPicker,bindLicenceInput,{id:"user",email},db,w.crypto,null,async()=>{},async()=>{},async(options)=>{assert.deepEqual(options,{preserveDrivers:true});w.r24SetProfileSectionMode("owner",clientProfileErrors(ownerRead,email).length===0);return ownerRead;});
+  return {dom,w,d,writes,toasts,tabs,driver:()=>d.querySelector(".driver-entry")};
+}
+test("a complete saved owner cannot unlock while the stored driver list is unverified",()=>{
+  const {dom,w}=gateHarness({verified:false});
+  w.r24SetProfileSectionMode("owner",true);
+  assert.equal(w.r24ApplyClientProfileGate(good),false);
+  assert.ok(w.r24ClientProfileProblems.some(e=>e.id==="drivers-list"));
+  dom.window.close();
+});
+test("legacy incomplete extra driver blocks navigation but remains accessible and repairable",async()=>{
+  const {dom,w,d,driver,writes}=gateHarness();
+  w.r24SetProfileSectionMode("owner",true);
+  w.addDriverRow("Jan Nowak",26,"+48 502 123 456","driver-old","");
+  assert.equal(w.r24ApplyClientProfileGate(good),false);
+  assert.equal(d.body.classList.contains("r24-owner-incomplete"),false,"driver editor must remain visible");
+  assert.equal(await w.saveDrivers(driver()),false);
+  assert.equal(writes.length,0);
+  driver().querySelector(".driver-license-since").value="01-06-2020";
+  assert.equal(w.r24RefreshClientProfileGate(),false,"typed but unsaved");
+  assert.equal(await w.saveDrivers(driver()),true);
+  assert.equal(writes.length,1);
+  assert.equal(driver().dataset.saved,"1");
+  assert.equal(w.r24ClientProfileReady,true);
+  dom.window.close();
+});
+test("optional blank row does not block; starting it blocks until complete persisted data or removal",async()=>{
+  const {dom,w,driver,d}=gateHarness();
+  w.r24SetProfileSectionMode("owner",true);
+  assert.equal(w.r24ApplyClientProfileGate(good),true);
+  w.addDriverRow();
+  assert.equal(w.r24RefreshClientProfileGate(),true);
+  const name=driver().querySelector(".driver-name");
+  name.value="Jan";
+  name.dispatchEvent(new w.Event("input",{bubbles:true}));
+  assert.equal(w.r24ClientProfileReady,false);
+  assert.equal(await w.saveDrivers(driver()),false);
+  await w.removeDriver(driver().querySelector(".btn-icon-remove"));
+  assert.equal(w.r24ClientProfileReady,true);
+  assert.equal(d.querySelectorAll(".driver-entry").length,0);
+  dom.window.close();
+});
+test("no unlock on failed or incomplete driver write, even with complete form",async()=>{
+  for(const dbMode of ["error","partial"]){
+    const {dom,w,driver}=gateHarness({dbMode});
+    w.r24SetProfileSectionMode("owner",true);
+    w.addDriverRow("Jan Nowak",26,"+48 502 123 456","","2020-06-01");
+    assert.equal(w.r24ApplyClientProfileGate(good),false);
+    assert.equal(await w.saveDrivers(driver()),false);
+    assert.equal(driver().dataset.saved,"0");
+    assert.equal(w.r24ClientProfileReady,false);
+    dom.window.close();
+  }
+});
+test("editing saved owner or additional driver re-locks panel until explicit save",()=>{
+  const {dom,w,d,driver}=gateHarness();
+  w.r24SetProfileSectionMode("owner",true);
+  w.addDriverRow("Jan Nowak",26,"+48 502 123 456","driver-old","2020-06-01");
+  assert.equal(w.r24ApplyClientProfileGate(good),true);
+  w.r24ToggleDriverAction(driver().querySelector(".r24-driver-action"));
+  assert.equal(w.r24ClientProfileReady,false);
+  w.r24SetDriverMode(driver(),true);
+  assert.equal(w.r24RefreshClientProfileGate(),true);
+  w.r24ToggleProfileSection("owner");
+  assert.equal(w.r24ClientProfileReady,false);
+  assert.equal(d.body.classList.contains("r24-owner-incomplete"),false);
+  dom.window.close();
+});
+
+test("owner save rejects each missing required field and cannot clear an unfinished driver",async()=>{
+  const {dom,w,d,writes,driver}=gateHarness();
+  w.r24SetProfileSectionMode("owner",false);
+  w.r24ApplyClientProfileGate({...good,license_since:null});
+  const fields={name:"Anna Kowalska",age:"30",phone:"+48 502 123 456",country:"Poland","license-since":"16-02-2018"};
+  for(const [key,value] of Object.entries(fields))d.getElementById("profile-"+key).value=value;
+  for(const [key,value] of Object.entries(fields)){
+    const input=d.getElementById("profile-"+key);
+    input.value="";
+    await w.saveProfile();
+    assert.equal(writes.length,0,key+" must stop the write");
+    assert.equal(w.r24ClientProfileReady,false);
+    input.value=value;
+  }
+  w.addDriverRow("Jan Nowak");
+  await w.saveProfile();
+  assert.equal(writes.length,1);
+  assert.equal(w.r24ClientProfileReady,false,"owner save cannot bypass unfinished driver");
+  assert.ok(driver());
+  await w.removeDriver(driver().querySelector(".btn-icon-remove"));
+  assert.equal(w.r24ClientProfileReady,true);
+  dom.window.close();
+});
+test("checkout checks saved owner and all drivers before final booking write",()=>{
+  const confirm=html.slice(html.indexOf("window.confirmBooking = async function()"),html.indexOf("window.closeTermsModal = function()"));
+  assert.match(confirm,/if \(!window\.r24RefreshClientProfileGate\(\)\)/);
+  assert.match(confirm,/clientProfileErrors\(ownerRead\.data,currentUser\.email\)/);
+  assert.match(confirm,/driverRead\.data\.some\(d=>additionalDriverErrors\(d\)\.length\)/);
+  assert.match(confirm,/driverRead\.data\.some\(d=>d\.id===id\)/);
 });

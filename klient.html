@@ -1589,15 +1589,15 @@ body.r24-profile-checking .view-section{display:none!important}
 body.r24-profile-checking #loyalty-card{visibility:hidden}
 body.r24-profile-incomplete .nav-item[data-r24-locked="true"]{opacity:.38;pointer-events:none;cursor:not-allowed}
 body.r24-profile-incomplete #loyalty-card,body.r24-profile-incomplete .badge-container,body.r24-profile-incomplete #r24-client-search-action{display:none!important}
-body.r24-profile-incomplete #view-profile .profile-col[data-r24-optional-profile]{display:none!important}
+body.r24-owner-incomplete #view-profile .profile-col[data-r24-optional-profile]{display:none!important}
 #view-profile .r24-profile-setup{display:none;margin:0 0 24px;border:1px solid #c7d2fe;border-left:5px solid #2563eb;padding:19px 22px;background:#eff6ff;border-radius:13px;color:#1e3a8a}
 body.r24-profile-incomplete #view-profile .r24-profile-setup{display:block}
 #view-profile .r24-profile-setup strong{display:block;font-size:16px;font-weight:800;margin-bottom:6px}
 #view-profile .r24-profile-setup p{margin:5px 0 0;font-size:13px;line-height:1.6}
 #view-profile #profile-setup-missing{font-weight:700;color:#1d4ed8}
-body.r24-profile-incomplete #view-profile .profile-grid{grid-template-columns:minmax(0,650px)!important;justify-content:center}
+body.r24-owner-incomplete #view-profile .profile-grid{grid-template-columns:minmax(0,650px)!important;justify-content:center}
 #view-profile [aria-invalid="true"]{border-color:#dc2626!important;box-shadow:0 0 0 2px rgba(220,38,38,.08)!important}
-@media(max-width:768px){#view-profile .r24-profile-setup{padding:16px;margin-bottom:18px}body.r24-profile-incomplete #view-profile .profile-grid{grid-template-columns:minmax(0,1fr)!important}}
+@media(max-width:768px){#view-profile .r24-profile-setup{padding:16px;margin-bottom:18px}body.r24-owner-incomplete #view-profile .profile-grid{grid-template-columns:minmax(0,1fr)!important}}
 
 /* Profil klienta: lewa kolumna — właściciel + rachunek; prawa — kierowcy.
    Na telefonach: właściciel → kierowcy → rachunek. Bez zmian formularzy. */
@@ -1655,7 +1655,7 @@ body.r24-profile-incomplete #view-profile .profile-grid{grid-template-columns:mi
     #view-profile .profile-owner-col{order:1}
     #view-profile .profile-drivers-col{order:2}
     #view-profile .profile-invoice-col{order:3}
-    body.r24-profile-incomplete #view-profile .profile-grid{max-width:650px;margin-inline:auto}
+    body.r24-owner-incomplete #view-profile .profile-grid{max-width:650px;margin-inline:auto}
 }
 @media(max-width:768px){
     #view-profile .profile-grid{gap:23px}
@@ -1673,7 +1673,7 @@ body.r24-profile-incomplete #view-profile .profile-grid{grid-template-columns:mi
     #view-profile .invoice-actions{flex-direction:column;align-items:stretch}
     #view-profile .invoice-actions .btn-primary,#view-profile .invoice-actions .btn-secondary{width:100%}
     #view-profile .profile-drivers-col .settings-card>.btn-secondary{width:100%!important}
-    body.r24-profile-incomplete #view-profile .profile-grid{max-width:100%;margin-inline:0}
+    body.r24-owner-incomplete #view-profile .profile-grid{max-width:100%;margin-inline:0}
 }
 
 /* Booking details: preserve original information and keep the entire modal reachable at 100% zoom. */
@@ -2378,7 +2378,7 @@ async>
                     </div>
                 </div>
 
-                <section id="profile-setup-gate" class="r24-profile-setup" role="status" aria-live="polite"><strong data-pl="Dokończ profil, aby odblokować panel" data-en="Complete your profile to unlock the panel">Dokończ profil, aby odblokować panel</strong><p data-pl="Uzupełnij wymagane pola i zapisz profil, aby odblokować pozostałe funkcje." data-en="Complete the required fields and save your profile to unlock other features.">Uzupełnij wymagane pola i zapisz profil, aby odblokować pozostałe funkcje.</p><p id="profile-setup-missing"></p></section>
+                <section id="profile-setup-gate" class="r24-profile-setup" role="status" aria-live="polite"><strong data-pl="Dokończ profil, aby odblokować panel" data-en="Complete your profile to unlock the panel">Dokończ profil, aby odblokować panel</strong><p data-pl="Zapisz kompletne dane właściciela oraz każdego rozpoczętego kierowcy lub usuń zbędnego kierowcę." data-en="Save complete owner details and each started driver, or remove any unneeded driver.">Zapisz kompletne dane właściciela oraz każdego rozpoczętego kierowcy lub usuń zbędnego kierowcę.</p><p id="profile-setup-missing"></p></section>
                 <div class="profile-grid">
                     <div class="profile-main-stack">
                         <div class="profile-col profile-owner-col">
@@ -3184,6 +3184,19 @@ window.goToPayment = goToPayment;
         // The UI is locked until the signed-in user's SAVED profile passes validation.
         window.r24ClientProfileReady = false;
         window.r24ClientProfileProblems = [];
+        let r24SavedProfile = null;
+        let r24ProfileGateInitialized = false;
+        let r24DriverListVerified = false;
+        const r24ReadDriverRow = row => ({
+            name:row.querySelector(".driver-name")?.value.trim()||"",
+            age:row.querySelector(".driver-age")?.value.trim()||"",
+            phone:row.querySelector(".driver-phone")?.value.trim()||"",
+            license_since:licenceIso(row.querySelector(".driver-license-since")?.value)
+        });
+        function r24OwnerSaved() {
+            return clientProfileErrors(r24SavedProfile,currentUser?.email).length===0
+                && document.getElementById("profile-save-required")?.dataset.saved==="1";
+        }
         window.r24RenderProfileProblems = function(shouldFocus = false) {
             const errors = window.r24ClientProfileProblems || [];
             const isEn = localStorage.getItem("client_lang") === "en";
@@ -3199,8 +3212,34 @@ window.goToPayment = goToPayment;
             }
         };
         window.r24ApplyClientProfileGate = function(savedProfile, shouldFocus = false) {
-            const problems = clientProfileErrors(savedProfile, currentUser?.email);
+            r24SavedProfile = savedProfile;
+            r24ProfileGateInitialized = true;
+            return window.r24RefreshClientProfileGate(shouldFocus);
+        };
+        window.r24RefreshClientProfileGate = function(shouldFocus = false) {
+            if (!r24ProfileGateInitialized) return false;
+            const problems = clientProfileErrors(r24SavedProfile, currentUser?.email);
+            const ownerIncomplete = problems.length > 0;
+            if (!ownerIncomplete && !r24OwnerSaved())
+                problems.push({id:"profile-save-required",pl:"Zapisz dane właściciela",en:"Save owner details"});
+            if (!ownerIncomplete && !r24DriverListVerified)
+                problems.push({id:"drivers-list",pl:"Nie udało się sprawdzić kierowców — odśwież stronę",en:"Could not verify drivers — refresh the page"});
+            const rows = [...document.querySelectorAll("#drivers-list .driver-entry")];
+            for (const [index,row] of rows.entries()) {
+                // A completely untouched new row is optional. A saved or started row is not.
+                const started = !!row.dataset.id || [...row.querySelectorAll("input")].some(input=>input.value.trim()!=="");
+                if (!started) continue;
+                const errors = additionalDriverErrors(r24ReadDriverRow(row));
+                if (errors.length || row.dataset.saved!=="1") {
+                    problems.push({
+                        id:row.id,
+                        pl:"Kierowca "+(index+1)+": "+(errors.length?errors.map(e=>e.pl).join(", "):"zapisz dane"),
+                        en:"Driver "+(index+1)+": "+(errors.length?errors.map(e=>e.en).join(", "):"save details")
+                    });
+                }
+            }
             const ready = problems.length === 0;
+            document.body.classList.toggle("r24-owner-incomplete", ownerIncomplete);
             window.r24ClientProfileReady = ready;
             window.r24ClientProfileProblems = problems;
             document.body.classList.remove("r24-profile-checking");
@@ -3224,6 +3263,8 @@ window.goToPayment = goToPayment;
             if (event.target?.closest?.("#view-profile") && event.target?.hasAttribute?.("aria-invalid")) {
                 event.target.removeAttribute("aria-invalid");
             }
+            if (event.target?.closest?.(".profile-owner-col, #drivers-list"))
+                window.r24RefreshClientProfileGate();
         });
         let payments = [];
         // 🔥 LOYALTY SYSTEM CONFIG
@@ -3642,24 +3683,29 @@ document.addEventListener("click", async function(e) {
     setTimeout(async () => {
 
         const isEn = localStorage.getItem("client_lang") === "en";
-        const { data: profileCheck } = await db
+        const { data: profileCheck, error: profileError } = await db
             .from("profiles")
-            .select("name, phone, age, license_since")
+            .select("name, phone, age, country, license_since")
             .eq("id", currentUser.id)
             .maybeSingle();
 
-        if (!profileCheck || !profileCheck.name || !profileCheck.phone || !profileCheck.age) {
+        if (profileError || clientProfileErrors(profileCheck,currentUser.email).length || !window.r24ClientProfileReady) {
             window.showToast(isEn ? "Complete your profile!" : "Uzupełnij profil!", "error");
             window.switchTab("profile");
             window.closeTermsModal();
             return;
         }
 
-        const { data: myDrivers } = await db
+        const { data: myDrivers, error: driversError } = await db
             .from("drivers")
             .select("*")
             .eq("user_id", currentUser.id);
-
+        if (driversError || !Array.isArray(myDrivers) || myDrivers.some(d=>additionalDriverErrors(d).length) || !window.r24ClientProfileReady) {
+            window.closeTermsModal();
+            window.switchTab("profile");
+            window.showToast(isEn?"Check and save complete additional driver details before booking.":"Sprawdź i zapisz kompletne dane dodatkowych kierowców przed rezerwacją.","error");
+            return;
+        }
 
         window.r24BookingLicencePeople = { owner: profileCheck, drivers: myDrivers || [] };
         const ownerText = isEn ? `Me (${profileCheck.name})` : `Ja (${profileCheck.name})`;
@@ -3917,6 +3963,10 @@ document.addEventListener("click", async function(e) {
         // 3. Finalne potwierdzenie, RPC i zapis Snapshotu (Etap 8 i 9)
        window.confirmBooking = async function() {
             const isEn = localStorage.getItem("client_lang") === "en";
+            if (!window.r24RefreshClientProfileGate()) {
+                window.closeTermsModal();
+                return window.showToast(isEn?"Complete and save your profile and drivers.":"Uzupełnij i zapisz profil oraz dane kierowców.","error");
+            }
             const btn = document.getElementById("confirmBookingBtn");
 
             if (window.r24LocalAgeGuard && !window.r24LocalAgeGuard.valid()) {
@@ -3948,6 +3998,18 @@ document.addEventListener("click", async function(e) {
                 const { data: { session } } = await db.auth.getSession();
                 if (!session?.access_token) throw new Error(isEn ? "Please sign in again." : "Zaloguj się ponownie.");
 
+                const [ownerRead,driverRead]=await Promise.all([
+                    db.from("profiles").select("name,age,phone,country,license_since").eq("id",currentUser.id).maybeSingle(),
+                    db.from("drivers").select("id,name,age,phone,license_since").eq("user_id",currentUser.id)
+                ]);
+                if(ownerRead.error || driverRead.error || clientProfileErrors(ownerRead.data,currentUser.email).length
+                    || !Array.isArray(driverRead.data) || driverRead.data.some(d=>additionalDriverErrors(d).length)
+                    || !window.r24RefreshClientProfileGate()) {
+                    window.closeTermsModal();
+                    window.switchTab("profile");
+                    throw new Error(isEn?"Your saved profile or driver details are incomplete. Refresh and check your profile.":"Zapisany profil lub dane kierowców są niekompletne. Odśwież i sprawdź profil.");
+                }
+
                 const carClassId = localStorage.getItem("selectedCarId");
                 const startDate = localStorage.getItem("bookingStartDate");
                 const endDate = localStorage.getItem("bookingEndDate");
@@ -3965,6 +4027,9 @@ document.addEventListener("click", async function(e) {
                 const additionalDriverId = additionalValue && additionalValue !== "none" && additionalValue.length === 36
                     ? additionalValue
                     : null;
+
+                if([driverId,additionalDriverId].filter(Boolean).some(id=>!driverRead.data.some(d=>d.id===id)))
+                    throw new Error(isEn?"A selected driver was removed. Please reopen the booking.":"Wybrany kierowca został usunięty. Otwórz rezerwację ponownie.");
 
                 // Arvent: additional driver only after the supplier has
                 // returned a priced, certified code 2 and the person is bound
@@ -4898,7 +4963,7 @@ function calculateRefundPercent(pickupDate) {
     return 0;                         // Under 30 days
 }
 
-       async function loadUserProfile() {
+       async function loadUserProfile({preserveDrivers=false} = {}) {
             if(!db || !currentUser || !currentUser.email) return;
 
 
@@ -4957,11 +5022,14 @@ function calculateRefundPercent(pickupDate) {
             window.r24SetProfileSectionMode("owner",!!profile && clientProfileErrors(profile,currentUser.email).length===0);
             // Optional drivers are not loaded until the core account has been verified.
             if (clientProfileErrors(profile, currentUser.email).length > 0) return profile;
-            const { data: driversData } = await db
+            if (preserveDrivers && r24DriverListVerified) return profile;
+            r24DriverListVerified = false;
+            const { data: driversData, error: driversError } = await db
                 .from("drivers")
                 .select("*")
                 .eq("user_id", currentUser.id);
 
+            if (driversError || !Array.isArray(driversData)) return profile;
             const list = document.getElementById("drivers-list");
             if(list) {
                 list.innerHTML = "";
@@ -4972,6 +5040,7 @@ function calculateRefundPercent(pickupDate) {
                     });
                 }
             }
+            r24DriverListVerified = !!list;
             return profile;
         }
 
@@ -5191,8 +5260,10 @@ function calculateRefundPercent(pickupDate) {
         function r24ProfileCountryPicker() {
             return bindCountryPicker(document.getElementById("profile-country"), window.getClientLang, () => {
                 const button=document.getElementById("profile-save-required");
-                if(button?.dataset.saved==="1" && !button.disabled)
+                if(button?.dataset.saved==="1" && !button.disabled) {
                     window.r24SetProfileSectionMode("owner",false);
+                    window.r24RefreshClientProfileGate?.();
+                }
             });
         }
         window.r24SetProfileSectionMode = function(section,saved) {
@@ -5225,6 +5296,7 @@ function calculateRefundPercent(pickupDate) {
             if(!button)return;
             if(button.dataset.saved==="1"){
                 window.r24SetProfileSectionMode(section,false);
+                if(section==="owner")window.r24RefreshClientProfileGate?.();
                 root.querySelector(section==="invoice"?"#invoice-company":"#profile-name")?.focus();
                 return;
             }
@@ -5251,11 +5323,26 @@ function calculateRefundPercent(pickupDate) {
             if(!row)return;
             if(row.dataset.saved==="1"){
                 window.r24SetDriverMode(row,false);
+                window.r24RefreshClientProfileGate?.();
                 row.querySelector(".driver-name")?.focus();
                 return;
             }
             return window.saveDrivers(row);
         };
+
+        async function r24ResumeCompleteProfile() {
+            if (!window.r24ClientProfileReady) return;
+            if (!window.r24ClientBookingsLoaded) {
+                await loadClientBookings();
+                await loadPayments();
+                window.r24ClientBookingsLoaded = true;
+            }
+            if (!window.r24ClientProfileReady) return;
+            if(localStorage.getItem("autoOpenBooking")==="true"){
+                localStorage.removeItem("autoOpenBooking");
+                window.submitBooking();
+            } else if(caravelProfileReturn) window.submitBooking();
+        }
 
         window.saveProfile = async function() {
             const isEn = localStorage.getItem("client_lang") === "en";
@@ -5294,24 +5381,18 @@ function calculateRefundPercent(pickupDate) {
                 if (error || !persisted || persisted.id !== currentUser.id) {
                     throw error || new Error("The profile write was not confirmed.");
                 }
-                const verified = await loadUserProfile();
-                if (!window.r24ApplyClientProfileGate(verified, false)) {
+                const verified = await loadUserProfile({preserveDrivers:true});
+                const ready = window.r24ApplyClientProfileGate(verified, false);
+                if (clientProfileErrors(verified,currentUser.email).length) {
                     throw new Error(isEn
                         ? "The saved profile is still incomplete."
                         : "Zapisany profil nadal jest niekompletny.");
                 }
                 window.r24SetProfileSectionMode("owner",true);
-                const firstActivation = !window.r24ClientBookingsLoaded;
-                window.showToast(isEn ? "Profile saved — your panel is unlocked." : "Profil zapisany — panel odblokowany.", "success");
-                if (firstActivation) {
-                    await loadClientBookings();
-                    await loadPayments();
-                    window.r24ClientBookingsLoaded = true;
-                }
-                if (localStorage.getItem("autoOpenBooking") === "true") {
-                    localStorage.removeItem("autoOpenBooking");
-                    window.submitBooking();
-                }
+                window.showToast(ready
+                    ? (isEn ? "Profile saved — your panel is unlocked." : "Profil zapisany — panel odblokowany.")
+                    : (isEn ? "Owner saved. Complete or remove unfinished drivers to unlock the panel." : "Właściciel zapisany. Dokończ lub usuń niekompletnych kierowców, aby odblokować panel."), ready?"success":"info");
+                await r24ResumeCompleteProfile();
             } catch (err) {
                 console.error("Profile save / readback failed:", err);
                 window.showToast((isEn ? "Unable to verify saved profile: " : "Nie udało się potwierdzić zapisu profilu: ") + (err?.message || ""), "error");
@@ -5329,6 +5410,7 @@ function calculateRefundPercent(pickupDate) {
                 ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
             const row=document.createElement("div");
             row.className="driver-row driver-entry";
+            row.id="r24-driver-"+crypto.randomUUID();
             row.dataset.id=driverId || "";
             row.innerHTML=`
                 <div class="form-group" style="margin-bottom:0">
@@ -5361,28 +5443,37 @@ function calculateRefundPercent(pickupDate) {
         };
         window.removeDriver=async function(button) {
             const row=button?.closest(".driver-entry");
-            if(!row)return;
+            if(!row||row.dataset.busy==="1")return;
             const isEn=localStorage.getItem("client_lang")==="en";
             const id=row.dataset.id;
             if(id){
                 if(!db || !currentUser?.id){window.showToast(isEn?"Login required.":"Wymagane logowanie.","error");return;}
+                row.dataset.busy="1";
+                const action=row.querySelector(".r24-driver-action");
                 button.disabled=true;
+                if(action)action.disabled=true;
+                row.querySelectorAll("input").forEach(input=>input.readOnly=true);
                 try {
-                    const {error}=await db.from("drivers").delete().eq("id",id).eq("user_id",currentUser.id);
-                    if(error)throw error;
+                    const {data,error}=await db.from("drivers").delete().eq("id",id).eq("user_id",currentUser.id).select("id").single();
+                    if(error||data?.id!==id)throw error||new Error("Driver deletion unconfirmed");
                 } catch(error) {
                     console.error("Driver removal failed",error);
                     window.showToast(isEn?"Unable to remove driver.":"Nie udało się usunąć kierowcy.","error");
                     button.disabled=false;
+                    if(action)action.disabled=false;
+                    delete row.dataset.busy;
+                    row.querySelectorAll("input").forEach(input=>input.readOnly=row.dataset.saved==="1");
                     return;
                 }
             }
             row.remove();
+            window.r24RefreshClientProfileGate();
             window.showToast(isEn?"Driver removed.":"Kierowca usunięty.","info");
+            await r24ResumeCompleteProfile();
         };
         window.saveDrivers=async function(targetRow=null) {
             const isEn=localStorage.getItem("client_lang")==="en";
-            if(!db || !currentUser?.id || !window.r24ClientProfileReady){
+            if(!db || !currentUser?.id || !r24OwnerSaved()){
                 window.switchTab("profile");
                 window.showToast(isEn?"Complete and save your required profile first.":"Najpierw zapisz wymagane dane profilu.","error");
                 return false;
@@ -5390,6 +5481,7 @@ function calculateRefundPercent(pickupDate) {
             const rows=targetRow?[targetRow]:Array.from(document.querySelectorAll("#drivers-list .driver-entry")).filter(r=>r.dataset.saved!=="1");
             const selectors={name:".driver-name",age:".driver-age",phone:".driver-phone",license_since:".driver-license-since"};
             for(const row of rows){
+                if(row.dataset.busy==="1")return false;
                 const candidate={
                     name:row.querySelector(".driver-name")?.value.trim()||"",
                     age:row.querySelector(".driver-age")?.value.trim()||"",
@@ -5404,22 +5496,40 @@ function calculateRefundPercent(pickupDate) {
                     return false;
                 }
                 const btn=row.querySelector(".r24-driver-action");
+                const remove=row.querySelector(".btn-icon-remove");
+                row.dataset.busy="1";
                 if(btn)btn.disabled=true;
+                if(remove)remove.disabled=true;
+                row.querySelectorAll("input").forEach(input=>input.readOnly=true);
                 try{
-                    const driverId=row.dataset.id||crypto.randomUUID();
+                    const driverId=row.dataset.id||row.dataset.pendingId||crypto.randomUUID();
+                    row.dataset.pendingId=driverId;
                     const payload={id:driverId,user_id:currentUser.id,name:candidate.name,age:Number(candidate.age),phone:candidate.phone,age_updated_at:new Date().toISOString().slice(0,10),license_since:candidate.license_since};
-                    const {data,error}=await db.from("drivers").upsert(payload,{onConflict:"id"}).select("id").single();
-                    if(error || data?.id!==driverId)throw error||new Error("Driver write unconfirmed");
+                    const {data,error}=await db.from("drivers").upsert(payload,{onConflict:"id"}).select("id,user_id,name,age,phone,license_since").single();
+                    if(error || data?.id!==driverId || data.user_id!==currentUser.id)
+                        throw error||new Error("Driver write unconfirmed");
                     row.dataset.id=driverId;
+                    delete row.dataset.pendingId;
+                    if(additionalDriverErrors(data).length)throw new Error("Saved driver is incomplete");
+                    row.querySelector(".driver-name").value=data.name;
+                    row.querySelector(".driver-age").value=data.age;
+                    row.querySelector(".driver-phone").value=data.phone;
+                    row.querySelector(".driver-license-since").value=licenceDisplay(data.license_since);
                     window.r24SetDriverMode(row,true);
+                    window.r24RefreshClientProfileGate();
                     window.showToast(isEn?"Driver saved.":"Kierowca zapisany.","success");
                 }catch(error){
                     console.error("Additional driver save failed",error);
                     window.showToast(isEn?"Could not save this driver.":"Nie udało się zapisać tego kierowcy.","error");
                     return false;
-                }finally{if(btn)btn.disabled=false;}
+                }finally{
+                    delete row.dataset.busy;
+                    if(btn)btn.disabled=false;
+                    if(remove)remove.disabled=false;
+                    row.querySelectorAll("input").forEach(input=>input.readOnly=row.dataset.saved==="1");
+                }
             }
-            if(caravelProfileReturn)window.submitBooking();
+            await r24ResumeCompleteProfile();
             return true;
         };
 

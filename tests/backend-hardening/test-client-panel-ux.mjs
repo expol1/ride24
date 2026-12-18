@@ -261,7 +261,7 @@ test('profile mobile shows owner, additional drivers, then invoice without chang
         assert.ok(style.includes('#view-profile .profile-'+name+'-col{order:'+order+'}'),'Wrong mobile order: '+name);
     assert.match(style,/@media\(max-width:768px\)\{[\s\S]*?#view-profile #drivers-list \.driver-row\{grid-template-columns:1fr/);
     assert.match(style,/#view-profile \.profile-invoice-col \.settings-card\{grid-template-columns:1fr\}/);
-    assert.ok(style.includes('body.r24-profile-incomplete #view-profile .profile-col[data-r24-optional-profile]{display:none!important}'));
+    assert.ok(style.includes('body.r24-owner-incomplete #view-profile .profile-col[data-r24-optional-profile]{display:none!important}'));
     for(const action of ['window.saveProfile()','onclick="addDriverRow()"','window.saveDrivers(row)','window.saveInvoiceData()','onclick="clearInvoiceForm()"','onclick="deleteInvoiceData()"'])
         assert.ok(html.includes(action),'Original action missing: '+action);
 });
