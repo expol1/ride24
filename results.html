@@ -637,6 +637,7 @@ let query = db
             min_booking_lead_hours,
             provider_type,
             api_enabled,
+            partner_closed_days(month,day),
             partner_locations!inner(
                 country,
                 region,
@@ -770,6 +771,10 @@ let query = db
                 }
                 let cars = Array.from(unique.values())
                     .filter(car => (car.partners?.provider_type || "local") !== "api")
+                    .filter(car => ![filters.pickup_date, filters.drop_date].some(date => {
+                        const [,month,day]=String(date || '').split('-').map(Number);
+                        return (car.partners?.partner_closed_days || []).some(row => row.month===month && row.day===day);
+                    }))
                     .filter(car => window.Ride24CarLocationScope.isCarAllowed(car, returnLocationRowsByPartner))
                     .filter(car => window.Ride24RentalDuration.meetsMinimum(
                         duration,
