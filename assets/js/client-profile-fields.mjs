@@ -93,7 +93,7 @@ const countryControllers = new WeakMap();
 
 // Accessible searchable list with an independent saved value. Legacy text is
 // preserved until explicitly changed; a new choice uses the English country name.
-export function bindCountryPicker(input, getLanguage=()=> "pl") {
+export function bindCountryPicker(input, getLanguage=()=> "pl", requestEdit=null) {
     if (!input) return null;
     if (countryControllers.has(input)) return countryControllers.get(input);
     const box = input.closest(".r24-country-field");
@@ -119,8 +119,21 @@ export function bindCountryPicker(input, getLanguage=()=> "pl") {
             el.scrollIntoView?.({block:"nearest"});
         }
     };
+    // A saved profile may be switched to its normal edit mode only by an
+    // explicit click/key action. Merely focusing it does not unlock it.
+    const enableEditing = () => {
+        if (input.disabled) return false;
+        if (input.readOnly) requestEdit?.();
+        return !input.readOnly && !input.disabled;
+    };
+    const openFromAction = () => {
+        if (!enableEditing()) return false;
+        if (input.value===lastDisplay && input.value) input.select();
+        if (list.hidden) render(input.value===lastDisplay ? "" : input.value);
+        return true;
+    };
     const choose = row => {
-        if (input.readOnly) return;
+        if (input.readOnly || input.disabled) return;
         selected = row;
         stored = row[2];
         input.value = lastDisplay = label(row);
@@ -174,6 +187,7 @@ export function bindCountryPicker(input, getLanguage=()=> "pl") {
     const refresh = () => {
         if (input.value === lastDisplay && selected) input.value = lastDisplay = label(selected);
         input.placeholder = lang()==="en" ? "Select or search country" : "Wybierz lub wpisz kraj";
+        input.title = lang()==="en" ? "Click to choose or change country" : "Kliknij, aby wybrać lub zmienić kraj";
         if (!list.hidden) render(input.value===lastDisplay ? "" : input.value);
     };
     input.addEventListener("focus",()=>{
@@ -182,7 +196,9 @@ export function bindCountryPicker(input, getLanguage=()=> "pl") {
         if (hasSavedDisplay && input.value) input.select();
         render(hasSavedDisplay ? "" : input.value);
     });
-    input.addEventListener("click",()=>{ if (list.hidden && !input.readOnly) render(input.value===lastDisplay ? "" : input.value); });
+    input.addEventListener("click",()=>{
+        if (input.readOnly || list.hidden) openFromAction();
+    });
     input.addEventListener("input",()=>{
         if (input.readOnly) return;
         // Don't silently reinterpret a partly edited legacy value as the previous selection.
@@ -191,7 +207,14 @@ export function bindCountryPicker(input, getLanguage=()=> "pl") {
         render(input.value);
     });
     input.addEventListener("keydown",event=>{
-        if (input.readOnly) return;
+        if (input.readOnly) {
+            if (!["ArrowDown","ArrowUp","Enter"," "].includes(event.key)) return;
+            if (!openFromAction()) return;
+            event.preventDefault();
+            if (event.key==="ArrowDown" || event.key==="ArrowUp") activate(event.key==="ArrowDown" ? 0 : results.length-1);
+            return;
+        }
+        if (input.disabled) return;
         if (event.key==="ArrowDown" || event.key==="ArrowUp") {
             event.preventDefault();
             if (list.hidden) render(input.value===lastDisplay ? "" : input.value);

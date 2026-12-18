@@ -2019,7 +2019,7 @@ async>
 #view-profile .driver-row .r24-driver-action{padding:10px 16px;min-height:38px;border-radius:9px;font-size:12px;cursor:pointer}
 #view-profile .driver-row .btn-icon-remove{grid-column:auto;justify-self:auto}
 #view-profile .r24-fields-locked input:not([type="checkbox"]):not([type="hidden"]){background:#f8fafc;color:#334155}
-#view-profile .r24-fields-locked .r24-country-field input{cursor:default!important}
+#view-profile .r24-fields-locked .r24-country-field input{cursor:pointer!important;pointer-events:auto!important}
 @media(max-width:768px){#view-profile .driver-row .r24-driver-actions{flex-direction:column-reverse}#view-profile .driver-row .r24-driver-action,#view-profile .driver-row .btn-icon-remove{width:100%}}
 </style>
 
@@ -2612,7 +2612,7 @@ Dodaj opinię w Trustpilot
     import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261212-arvent-oneway-breakdown2";
     import { configureLocalDriverAge } from "./assets/js/local-driver-age.mjs?v=20261215";
     import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
-    import { licenceDisplay, licenceIso, bindLicenceInput, bindCountryPicker } from "./assets/js/client-profile-fields.mjs?v=20261218";
+    import { licenceDisplay, licenceIso, bindLicenceInput, bindCountryPicker } from "./assets/js/client-profile-fields.mjs?v=20261218-country-edit-2";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
     document.getElementById('deleteModal').style.display = 'flex';
@@ -4931,7 +4931,7 @@ function calculateRefundPercent(pickupDate) {
 
             const emailInput = document.getElementById("profile-email");
             if(emailInput && currentUser.email) emailInput.value = currentUser.email;
-            const countryPicker = bindCountryPicker(document.getElementById("profile-country"), window.getClientLang);
+            const countryPicker = r24ProfileCountryPicker();
 
             if(profile) {
                 if(document.getElementById("profile-name")) document.getElementById("profile-name").value = profile.name || "";
@@ -5186,6 +5186,15 @@ function calculateRefundPercent(pickupDate) {
         };
 
 
+        // Clicking the saved country opens the same edit mode as the Edit
+        // button. Nothing is written until the existing Save profile action.
+        function r24ProfileCountryPicker() {
+            return bindCountryPicker(document.getElementById("profile-country"), window.getClientLang, () => {
+                const button=document.getElementById("profile-save-required");
+                if(button?.dataset.saved==="1" && !button.disabled)
+                    window.r24SetProfileSectionMode("owner",false);
+            });
+        }
         window.r24SetProfileSectionMode = function(section,saved) {
             const root = document.querySelector(section === "invoice"
                 ? "#view-profile .profile-invoice-col" : "#view-profile .profile-owner-col");
@@ -5203,7 +5212,7 @@ function calculateRefundPercent(pickupDate) {
                 if(input.type==="checkbox")input.disabled=!!saved;
                 else input.readOnly=!!saved;
             });
-            if(section==="owner" && saved) bindCountryPicker(document.getElementById("profile-country"),window.getClientLang)?.close();
+            if(section==="owner" && saved) r24ProfileCountryPicker()?.close();
             if(section==="invoice"){
                 const clear=card.querySelector('[onclick="clearInvoiceForm()"]');
                 if(clear)clear.disabled=!!saved;
@@ -5262,7 +5271,7 @@ function calculateRefundPercent(pickupDate) {
                     ? Number(document.getElementById("profile-age").value) : null,
                 age_updated_at: new Date().toISOString().slice(0, 10),
                 phone: document.getElementById("profile-phone").value.trim(),
-                country: bindCountryPicker(document.getElementById("profile-country"),window.getClientLang)?.getValue() || "",
+                country: r24ProfileCountryPicker()?.getValue() || "",
                 license_since: licenceIso(document.getElementById("profile-license-since")?.value)
             };
             const problems = clientProfileErrors(profileData, currentUser.email);
@@ -5858,7 +5867,7 @@ window.cancelBooking = async function(id, currentStatus) {
             lang = lang === "en" ? "en" : "pl";
             localStorage.setItem("client_lang", lang);
             window.applyClientLanguage(document);
-            bindCountryPicker(document.getElementById("profile-country"),window.getClientLang)?.refresh();
+            r24ProfileCountryPicker()?.refresh();
             window.r24RenderProfileProblems?.();
 
             document.querySelectorAll('.lang-btn').forEach(btn => btn.classList.remove('active-lang'));

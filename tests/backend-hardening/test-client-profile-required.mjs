@@ -187,6 +187,51 @@ test("country selection supports keyboard and exact typed country, without selec
 test("profile and additional driver save paths convert display dates before existing required validation",()=>{
   assert.match(html,/license_since: licenceIso\(document\.getElementById\("profile-license-since"\)\?\.value\)/);
   assert.match(html,/license_since:licenceIso\(row\.querySelector\("\.driver-license-since"\)\?\.value\)/);
-  assert.match(html,/country: bindCountryPicker\(document\.getElementById\("profile-country"\),window\.getClientLang\)\?\.getValue\(\)/);
+  assert.match(html,/country: r24ProfileCountryPicker\(\)\?\.getValue\(\)/);
   assert.match(html,/if\(licenseInput\) licenseInput\.value=licenceDisplay\(profile\.license_since\)/);
+});
+
+test("clicking a country in an already saved profile opens normal edit mode and the list, without saving",()=>{
+  const dom=new JSDOM(html,{url:"https://ride24.pl/klient.html"});
+  const w=dom.window, input=w.document.querySelector("#profile-country"), list=w.document.querySelector("#profile-country-options");
+  const button=w.document.querySelector("#profile-save-required");
+  const start=html.indexOf("function r24ProfileCountryPicker()");
+  const end=html.indexOf("window.r24SetDriverMode = function", start);
+  assert.ok(start>=0&&end>start);
+  w.getClientLang=()=>"pl";
+  let saves=0;
+  w.saveProfile=()=>saves++;
+  const picker=new Function("window","document","localStorage","bindCountryPicker",html.slice(start,end)+";return r24ProfileCountryPicker();")(
+    w,w.document,w.localStorage,bindCountryPicker);
+  picker.set("Poland");
+  w.r24SetProfileSectionMode("owner",true);
+  assert.equal(input.readOnly,true);
+  input.focus();
+  assert.equal(input.readOnly,true,"focus alone must not unlock an existing account");
+  assert.equal(list.hidden,true);
+  input.click();
+  assert.equal(input.readOnly,false);
+  assert.equal(button.dataset.saved,"0");
+  assert.equal(button.textContent,"Zapisz profil");
+  assert.equal(list.hidden,false);
+  assert.equal(list.firstElementChild.textContent,"Polska");
+  input.value="niem";
+  input.dispatchEvent(new w.Event("input",{bubbles:true}));
+  list.querySelector('[id$="-DE"]').click();
+  assert.equal(input.value,"Niemcy");
+  assert.equal(picker.getValue(),"Germany");
+  assert.equal(saves,0,"selection must not auto-save");
+  w.r24ToggleProfileSection("owner");
+  assert.equal(saves,1,"explicit save still uses original save action");
+  w.r24SetProfileSectionMode("owner",true);
+  button.disabled=true;
+  input.click();
+  assert.equal(input.readOnly,true,"do not unlock while saving");
+  assert.equal(list.hidden,true);
+  button.disabled=false;
+  input.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",cancelable:true}));
+  assert.equal(input.readOnly,false);
+  assert.equal(list.hidden,false);
+  assert.equal(saves,1);
+  dom.window.close();
 });
