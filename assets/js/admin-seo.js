@@ -12,9 +12,44 @@ function renderPerformance(p){
  intro.textContent='Okres '+p.start_date+' – '+p.end_date+
    ' | kliknięcia: '+fmt(t.clicks)+' | wyświetlenia: '+fmt(t.impressions)+
    ' | CTR: '+(Number(t.ctr||0)*100).toFixed(2)+'% | średnia pozycja: '+fmt(t.position)+
-   ' | zbadane podstrony SEO: '+fmt(p.seo_pages)+'.';
+   ' | podstrony SEO w odpowiedzi Google: '+fmt(p.seo_pages)+'.';
  root.append(intro);
  const checked=document.createElement('p');checked.textContent='Ostatni odczyt: '+new Date(p.checked_at).toLocaleString('pl-PL');root.append(checked);
+ if(Array.isArray(p.recommendations)){
+  const header=document.createElement('strong');header.textContent='Priorytety poprawy pozycji (cel: TOP 3)';root.append(header);
+  const scope=document.createElement('p');scope.textContent='Kolejka '+fmt(p.recommendations.length)+' z '+fmt(p.recommendation_count)+' kandydatów. Dane z całej domeny, ostatnie 28 pełnych dni. Minimum 30 wyświetleń; wynik priorytetu jest szacunkiem, nie prognozą pozycji. Google może zwrócić tylko część wierszy ('+fmt(p.page_rows_received)+' z limitu '+fmt(p.page_row_limit)+'). Publikacja wymaga akceptacji.';root.append(scope);
+  const guidance={
+   near_top3:'Pozycja blisko TOP 3: dopasuj tytuł, nagłówek i treść do potrzeb klienta; dodaj linki z powiązanych kierunków.',
+   near_page1:'Szansa na pierwszą stronę: rozbuduj informacje o odbiorze, ubezpieczeniu, kaucji i lokalnych warunkach; dodaj wartościowe linki wewnętrzne.',
+   snippet_top3:'Widoczność w TOP 3, niewiele kliknięć: sprawdź tytuł i opis w Google; unikaj obietnic niezgodnych z ofertą.',
+   content_depth:'Dużo wyświetleń, dalsza pozycja: dodaj unikalne informacje o kierunku i praktyczny fragment autoprzewodnika.'
+  };
+  if(p.recommendations.length){
+   const list=document.createElement('ol');
+   for(const item of p.recommendations.slice(0,20)){
+    const li=document.createElement('li'),label=document.createElement('strong'),details=document.createElement('p');
+    const doc=documents.find(d=>['pl','en'].some(l=>d.published?.content?.[l]?.slug&&'https://ride24.pl'+d.published.content[l].slug===item.url));
+    label.textContent=(doc?.label||String(item.url).replace('https://ride24.pl',''))+' ('+String(item.lang||'?').toUpperCase()+') — pozycja '+fmt(item.position)+', '+fmt(item.impressions)+' wyśw., '+fmt(item.clicks)+' klik., CTR '+(Number(item.ctr)*100).toFixed(2)+'%';
+    details.textContent=guidance[item.kind]||'Sprawdź dopasowanie treści do potrzeb podróżnych.';
+    li.append(label,details);
+    if(doc){
+     const edit=document.createElement('button');edit.type='button';edit.className='btn-secondary';edit.textContent='Otwórz dokument SEO';
+     edit.disabled=busy;edit.onclick=()=>{if(seoOpen(doc.id)&&['pl','en'].includes(item.lang))seoLanguage(item.lang);};
+     li.append(edit);
+    }
+    list.append(li);
+   }
+   root.append(list);
+  }else {const empty=document.createElement('p');empty.textContent='Brak podstron spełniających progi danych. Nie zmieniaj treści na podstawie zbyt małej próby.';root.append(empty);}
+  if(p.top_queries?.length){
+   const queryTitle=document.createElement('strong');queryTitle.textContent='Najczęściej klikane frazy całej domeny (nie przypisane do konkretnych stron)';root.append(queryTitle);
+   const queries=document.createElement('ul');
+   for(const q of p.top_queries.slice(0,8)){const li=document.createElement('li');li.textContent=String(q.query||'')+' — '+fmt(q.impressions)+' wyśw., '+fmt(q.clicks)+' klik., pozycja '+fmt(q.position);queries.append(li);}
+   root.append(queries);
+  }
+  return;
+ }
+ const previous=document.createElement('p');previous.textContent='To starszy raport. Pobierz wyniki Google, aby obliczyć nowe priorytety optymalizacji.';root.append(previous);
  if(p.opportunities?.length){
   const title=document.createElement('strong');title.textContent='Strony z wyświetleniami, ale słabym CTR — sprawdź tytuły i opisy:';root.append(title);
   const list=document.createElement('ul');
@@ -91,7 +126,7 @@ function seoRenderList(){
   box.append(p);
  }
 }
-function seoOpen(id){if(busy)return;if(dirty&&!confirm('Odrzucić niezapisane zmiany tego szkicu?'))return;selected=id;dirty=false;renderEditor();seoRenderList();}
+function seoOpen(id){if(busy)return false;if(dirty&&!confirm('Odrzucić niezapisane zmiany tego szkicu?'))return false;selected=id;dirty=false;renderEditor();seoRenderList();return true;}
 const fields=[['meta_title','Tytuł w Google',90,'input'],['meta_description','Opis w Google',220,'textarea'],['h1','Nagłówek strony',150,'input'],['intro_text','Wprowadzenie',2500,'textarea'],['main_content','Treść — akapity oddziel pustą linią',30000,'textarea'],['cta_text','Tekst przycisku do wyszukiwarki',100,'input']];
 function blank(doc,lang){return {slug:doc.source?.slugs?.[lang]||'',meta_title:'',meta_description:'',h1:'',intro_text:'',main_content:'',cta_text:lang==='pl'?'Porównaj oferty wynajmu':'Compare rental offers',cta_url:'/'};}
 function renderEditor(){const doc=current();$('seo-empty').hidden=!!doc;$('seo-work').hidden=!doc;if(!doc)return;
