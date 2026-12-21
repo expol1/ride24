@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createSeoHandler} from '../../supabase/functions/admin-seo/handler.ts';import {blobSha,encode64,buildTopics} from '../../supabase/functions/admin-seo/core.ts';
+import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createSeoHandler,rankSearchOpportunities} from '../../supabase/functions/admin-seo/handler.ts';import {blobSha,encode64,buildTopics} from '../../supabase/functions/admin-seo/core.ts';
 const id='11111111-1111-4111-8111-111111111111';const historyId='22222222-2222-4222-8222-222222222222';const partner={active:true,account_status:'active'};
 const sources=[{active:true,partner_id:'partner',partners:partner,country:'Albania',region:'Tirana',city:'Tirana',type:'airport',location_name:'Tirana Airport (TIA)'}];const classes=[{active:true,partner_id:'partner'}];const topics=buildTopics(sources,classes,[]);const source=topics.find(t=>t.source.kind==='airport');
 const seed=JSON.parse(readFileSync(new URL('../../supabase/functions/admin-seo/legacy-seed.json',import.meta.url)))[0];
@@ -7,12 +7,22 @@ const s={id:1,enabled:true,auto_generate:false,free_tier_confirmed:true,ai_day:'
 const tables={seo_documents:[doc],seo_settings:[s],seo_revisions:[],partner_locations:sources,car_classes:classes,locations_dictionary:[],seo_oauth_states:[]};const secrets={gemini:'fixture-gemini',cron:'fixture-cron',search_refresh:'fixture-search',business_refresh:'fixture-business',google_client_secret:'fixture-client-secret'};const writes=[];
 class Query{constructor(table){this.table=table;this.filters=[];this.mode='read';this.values=null;this.wantOne=false;this.maximum=Infinity;}select(){return this;}eq(k,v){this.filters.push(r=>r[k]===v);return this;}is(k,v){this.filters.push(r=>r[k]===v);return this;}lt(k,v){this.filters.push(r=>r[k]<v);return this;}gt(k,v){this.filters.push(r=>r[k]>v);return this;}order(){return this;}limit(n){this.maximum=n;return this;}single(){this.wantOne=true;return this;}maybeSingle(){this.wantOne=true;return this;}update(v){this.mode='update';this.values=v;return this;}delete(){this.mode='delete';return this;}insert(v){this.mode='insert';this.values=v;return this;}upsert(v){this.mode='upsert';this.values=v;return this;}then(resolve,reject){try{let rows=tables[this.table];assert.ok(rows,'unexpected table '+this.table);let result=rows.filter(r=>this.filters.every(f=>f(r))).slice(0,this.maximum);if(this.mode!=='read')writes.push(this.table);if(this.mode==='update'){for(const r of result)Object.assign(r,this.values);}if(this.mode==='delete')tables[this.table]=rows.filter(r=>!result.includes(r));if(['insert','upsert'].includes(this.mode)){const values=Array.isArray(this.values)?this.values:[this.values];for(const v of values){const existing=rows.find(r=>v.document_id?r.document_id===v.document_id&&r.revision===v.revision:r.topic_key===v.topic_key);if(!existing)rows.push({...v,id:v.id||historyId,created_at:new Date().toISOString()});}result=values;}resolve({data:this.wantOne?result[0]||null:structuredClone(result),error:null});}catch(e){reject(e);}}}
 const admin={from:t=>new Query(t),async rpc(name,p={}){if(name==='admin_seo_secret'){if(p.p_value)secrets[p.p_name]=p.p_value;return {data:secrets[p.p_name]||null};}if(name==='admin_travel_guide_github_token')return {data:'fixture-existing-github'};if(name==='admin_seo_ai_slot'){if(s.ai_count>=s.daily_limit)return {data:false};s.ai_count++;return {data:true};}if(name==='admin_seo_claim'){if(doc.lock_token)return {error:{message:'SEO_BUSY'}};doc.lock_token='33333333-3333-4333-8333-333333333333';doc.lock_until=new Date(Date.now()+300000).toISOString();return {data:structuredClone(doc)};}if(name==='admin_seo_save'){if(p.p_revision!==doc.revision)return {error:{message:'SEO_CONFLICT'}};if(doc.lock_token&&p.p_lock!==doc.lock_token)return {error:{message:'SEO_BUSY'}};if(doc.content&&!tables.seo_revisions.some(h=>h.revision===doc.revision))tables.seo_revisions.push({id:historyId,document_id:id,revision:doc.revision,content:structuredClone(doc.content),created_at:new Date().toISOString()});doc.content=p.p_content;doc.review_note=p.p_note;doc.revision++;doc.state=doc.published?'changed':'draft';doc.lock_token=null;doc.lock_until=null;return {data:structuredClone(doc)};}throw Error('unexpected RPC '+name);}};
-let gitHead='base',nextCommit=0,gitCommits=0,tree=[],googleSubmissions=0,googleFail=false,postFail=false,aiFail=false,aiOverload=false,aiCorrection=false,rejectedVersion=null,lastPrompt='';const posts=[],requests=[],files={'sitemap.xml':'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://ride24.pl/</loc></url></urlset>'};
+let gitHead='base',nextCommit=0,gitCommits=0,tree=[],googleSubmissions=0,googleFail=false,postFail=false,aiFail=false,aiOverload=false,aiCorrection=false,rejectedVersion=null,lastPrompt='';let performanceFail=false,performanceCalls=[];const posts=[],requests=[],files={'sitemap.xml':'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://ride24.pl/</loc></url></urlset>'};
 const fetcher=async(url,init={})=>{requests.push({url,method:init.method});const u=new URL(url);const body=init.body&&typeof init.body==='string'?JSON.parse(init.body):null;
  if(u.hostname==='generativelanguage.googleapis.com'){lastPrompt=body.contents[0].parts[0].text;assert.ok(!url.includes('fixture-gemini'));assert.equal(init.headers['x-goog-api-key'],'fixture-gemini');assert.ok(url.includes('gemini-3.5-flash-lite'));assert.equal(body.generationConfig.thinkingConfig.thinkingLevel,'minimal');if(aiOverload)return Response.json({}, {status:503});if(aiFail)return Response.json({}, {status:429});const pair=structuredClone(doc.content||seed.content);for(const lang of ['pl','en'])pair[lang].slug=doc.content?.[lang]?.slug||source.source.slugs[lang];pair.pl.main_content=pair.pl.main_content.replaceAll('\n','\\n');pair.pl.h1='Wynajem samochodu na lotnisku w Tiranie';pair.en.h1='Car rental at Tirana Airport';if(aiCorrection){pair.pl.h1+=' — poprawione warunki';pair.en.h1+=' — corrected terms';}return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(pair)}]}}]});}
  if(u.hostname==='ride24.pl'){const file=u.pathname.slice(1)+'.html';return new Response(files[file]||'not deployed',{status:files[file]?200:404});}
  if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture-access'});
- if(u.hostname==='www.googleapis.com'||u.hostname==='searchconsole.googleapis.com'){if(url.includes('/sitemaps/')){googleSubmissions++;return googleFail?Response.json({}, {status:503}):new Response(null,{status:204});}return Response.json({inspectionResult:{indexStatusResult:{verdict:'NEUTRAL',coverageState:'Discovered - currently not indexed'}}});}
+ if(u.hostname==='www.googleapis.com'||u.hostname==='searchconsole.googleapis.com'){if(url.includes('/searchAnalytics/query')){
+  performanceCalls.push(body);
+  if(performanceFail)return Response.json({}, {status:503});
+  if(body.dimensions?.[0]==='page')return Response.json({rows:[
+   {keys:['https://ride24.pl/seo/wynajem-samochodu-saloniki-grecja'],clicks:6,impressions:400,ctr:0.015,position:6},
+   {keys:['https://ride24.pl/seo/car-rental-thassos-greece'],clicks:2,impressions:200,ctr:0.01,position:14},
+   {keys:['https://ride24.pl/seo/wynajem-samochodu-kreta-grecja'],clicks:10,impressions:20,ctr:0.5,position:4}
+  ]});
+  if(body.dimensions?.[0]==='query')return Response.json({rows:[{keys:['wynajem samochodu saloniki'],clicks:8,impressions:200,position:8}]});
+  return Response.json({rows:[{clicks:18,impressions:620,ctr:18/620,position:9}]});
+ }if(url.includes('/sitemaps/')){googleSubmissions++;return googleFail?Response.json({}, {status:503}):new Response(null,{status:204});}return Response.json({inspectionResult:{indexStatusResult:{verdict:'NEUTRAL',coverageState:'Discovered - currently not indexed'}}});}
  if(u.hostname==='mybusiness.googleapis.com'){if(init.method==='GET')return Response.json({localPosts:posts});if(postFail)return Response.json({}, {status:503});const post={...body,name:'accounts/1/locations/2/localPosts/'+(posts.length+1),state:'LIVE'};posts.push(post);return Response.json(post);}
  if(u.hostname==='api.github.com'){const path=u.pathname.replace('/repos/expol1/ride24','');if(path==='/git/ref/heads/main')return Response.json({object:{sha:gitHead}});if(path.startsWith('/git/commits/'))return Response.json({tree:{sha:'tree-base'}});if(path.startsWith('/contents/')){const file=path.slice(10);return files[file]?Response.json({sha:await blobSha(files[file]),content:encode64(files[file]),encoding:'base64',type:'file'}):Response.json({}, {status:404});}if(path==='/git/trees'){tree=body.tree;return Response.json({sha:'tree-new'});}if(path==='/git/commits'){nextCommit++;return Response.json({sha:'commit-'+nextCommit});}if(path==='/git/refs/heads/main'){assert.equal(body.force,false);gitCommits++;gitHead=body.sha;for(const x of tree)files[x.path]=x.content;return Response.json({});}}
  throw Error('Unexpected external operation '+url);
@@ -48,4 +58,37 @@ await test('Google rejection can be corrected, reviewed, republished at the same
  assert.equal((await call('business_publish',{approved:true})).status,200);assert.equal(posts.length,beforePosts+2);assert.ok(tables.seo_revisions.length>1);
 });
 await test('all persistent writes stay inside the SEO module; Ads and guide tokens remain untouched',async()=>{assert.ok(writes.every(t=>t.startsWith('seo_')));assert.ok(!Object.keys(secrets).includes('google_ads'));});
+await test('editorial priority uses impressions and position, not fabricated ranking data',async()=>{
+ const row=(slug,impressions,position,ctr=0.01)=>({keys:['https://ride24.pl/seo/'+slug],impressions,position,ctr,clicks:Math.floor(impressions*ctr)});
+ const rows=[
+  row('wynajem-samochodu-saloniki-grecja',400,6),
+  row('car-rental-thassos-greece',200,14),
+  row('car-rental-crete-greece',500,2,0.2),
+  row('wynajem-samochodu-kreta-grecja',100,2),
+  row('wynajem-samochodu-madera',120,25),
+  row('wynajem-samochodu-pafos',29,5),
+  row('car-rental-paphos',99,25),
+  row('invalid',500,0),
+  row('invalid-metric',500,5,NaN),
+  {...row('foreign',500,5),keys:['https://other.invalid/seo/page']},
+  {...row('query-string',500,5),keys:['https://ride24.pl/seo/page?x=1']}
+ ];
+ const result=rankSearchOpportunities(rows);
+ assert.equal(result.recommendation_count,4);
+ assert.deepEqual(result.recommendations.map(x=>x.kind),['near_top3','near_page1','snippet_top3','content_depth']);
+ assert.deepEqual(result.recommendations.map(x=>x.lang),['pl','en','pl','pl']);
+ assert.equal(rankSearchOpportunities([]).recommendation_count,0);
+ const many=rankSearchOpportunities(Array.from({length:25},(_,i)=>row('car-rental-test-'+i,100+i,7)));
+ assert.equal(many.recommendation_count,25);assert.equal(many.recommendations.length,20);
+});
+await test('daily performance adds ranked recommendations using only the existing three Google analytics calls',async()=>{
+ const before={ai:s.ai_count,commits:gitCommits,posts:posts.length,doc:structuredClone(doc)};
+ performanceCalls=[];
+ const result=await handler(new Request('https://supabase.test',{method:'POST',headers:{'Content-Type':'application/json','x-seo-cron':'fixture-cron'},body:JSON.stringify({action:'performance'})}));
+ assert.equal(result.status,200);const payload=await result.json(),p=payload.performance;
+ assert.equal(performanceCalls.length,3);assert.equal(performanceCalls.find(x=>x.dimensions?.[0]==='page').rowLimit,1000);
+ assert.equal(p.recommendation_count,2);assert.equal(p.recommendations[0].kind,'near_top3');assert.equal(p.page_rows_received,3);
+ assert.deepEqual(s.search_performance,p);assert.equal(s.ai_count,before.ai);assert.equal(gitCommits,before.commits);assert.equal(posts.length,before.posts);assert.deepEqual(doc,before.doc);
+ performanceFail=true;const old=structuredClone(s.search_performance);const failed=await call('performance');assert.notEqual(failed.status,200);assert.deepEqual(s.search_performance,old);performanceFail=false;
+});
 console.log(JSON.stringify({passed,scope:'complete server flow with isolated SQL API and external services; no live writes'}));

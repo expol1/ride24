@@ -16,7 +16,7 @@ async function fixture(options={}){
  Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async value=>clipboard.push(value)}});
  w.db={functions:{async invoke(name,{body}){
   assert.equal(name,'admin-seo');calls.push(structuredClone(body));
-  if(body.action==='list')return {data:{documents:[structuredClone(doc),...(options.extraDocuments||[])],catalog:options.catalog||{state:'unavailable',keys:[]},settings:{enabled:true,auto_generate:true,auto_review_enabled:true,correction_used_today:false,free_tier_confirmed:true,daily_limit:5,used_today:5,business_target:'accounts/1/locations/2'},connections:{github:true,gemini:true,search:true,business:true}}};
+  if(body.action==='list')return {data:{documents:[structuredClone(doc),...(options.extraDocuments||[])],catalog:options.catalog||{state:'unavailable',keys:[]},settings:{enabled:true,auto_generate:true,auto_review_enabled:true,correction_used_today:false,free_tier_confirmed:true,daily_limit:5,used_today:5,search_performance:options.performance||{},business_target:'accounts/1/locations/2'},connections:{github:true,gemini:true,search:true,business:true}}};
   if(body.action==='review'){doc.google.review={state:'needs_correction',revision:doc.revision,checked_at:'2026-10-24T10:00:00Z',summary:'Google odrzuciło wpis. Przygotowanie szkicu wymaga sprawdzenia.',issues:[{code:'google_post_rejected',message:'Wpis PL wymaga poprawienia nagłówka i wstępu.'}]};return {data:{checked:1,document:structuredClone(doc)}};}
   if(body.action==='configure')return {data:{saved:true}};
   if(body.action==='save'){save(body.content,body.note);return {data:{document:structuredClone(doc)}};}
@@ -106,3 +106,25 @@ test('SEO admin separates historical proposals and blocks duplicate AI generatio
  }finally{f.dom.window.close();}
 });
 function frozenKey(){return 'airport|italy|cta';}
+
+test('performance queue shows observed metrics and opens the correct published language without writes or automatic generation',async()=>{
+ const p={checked_at:'2026-12-21T09:00:00Z',start_date:'2026-11-21',end_date:'2026-12-18',totals:{clicks:6,impressions:400,ctr:0.015,position:6},seo_pages:1,page_rows_received:1,page_row_limit:1000,recommendation_count:1,
+ recommendations:[{url:'https://ride24.pl'+seed.published.content.en.slug,lang:'en',kind:'near_top3',clicks:6,impressions:400,ctr:0.015,position:6,score:800}],top_queries:[{query:'<img src=x onerror=alert(1)>',clicks:6,impressions:400,position:6}]};
+ const f=await fixture({performance:p});try{
+  const area=f.d.getElementById('seo-performance');
+  assert.match(area.textContent,/Priorytety poprawy pozycji/);
+  assert.match(area.textContent,/Pozycja blisko TOP 3/);
+  assert.match(area.textContent,/400 wyśw/);
+  assert.equal(area.querySelector('img'),null);
+  const edit=area.querySelector('button');assert.ok(edit);edit.click();
+  assert.equal(f.d.getElementById('seo-fields-en').hidden,false);
+  assert.equal(f.d.getElementById('seo-approved').checked,false);
+  assert.ok(f.calls.every(c=>c.action==='list'));
+ }finally{f.dom.window.close();}
+});
+test('previous performance snapshots retain their existing recommendations and prompt refresh',async()=>{
+ const f=await fixture({performance:{checked_at:'2026-12-20T09:00:00Z',opportunities:[{url:'https://ride24.pl/seo/old',impressions:50,ctr:0.01,position:9}]}});try{
+  const area=f.d.getElementById('seo-performance');
+  assert.match(area.textContent,/starszy raport/);assert.match(area.textContent,/\/seo\/old/);
+ }finally{f.dom.window.close();}
+});
