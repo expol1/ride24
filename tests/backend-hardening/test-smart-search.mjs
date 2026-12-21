@@ -417,11 +417,15 @@ function returnSwitchFixture() {
   const api = w.returnSwitchTest;
   const toggle = () => el("r24-different-return").click();
   const type = (id, value) => { el(id).value = value; el(id).dispatchEvent(new w.Event("input", { bubbles: true })); };
-  const submit = () => el("searchBtn").click();
+  // The real search handler awaits the desk-hours check before saving the payload.
+  const submit = async () => {
+    el("searchBtn").click();
+    await new Promise(resolve => setImmediate(resolve));
+  };
   const payload = () => JSON.parse(w.localStorage.getItem("searchParams"));
   return { w, el, a, b, api, toggle, type, submit, payload, notices, cancelled, timers, close: () => w.close() };
 }
-test("Return switch defaults to same location, keeps payload shape and does not search for hidden drop", () => {
+test("Return switch defaults to same location, keeps payload shape and does not search for hidden drop", async () => {
   const s = returnSwitchFixture();
   try {
     assert.equal(s.api.enable(), false);
@@ -433,23 +437,23 @@ test("Return switch defaults to same location, keeps payload shape and does not 
     const before = s.api.current().query;
     s.type("smart-search-drop", "Paphos");
     assert.equal(s.api.current().query, before);
-    s.submit();
+    await s.submit();
     assert.equal(s.payload().pickup_location.id, s.a.id);
     assert.deepEqual(s.payload().drop_location, s.payload().pickup_location);
     assert.deepEqual(Object.keys(s.payload()).sort(), ["drop_date", "drop_location", "drop_time", "pickup_date", "pickup_location", "pickup_time"]);
   } finally { s.close(); }
 });
-test("Different return requires a real selection and sends the selected point", () => {
+test("Different return requires a real selection and sends the selected point", async () => {
   const s = returnSwitchFixture();
   try {
     s.api.choose(s.a, "pickup"); s.toggle();
     assert.equal(s.el("r24-return-location-group").hidden, false);
     assert.equal(s.el("smart-search-drop").disabled, false);
     assert.equal(s.api.current().drop, null);
-    s.submit(); assert.equal(s.payload(), null); assert.equal(s.notices.length, 1);
+    await s.submit(); assert.equal(s.payload(), null); assert.equal(s.notices.length, 1);
     s.type("smart-search-drop", "Paphos");
-    s.submit(); assert.equal(s.payload(), null);
-    s.api.choose(s.b, "drop"); s.submit();
+    await s.submit(); assert.equal(s.payload(), null);
+    s.api.choose(s.b, "drop"); await s.submit();
     assert.equal(s.payload().pickup_location.id, s.a.id);
     assert.equal(s.payload().drop_location.id, s.b.id);
   } finally { s.close(); }
