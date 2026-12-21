@@ -39,6 +39,30 @@ async function autoBusinessPosts(deps:Deps,admin:any,cfg:any,published:any,revis
    state:'needs_check',note:e instanceof SeoError?e.message:'Automatycznej publikacji nie potwierdzono. Sprawdź połączenie; nie wysyłaj duplikatu.'};
  }
 }
+// Heuristic editorial priority, not a Google ranking forecast. Only observed, canonical-form SEO URLs.
+export function rankSearchOpportunities(rows:any[]){
+ const seen=new Set<string>();
+ const candidates:any[]=[];
+ for(const raw of rows){
+  const url=raw?.keys?.[0];
+  const {clicks,impressions,ctr,position}=raw||{};
+  if(typeof url!=='string'||!/^https:\/\/ride24\.pl\/seo\/[a-z0-9-]+$/.test(url)||seen.has(url))continue;
+  if(![clicks,impressions,ctr,position].every(n=>typeof n==='number'&&Number.isFinite(n))||
+   impressions<30||clicks<0||clicks>impressions||ctr<0||ctr>1||position<1)continue;
+  seen.add(url);
+  let kind='',weight=0;
+  if(position<=3&&ctr<0.03){kind='snippet_top3';weight=2;}
+  else if(position>3&&position<=10){kind='near_top3';weight=4;}
+  else if(position>10&&position<=20){kind='near_page1';weight=3;}
+  else if(position>20&&position<=40&&impressions>=100){kind='content_depth';weight=1;}
+  if(!kind)continue;
+  const lang=url.includes('/seo/wynajem-samochodu-')?'pl':url.includes('/seo/car-rental-')?'en':'unknown';
+  const score=Math.round(Math.sqrt(impressions)*weight*10);
+  candidates.push({url,clicks,impressions,ctr,position,lang,kind,score});
+ }
+ candidates.sort((a,b)=>b.score-a.score||a.position-b.position||b.impressions-a.impressions||a.url.localeCompare(b.url));
+ return {recommendations:candidates.slice(0,20),recommendation_count:candidates.length};
+}
 // Free Search Console Search Analytics. Store one snapshot per day; no Ads or paid APIs.
 async function searchPerformance(deps:Deps,admin:any,cfg:any){
  const today=new Date(),finish=new Date(today.getTime()-3*86400000),start=new Date(finish.getTime()-27*86400000);
@@ -50,7 +74,7 @@ async function searchPerformance(deps:Deps,admin:any,cfg:any){
  const range={startDate:date(start),endDate:date(finish),type:'web'};
  const [all,pageResult,queryResult]=await Promise.all([
    api(url,'POST',{...range,rowLimit:1}),
-   api(url,'POST',{...range,dimensions:['page'],rowLimit:250}),
+   api(url,'POST',{...range,dimensions:['page'],rowLimit:1000}),
    api(url,'POST',{...range,dimensions:['query'],rowLimit:100})
  ]);
  const zero={clicks:0,impressions:0,ctr:0,position:0};
@@ -60,6 +84,8 @@ async function searchPerformance(deps:Deps,admin:any,cfg:any){
  const snapshot={checked_at:new Date().toISOString(),start_date:range.startDate,end_date:range.endDate,
   totals:{clicks:row.clicks||0,impressions:row.impressions||0,ctr:row.ctr||0,position:row.position||0},
   seo_pages:items.length,
+  page_rows_received:(pageResult.rows||[]).length,page_row_limit:1000,
+  ...rankSearchOpportunities(pageResult.rows||[]),
   top_pages:items.sort((a:any,b:any)=>b.clicks-a.clicks).slice(0,12),
   opportunities:items.filter((p:any)=>p.impressions>=10&&p.ctr<0.03&&p.position<=20).sort((a:any,b:any)=>b.impressions-a.impressions).slice(0,12),
   top_queries:(queryResult.rows||[]).slice(0,12).map((p:any)=>({query:p.keys?.[0],clicks:p.clicks,impressions:p.impressions,position:p.position}))};
