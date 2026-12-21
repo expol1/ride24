@@ -147,6 +147,92 @@ async function scheduledReviews(deps:Deps,admin:any,cfg:any){
  const results=await Promise.all(due.map(async(doc:any)=>{try{const {document:_,...status}=await reviewDocument({...deps,secret,rpc},admin,doc,cfg,docs);return status;}catch(e){return {checked:0,id:doc.id,error:e instanceof SeoError?e.message:'Nie udało się zakończyć kontroli tej strony.'};}}));
  return {checked:results.reduce((n,r)=>n+r.checked,0),results,...(!due.length?{reason:'no_due_pages'}:{})};
 }
+
+const SEO_DAY=86400000;
+// Only metadata from the current catalog. No model output, body changes or new URLs.
+export function performanceMetadata(doc:any,topic:any,recommendation:any,now=Date.now()):Pair|null{
+ if(!topic||doc.state!=='published'||doc.published?.revision!==doc.revision||
+  doc.google?.verification?.ready!==true||doc.google?.review?.state!=='healthy'||
+  doc.google.review.revision!==doc.revision||
+  !Number.isFinite(Date.parse(doc.published.published_at))||Date.parse(doc.published.published_at)>now-30*SEO_DAY||
+  (doc.lock_until&&Date.parse(doc.lock_until)>now)||
+  JSON.stringify(doc.content)!==JSON.stringify(doc.published.content)||
+  !['near_top3','near_page1','snippet_top3'].includes(recommendation?.kind))return null;
+ const lang=recommendation.lang;
+ if(!LANGS.includes(lang)||recommendation.url!==SITE+doc.content?.[lang]?.slug||
+  !Number.isFinite(recommendation.impressions)||recommendation.impressions<30||
+  !Number.isFinite(recommendation.position)||recommendation.position<1||recommendation.position>20)return null;
+ try{
+  const pair=validatePair(doc.content,doc.published.content);
+  // Never rewrite unusually formatted/legacy documents or remove useful selling points.
+  if(LANGS.some(l=>Object.keys(pair[l]).some(k=>(pair[l] as any)[k]!==doc.content[l][k])))return null;
+  const source=topic.source;
+  if(LANGS.some(l=>source.slugs[l]!==pair[l].slug))return null;
+  const location=lang==='pl'?source.label_pl:source.label_en;
+  const country=lang==='pl'?String(topic.label||'').split(' — ').pop():source.country;
+  if(typeof location!=='string'||typeof country!=='string'||!location||!country||/[<>\r\n]/.test(location+country))return null;
+  if(location.toLowerCase()===country.toLowerCase())return null;
+  const p=pair[lang as 'pl'|'en'];
+  // Require a comparable generic existing title; leave specific promises and custom copy alone.
+  if(!/^(?:Car Rental(?: in)? |Wynajem (?:aut|samochodu|samochodów) )/i.test(p.meta_title)||
+     !/Ride24(?:\.pl)?$/i.test(p.meta_title)||p.meta_title.toLowerCase().includes(country.toLowerCase())||
+     /deposit|insurance|credit card|kaucj|depozyt|ubezpiecze|karta|kart[ąy]/i.test(p.meta_title))return null;
+  const prefix=lang==='pl'?'Wynajem aut ':'Car rental in ';
+  const title=prefix+location+', '+country+' | Ride24';
+  if(title.length>70||title===p.meta_title)return null;
+  p.meta_title=title;
+  // Do not change descriptions if already within ordinary snippet length. Correct long descriptions using neutral facts.
+  if(p.meta_description.length>160){
+   const desc=lang==='pl'
+    ?'Porównaj oferty wynajmu aut: '+location+'. Sprawdź dostępność, kaucję, wymagania dotyczące karty i zakres ubezpieczenia w Ride24.'
+    :'Compare car rentals in '+location+'. Check availability, deposit, credit card requirements and insurance terms on Ride24.';
+   if(desc.length<=160)p.meta_description=desc;
+  }
+  return validatePair(pair,doc.published.content);
+ }catch{return null;}
+}
+async function automaticPerformancePublication(deps:Deps,admin:any,cfg:any,topics:any[]){
+ if(cfg.auto_performance_publish!==true||!cfg.enabled||!cfg.auto_review_enabled||
+  cfg.auto_correction_day===new Date().toISOString().slice(0,10))return null;
+ const snapshot=cfg.search_performance;
+ if(!snapshot||!Number.isFinite(Date.parse(snapshot.checked_at))||Date.parse(snapshot.checked_at)<Date.now()-2*SEO_DAY||
+  Date.parse(snapshot.checked_at)>Date.now()+60000||!Array.isArray(snapshot.recommendations))return null;
+ const docs=check(await admin.from('seo_documents').select('*').eq('state','published').limit(1000))||[];
+ let candidate:any=null,recommendation:any=null,topic:any=null;
+ for(const r of snapshot.recommendations.slice(0,20)){
+  const found=docs.find((d:any)=>LANGS.some(l=>SITE+d.content?.[l]?.slug===r.url));
+  const active=found&&topics.find(t=>t.topic_key===found.topic_key);
+  if(found&&performanceMetadata(found,active,r)){candidate=found;recommendation=r;topic=active;break;}
+ }
+ if(!candidate)return null;
+ const token=await rpc(admin,'admin_travel_guide_github_token');if(!token)return null;
+ let doc:any,lock:any;
+ try{
+  doc=await rpc(admin,'admin_seo_claim',{p_id:candidate.id,p_revision:candidate.revision});lock=doc.lock_token;
+  // Claim inserts a lock; eligibility was checked before claiming. Check all other guards again.
+  const pair=performanceMetadata({...doc,lock_until:null},topic,recommendation);if(!pair)return null;
+  const current=await settings(admin);
+  if(current.auto_performance_publish!==true||!current.enabled||!current.auto_review_enabled)return null;
+  if(!await rpc(admin,'admin_seo_correction_slot'))return null;
+  const note='Automatyczna optymalizacja metadanych na podstawie Search Console. Poprzednia wersja w historii. Bez zmian treści i adresów.';
+  const saved=await rpc(admin,'admin_seo_save',{p_id:doc.id,p_revision:doc.revision,p_content:pair,p_note:note,p_lock:lock});
+  doc=await rpc(admin,'admin_seo_claim',{p_id:saved.id,p_revision:saved.revision});lock=doc.lock_token;
+  if(doc.state!=='changed'||JSON.stringify(doc.content)!==JSON.stringify(saved.content)||doc.review_note!==note)return null;
+  const latest=await settings(admin);if(latest.auto_performance_publish!==true||!latest.enabled||!latest.auto_review_enabled)return {optimization_draft:doc.id};
+  // Existing publisher checks previous Git blobs, uses a non-force ref update and retains the old commit.
+  const published=await publishPair(deps.fetch,token,doc,pair);
+  const google={...(doc.google||{}),verification:{ready:false},search:{state:'pending',note:'Oczekiwanie na potwierdzenie wdrożenia automatycznej poprawki.'},
+   performance_optimization:{revision:doc.revision,previous_revision:doc.published.revision,previous_commit:doc.published.commit,at:new Date().toISOString(),recommendation},
+   review:{...(doc.google?.review||{}),state:'awaiting_check',summary:'Poprawione metadane oczekują na kontrolę Google.',revision:doc.revision,correction_kind:null,issues:[],errors:[],next_check_at:'1970-01-01T00:00:00Z'}};
+  const patch=await admin.from('seo_documents').update({published,state:'published',google,last_error:'',updated_at:new Date().toISOString()}).eq('id',doc.id).eq('revision',doc.revision).eq('lock_token',lock).select('id');
+  if(patch.error||!patch.data?.length)throw new SeoError('Poprawka wymaga ręcznego uzgodnienia wersji GitHub.',409);
+  return {optimized_id:doc.id,revision:doc.revision,state:'published_pending_verification'};
+ }catch(e){
+  if(doc&&lock)await admin.from('seo_documents').update({last_error:e instanceof SeoError?e.message:'Automatyczna optymalizacja zatrzymana. Sprawdź stan szkicu i GitHub.'}).eq('id',doc.id).eq('lock_token',lock);
+  return {optimization_error:'Automatyczna optymalizacja zatrzymana; sprawdź stan w panelu.'};
+ }finally{if(doc&&lock)await admin.from('seo_documents').update({lock_token:null,lock_until:null}).eq('id',doc.id).eq('lock_token',lock);}
+}
+
 async function automaticCorrection(deps:Deps,admin:any,cfg:any,topics:any[]){
  if(!cfg.auto_review_enabled||cfg.auto_correction_day===new Date().toISOString().slice(0,10))return null;
  const docs=check(await admin.from('seo_documents').select('*').eq('state','published').limit(1000))||[];
@@ -215,7 +301,7 @@ async function retryPendingSearch(deps:Deps,admin:any){
    const cfg=await settings(admin);
    const access=await googleAccess(deps.fetch,await secret(admin,'search_refresh'),credentials(cfg,await secret(admin,'google_client_secret'),deps.env));
    google.search=await submitSitemap(googleApi(deps.fetch,access));
-   await autoBusinessPosts(deps,admin,cfg,doc.published,doc.revision,google,patch);
+   if(google.performance_optimization?.revision!==doc.revision)await autoBusinessPosts(deps,admin,cfg,doc.published,doc.revision,google,patch);
    await patch({google,last_error:''});return {checked:1,result:'submitted'};
   }catch(e){
    const error=e instanceof SeoError?e.message:'Google nie przyjął zgłoszenia mapy.';
@@ -258,6 +344,7 @@ export function createSeoHandler(deps:Deps){return async(req:Request)=>{
    // It cannot edit existing drafts or publish anything, and does not enable automatic generation.
    if(body.draft_id){const target=await document(admin,body.draft_id);if(target.state!=='queued'||target.content!==null||target.published!==null)throw new SeoError('Przygotowanie wewnętrzne dotyczy tylko nowych, pustych szkiców.',409);const generated=await generate(deps,admin,target,'');return reply({generated_id:generated.document.id,revision:generated.document.revision,state:generated.document.state});}
    const topics=await getTopics(admin),result=await sync(admin,topics);
+   const optimized=await automaticPerformancePublication(deps,admin,s,topics);if(optimized)return reply({...result,...optimized});
    const correction=await automaticCorrection(deps,admin,s,topics);if(correction)return reply({...result,...correction});
    if(!s.auto_generate)return reply({...result,generation_skipped:'automation_disabled'});
    if(!s.free_tier_confirmed)return reply({...result,generation_skipped:'free_confirmation_required'});
@@ -280,11 +367,11 @@ export function createSeoHandler(deps:Deps){return async(req:Request)=>{
    let catalog:{state:'ready'|'unavailable';keys:string[];active_count?:number}={state:'unavailable',keys:[]};
    try{const topics=await getTopics(admin);catalog={state:'ready',keys:topics.map(t=>t.topic_key),active_count:topics.length};}
    catch{/* Temporary location data error: status remains unverified. */}
-   return reply({documents:docs,catalog,settings:{enabled:s.enabled,auto_generate:s.auto_generate,auto_review_enabled:s.auto_review_enabled===true,correction_used_today:s.auto_correction_day===new Date().toISOString().slice(0,10),free_tier_confirmed:s.free_tier_confirmed,daily_limit:s.daily_limit,used_today:s.ai_day===new Date().toISOString().slice(0,10)?s.ai_count:0,google_client_id:s.google_client_id,business_target:s.business_target,auto_business_post:s.auto_business_post===true,search_performance:s.search_performance||{}},connections:{gemini:!!gemini,github:!!github,google_credentials:!!client.id&&!!client.secret,search:!!search,business:!!business,callback:CALLBACK}});
+   return reply({documents:docs,catalog,settings:{enabled:s.enabled,auto_generate:s.auto_generate,auto_review_enabled:s.auto_review_enabled===true,auto_performance_publish:s.auto_performance_publish===true,correction_used_today:s.auto_correction_day===new Date().toISOString().slice(0,10),free_tier_confirmed:s.free_tier_confirmed,daily_limit:s.daily_limit,used_today:s.ai_day===new Date().toISOString().slice(0,10)?s.ai_count:0,google_client_id:s.google_client_id,business_target:s.business_target,auto_business_post:s.auto_business_post===true,search_performance:s.search_performance||{}},connections:{gemini:!!gemini,github:!!github,google_credentials:!!client.id&&!!client.secret,search:!!search,business:!!business,callback:CALLBACK}});
   }
   if(action==='configure'){
    const updates:any={updated_at:new Date().toISOString()};
-   for(const k of ['enabled','auto_generate','auto_review_enabled','free_tier_confirmed','auto_business_post'])if(typeof body[k]==='boolean')updates[k]=body[k];
+   for(const k of ['enabled','auto_generate','auto_review_enabled','auto_performance_publish','free_tier_confirmed','auto_business_post'])if(typeof body[k]==='boolean')updates[k]=body[k];
    if(body.daily_limit!==undefined){if(!Number.isInteger(body.daily_limit)||body.daily_limit<1||body.daily_limit>10)throw new SeoError('Limit dzienny musi wynosić od 1 do 10.');updates.daily_limit=body.daily_limit;}
    if(body.google_client_id){if(typeof body.google_client_id!=='string'||!/^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(body.google_client_id.trim()))throw new SeoError('Nieprawidłowy Google OAuth Client ID.');updates.google_client_id=body.google_client_id.trim();}
    if(body.business_target!==undefined){if(typeof body.business_target!=='string'||body.business_target!==''&&!/^accounts\/\d+\/locations\/\d+$/.test(body.business_target))throw new SeoError('Nieprawidłowa wizytówka Google.');updates.business_target=body.business_target;}

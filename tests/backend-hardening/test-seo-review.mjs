@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {createSeoHandler} from '../../supabase/functions/admin-seo/handler.ts';
-import {buildTopics,renderPage,normal,ensureSeoBenefits} from '../../supabase/functions/admin-seo/core.ts';
+import {performanceMetadata,createSeoHandler} from '../../supabase/functions/admin-seo/handler.ts';
+import {buildTopics,renderPage,normal,ensureSeoBenefits,blobSha} from '../../supabase/functions/admin-seo/core.ts';
 import {postSummary} from '../../supabase/functions/admin-seo/google.ts';
 import {inspectHtml,inspectPublic,classifyReview,correctionAllowed,correctionChanged,dueReview} from '../../supabase/functions/admin-seo/review.ts';
 const legacy=JSON.parse(readFileSync(new URL('../../supabase/functions/admin-seo/legacy-seed.json',import.meta.url)))[0];
@@ -32,6 +32,7 @@ function fixture(){
   }catch(e){reject(e);}}
  }
  const admin={from:table=>new Query(table),async rpc(name,args={}){
+  if(name==='admin_travel_guide_github_token')return {data:state.gitEnabled?'fixture-git-token':null};
   if(name==='admin_seo_secret')return {data:secrets[args.p_name]||null};
   if(name==='admin_seo_correction_slot'){const today=new Date().toISOString().slice(0,10);if(!cfg.enabled||!cfg.auto_review_enabled||cfg.auto_correction_day===today)return {data:false};cfg.auto_correction_day=today;state.correctionReservations++;return {data:true};}
   if(name==='admin_seo_ai_slot'){const today=new Date().toISOString().slice(0,10);if(cfg.ai_day!==today){cfg.ai_day=today;cfg.ai_count=0;}if(!cfg.enabled||!cfg.free_tier_confirmed||cfg.ai_count>=cfg.daily_limit)return {data:false};cfg.ai_count++;return {data:true};}
@@ -42,6 +43,19 @@ function fixture(){
  }};
  const fetcher=async(url,init={})=>{
   const u=new URL(url);requests.push({host:u.hostname,path:u.pathname,method:init.method||'GET'});
+  if(u.hostname==='api.github.com'&&state.gitEnabled){
+   const path=u.pathname.replace('/repos/expol1/ride24',''),method=init.method||'GET';
+   if(path==='/git/ref/heads/main')return Response.json({object:{sha:'fixture-base'}});
+   if(path==='/git/commits/fixture-base')return Response.json({tree:{sha:'fixture-tree'}});
+   if(path.startsWith('/contents/seo/')){
+    const name=path.slice('/contents/'.length);return Response.json({type:'file',sha:state.gitConflict?'external-edit':doc.published.manifest[name]});
+   }
+   if(path==='/contents/sitemap.xml')return Response.json({encoding:'base64',content:Buffer.from('<urlset>'+Object.values(doc.published.content).map(p=>'<url><loc>https://ride24.pl'+p.slug+'</loc></url>').join('')+'</urlset>').toString('base64')});
+   if(path==='/git/trees'&&method==='POST'){state.gitTree=JSON.parse(init.body);return Response.json({sha:'new-tree'});}
+   if(path==='/git/commits'&&method==='POST')return Response.json({sha:'new-commit'});
+   if(path==='/git/refs/heads/main'&&method==='PATCH'){assert.equal(JSON.parse(init.body).force,false);state.gitPublishes=(state.gitPublishes||0)+1;return Response.json({object:{sha:'new-commit'}});}
+   throw Error('Unexpected Git operation '+path+' '+method);
+  }
   if(u.hostname==='ride24.pl'){
    if(state.unauthorizedRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.invalid/secret'}});
    if(u.pathname==='/sitemap.xml')return new Response(state.sitemapMissing?'<urlset></urlset>':'<urlset>'+Object.values(doc.published.content).map(p=>'<url><loc>https://ride24.pl'+p.slug+'</loc></url>').join('')+'</urlset>',{status:state.sitemapFailure?503:200});
@@ -125,4 +139,58 @@ test('provider failure preserves the approved version, holds the error safely an
 });
 test('review and correction remain paused for an inactive offer source',async()=>{
  const f=fixture();f.rejected();await f.call('review');f.tables.partner_locations[0].partners.active=false;await f.call('cron',{},true);assert.equal(f.doc.google.review.state,'manual_attention');assert.equal(f.state.aiCalls,0);assert.equal(f.state.correctionReservations,0);
+});
+
+function optimizationFixture(){
+ const f=fixture(),topic={topic_key:f.doc.topic_key,label:f.doc.label,source:f.doc.source};
+ const lang='en',p=f.doc.content[lang];p.meta_title='Car Rental Faro Airport – Ride24';p.meta_description='A'.repeat(170);
+ f.doc.published.content=structuredClone(f.doc.content);f.doc.published.published_at=new Date(Date.now()-40*86400000).toISOString();
+ f.doc.google={verification:{ready:true},review:{state:'healthy',revision:f.doc.revision}};
+ const recommendation={lang,url:'https://ride24.pl'+p.slug,kind:'near_page1',impressions:108,position:18,ctr:0};
+ return {f,topic,recommendation};
+}
+test('performance optimizer only changes eligible snippet metadata, preserves all public body fields and never invokes AI',()=>{
+ const {f,topic,recommendation}=optimizationFixture();
+ const original=structuredClone(f.doc.content),pair=performanceMetadata(f.doc,topic,recommendation);
+ assert.ok(pair);assert.match(pair.en.meta_title,/Portugal/);assert.match(pair.en.meta_description,/Check availability/);
+ assert.deepEqual(pair.pl,original.pl);
+ for(const key of ['slug','h1','intro_text','main_content','cta_text','cta_url'])assert.equal(pair.en[key],original.en[key]);
+ assert.deepEqual(f.doc.content,original);assert.equal(f.state.aiCalls,0);
+});
+test('performance optimizer skips fresh publication, unresolved review, inactive source, manual draft, wrong URL and specific custom title',()=>{
+ for(const change of [
+  ({f})=>f.doc.published.published_at=new Date().toISOString(),
+  ({f})=>f.doc.google.review.state='waiting_indexing',
+  ({f})=>f.doc.state='changed',
+  ({f})=>f.doc.lock_until=new Date(Date.now()+300000).toISOString(),
+  ({recommendation})=>recommendation.url='https://other.invalid/seo/x',
+  ({f})=>{f.doc.content.en.meta_title='Car Rental Faro Airport No Deposit – Ride24';f.doc.published.content=structuredClone(f.doc.content);}
+ ]){const x=optimizationFixture();change(x);assert.equal(performanceMetadata(x.f.doc,x.topic,x.recommendation),null);}
+ const x=optimizationFixture();assert.equal(performanceMetadata(x.f.doc,null,x.recommendation),null);
+});
+test('performance auto publication is opt-in and does not reserve a slot when switched off',async()=>{
+ const {f,recommendation}=optimizationFixture();f.cfg.search_performance={checked_at:new Date().toISOString(),recommendations:[recommendation]};
+ const r=await f.call('cron',{},true);assert.equal(r.status,200);assert.equal(f.state.correctionReservations,0);assert.equal(f.doc.state,'published');
+});
+
+async function enableOptimization(x){
+ const {f,recommendation}=x;
+ f.cfg.auto_performance_publish=true;f.cfg.search_performance={checked_at:new Date().toISOString(),recommendations:[recommendation]};
+ f.state.gitEnabled=true;f.doc.published.manifest={};
+ for(const lang of ['pl','en'])f.doc.published.manifest[f.doc.content[lang].slug.slice(1)+'.html']=await blobSha(renderPage(f.doc.content,lang,f.doc.published.marker));
+}
+test('automatic metadata publish is atomic, saves history, preserves body and is limited to one daily reservation',async()=>{
+ const x=optimizationFixture();await enableOptimization(x);const {f}=x,old=structuredClone(f.doc.content);
+ const results=await Promise.all([f.call('cron',{},true),f.call('cron',{},true)]);
+ assert.ok(results.some(r=>r.body.optimized_id===f.doc.id),JSON.stringify(results));
+ assert.equal(f.state.gitPublishes,1);assert.equal(f.state.correctionReservations,1);assert.equal(f.doc.state,'published');
+ assert.equal(f.doc.revision,3);assert.equal(f.doc.google.search.state,'pending');assert.equal(f.doc.google.performance_optimization.previous_revision,2);
+ assert.deepEqual(f.tables.seo_revisions.find(r=>r.revision===2).content,old);
+ assert.equal(f.doc.content.en.main_content,old.en.main_content);assert.equal(f.state.aiCalls,0);
+ assert.equal(f.state.gitTree.tree.length,3);assert.equal(f.doc.lock_token,null);
+ await f.call('cron',{},true);assert.equal(f.state.gitPublishes,1);
+});
+test('external Git edit prevents publication, leaves saved draft and previous public revision',async()=>{
+ const x=optimizationFixture();await enableOptimization(x);const {f}=x;f.state.gitConflict=true;
+ const r=await f.call('cron',{},true);assert.ok(r.body.optimization_error);assert.equal(f.doc.state,'changed');assert.equal(f.doc.published.revision,2);assert.equal(f.state.gitPublishes,undefined);assert.equal(f.doc.lock_token,null);
 });
