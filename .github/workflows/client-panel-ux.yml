@@ -9,6 +9,8 @@ on:
       - 'assets/app-promo/client-app-screen-20261029.svg'
       - 'tests/backend-hardening/test-client-panel-ux.mjs'
       - 'tests/backend-hardening/test-client-profile-required.mjs'
+      - 'tests/backend-hardening/test-receipt-hardening.mjs'
+      - 'supabase/functions/generate-receipt/**'
       - 'assets/js/client-profile-required.mjs'
       - 'assets/js/client-profile-fields.mjs'
       - '.github/workflows/client-panel-ux.yml'
@@ -20,6 +22,8 @@ on:
       - 'assets/app-promo/client-app-screen-20261029.svg'
       - 'tests/backend-hardening/test-client-panel-ux.mjs'
       - 'tests/backend-hardening/test-client-profile-required.mjs'
+      - 'tests/backend-hardening/test-receipt-hardening.mjs'
+      - 'supabase/functions/generate-receipt/**'
       - 'assets/js/client-profile-required.mjs'
       - 'assets/js/client-profile-fields.mjs'
   workflow_dispatch:
@@ -34,4 +38,4 @@ jobs:
       - name: Install isolated test dependencies
         run: npm ci --prefix tests/backend-hardening
       - name: Ensure responsive client views retain every booking and payment function
-        run: node --test tests/backend-hardening/test-client-panel-ux.mjs tests/backend-hardening/test-client-profile-required.mjs
+        run: node --test tests/backend-hardening/test-client-panel-ux.mjs tests/backend-hardening/test-client-profile-required.mjs tests/backend-hardening/test-receipt-hardening.mjs

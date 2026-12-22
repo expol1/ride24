@@ -47,15 +47,15 @@ export function additionalDriverErrors(driver, today) {
 export function invoiceProfileErrors(invoice) {
   const i = invoice || {};
   const errors = [];
-  if (text(i.company_name).length < 2)
-    errors.push({ id: "invoice-company", pl: "Nazwa firmy", en: "Company name" });
-  if (text(i.nip) && !/^\d{10}$/.test(digits(i.nip)))
+  if (text(i.company_name).length < 2 || text(i.company_name).length > 140)
+    errors.push({ id: "invoice-company", pl: "Nazwa firmy lub imię i nazwisko", en: "Company or full name" });
+  if (text(i.nip) && !/^\d{10}$/.test(text(i.nip)))
     errors.push({ id: "invoice-nip", pl: "NIP (10 cyfr) lub pozostaw puste", en: "Tax ID (10 digits) or leave blank" });
-  if (text(i.street).length < 3)
+  if (text(i.street).length < 3 || text(i.street).length > 160)
     errors.push({ id: "invoice-street", pl: "Ulica i numer", en: "Street and number" });
   if (!/^\d{2}-\d{3}$/.test(text(i.postal_code)))
     errors.push({ id: "invoice-postal", pl: "Kod pocztowy (00-000)", en: "Postal code (00-000)" });
-  if (text(i.city).length < 2)
+  if (text(i.city).length < 2 || text(i.city).length > 100)
     errors.push({ id: "invoice-city", pl: "Miasto", en: "City" });
   return errors;
 }

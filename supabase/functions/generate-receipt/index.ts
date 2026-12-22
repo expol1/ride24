@@ -14,7 +14,59 @@ const corsHeaders = {
 
 const jsonHeaders = {
   ...corsHeaders,
-  "Content-Type": "application/json"
+  "Content-Type": "application/json",
+  "Cache-Control": "no-store"
+}
+
+const json = (body: object, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: jsonHeaders })
+
+// Same field constraints as the customer profile. No silent truncation.
+function validateInvoiceProfile(raw: any) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const p: Record<string, string> = {}
+  for (const key of ["company_name", "nip", "street", "postal_code", "city"]) {
+    if (key === "nip" && raw[key] == null) { p[key] = ""; continue }
+    if (typeof raw[key] !== "string") return null
+    p[key] = raw[key].trim().replace(/\s+/g, " ")
+    if (/[\x00-\x1f\x7f]/.test(p[key])) return null
+  }
+  if (p.company_name.length < 2 || p.company_name.length > 140 ||
+      p.street.length < 3 || p.street.length > 160 ||
+      p.city.length < 2 || p.city.length > 100 ||
+      !/^\d{2}-\d{3}$/.test(p.postal_code) ||
+      (p.nip !== "" && !/^\d{10}$/.test(p.nip))) return null
+  return p
+}
+
+async function lookupReceipt(supabase: any, booking: any) {
+  const { data, error } = await supabase.from("receipts")
+    .select("booking_id,user_id,receipt_number,pdf_url")
+    .eq("booking_id", booking.id).maybeSingle()
+  if (error) throw new Error("Receipt lookup failed")
+  if (data && data.user_id !== booking.client_id) throw new Error("Receipt ownership mismatch")
+  return data
+}
+
+async function finishExistingReceipt(supabase: any, booking: any, receipt: any) {
+  if (!receipt?.receipt_number || !receipt?.pdf_url ||
+      receipt.pdf_url !== `receipts/${receipt.receipt_number}.pdf`) {
+    throw new Error("Receipt record is incomplete")
+  }
+  const { data: file, error: storageError } = await supabase.storage
+    .from("receipts").download(receipt.pdf_url)
+  if (storageError || !file || file.size < 5 ||
+      await file.slice(0, 5).text() !== "%PDF-") {
+    throw new Error("Receipt PDF is missing or invalid")
+  }
+  if (!booking.receipt_generated) {
+    const { data, error } = await supabase.from("bookings")
+      .update({ receipt_generated: true })
+      .eq("id", booking.id).eq("client_id", booking.client_id).eq("status", "paid")
+      .select("id,receipt_generated").single()
+    if (error || data?.receipt_generated !== true) throw new Error("Receipt finalization failed")
+  }
+  return json({ ok: true, receipt_number: receipt.receipt_number })
 }
 
 serve(async (req) => {
@@ -24,13 +76,15 @@ serve(async (req) => {
     })
   }
 
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405)
+
   let booking_id: string | null = null
   let supabase: any = null
   let requestBody: any = {}
 
   try {
-    requestBody = await req.json()
-    booking_id = requestBody.booking_id || requestBody.record?.id || requestBody.id
+    try { requestBody = await req.json() } catch { return json({ error: "Invalid JSON" }, 400) }
+    booking_id = requestBody?.booking_id || requestBody?.record?.id || requestBody?.id
 
     if (!booking_id) {
       return new Response(
@@ -48,8 +102,7 @@ serve(async (req) => {
     )
 
     // ===== AUTH / OWNERSHIP =====
-    // Verify JWT pozostaje ON. Dodatkowo sprawdzamy, czy zalogowany klient
-    // generuje rachunek wyłącznie do własnej rezerwacji.
+    // The function validates the access token itself and enforces booking ownership.
     const authHeader = req.headers.get("Authorization") || ""
     const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : ""
     if (!token) {
@@ -111,106 +164,43 @@ if (booking.status !== "paid") {
     }
   );
 }
-const { data: payment, error: paymentError } =
-  await supabase
-    .from("payments")
-    .select(`
-      amount,
-      stripe_session_id,
-      status,
-      created_at
-    `)
-    .eq("booking_id", booking.id)
-    .eq("status", "paid")
-    .single()
-
-if (paymentError || !payment) {
-  throw new Error(
-    "Paid payment record not found"
-  )
-}
-// ===== INVOICE PROFILE =====
-
-const cleanText = (value: unknown, max = 120) =>
-  String(value ?? "").trim().replace(/\s+/g, " ").slice(0, max)
-
-const rawOverride =
-  requestBody?.invoice_profile &&
-  typeof requestBody.invoice_profile === "object"
-    ? requestBody.invoice_profile
-    : null
-
-let invoiceProfile: any = null
-
-if (rawOverride) {
-  invoiceProfile = {
-    company_name: cleanText(rawOverride.company_name, 140),
-    nip: cleanText(rawOverride.nip, 24).replace(/[^0-9A-Za-z-]/g, ""),
-    street: cleanText(rawOverride.street, 160),
-    postal_code: cleanText(rawOverride.postal_code, 24),
-    city: cleanText(rawOverride.city, 100)
-  }
-} else {
-  const { data: savedProfile, error: invoiceProfileError } = await supabase
-    .from("user_invoice_profiles")
-    .select(`
-      company_name,
-      nip,
-      street,
-      postal_code,
-      city
-    `)
-    .eq("user_id", booking.client_id)
-    .maybeSingle()
-
-  if (invoiceProfileError) {
-    throw new Error(invoiceProfileError.message)
-  }
-
-  invoiceProfile = savedProfile
-}
-
-const hasCompleteInvoiceProfile = Boolean(
-  invoiceProfile?.company_name &&
-  invoiceProfile?.street &&
-  invoiceProfile?.postal_code &&
-  invoiceProfile?.city
-)
-
-if (!hasCompleteInvoiceProfile) {
-  return new Response(
-    JSON.stringify({
-      error: "Uzupełnij dane nabywcy przed wygenerowaniem rachunku."
-    }),
-    {
-      status: 400,
-      headers: jsonHeaders
-    }
-  )
-}
-
+// The booking_id unique index is authoritative; the boolean flag is recoverable.
+const existing = await lookupReceipt(supabase, booking)
+if (existing) return await finishExistingReceipt(supabase, booking, existing)
 if (booking.receipt_generated) {
-  return new Response(
-    JSON.stringify({
-      error: "Receipt already exists"
-    }),
-    {
-      status: 409,
-      headers: jsonHeaders
-    }
-  )
+  return json({ error: "Receipt state inconsistent; contact support", code: "RECEIPT_STATE" }, 409)
 }
 
-// ===== RECEIPT NUMBER =====
-const { data: receiptNumber } =
-  await supabase.rpc(
-    "get_next_receipt_number"
-  )
+const { data: payment, error: paymentError } = await supabase
+  .from("payments").select("amount,currency,stripe_session_id,status,created_at")
+  .eq("booking_id", booking.id).eq("status", "paid").single()
+if (paymentError || !payment) throw new Error("Paid payment record not found")
+const amount = Number(payment.amount)
+if (payment.amount == null || !Number.isFinite(amount) || amount <= 0 ||
+    String(payment.currency || "").toUpperCase() !== "PLN" ||
+    Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) {
+  return json({ error: "Invalid paid amount or currency", code: "PAYMENT_DATA" }, 400)
+}
+if (booking.online_payment_pln != null &&
+    Math.abs(amount - Number(booking.online_payment_pln)) > 0.000001) {
+  return json({ error: "Paid amount differs from booking", code: "PAYMENT_DATA" }, 409)
+}
 
-if (!receiptNumber) {
-  throw new Error(
-    "Cannot generate receipt number"
-  )
+// Invoice details explicitly confirmed in the modal (including single use)
+// take precedence. Existing callers without a snapshot use their own saved profile.
+let rawProfile: any = null
+if (Object.prototype.hasOwnProperty.call(requestBody, "invoice_profile")) {
+  rawProfile = requestBody.invoice_profile
+} else {
+  const { data, error } = await supabase.from("user_invoice_profiles")
+    .select("company_name,nip,street,postal_code,city")
+    .eq("user_id", booking.client_id).maybeSingle()
+  if (error) throw new Error("Invoice profile lookup failed")
+  rawProfile = data
+}
+const invoiceProfile = validateInvoiceProfile(rawProfile)
+if (!invoiceProfile) {
+  return json({ error: "Uzupełnij poprawne dane nabywcy.", code: "INVALID_INVOICE_PROFILE" }, 400)
 }
 
 // ===== PDF =====
@@ -230,6 +220,15 @@ const [regFont, boldFont, logoRes] = await Promise.all([
     .from("assets")
     .download("bez.png")
 ])
+
+if ([regFont, boldFont, logoRes].some(result => result.error || !result.data)) {
+  throw new Error("Receipt PDF assets unavailable")
+}
+const { data: receiptNumber, error: numberError } =
+  await supabase.rpc("get_next_receipt_number")
+if (numberError || typeof receiptNumber !== "string" || !/^R24-RCH-\d+$/.test(receiptNumber)) {
+  throw new Error("Cannot generate receipt number")
+}
 
 const font =
   await pdfDoc.embedFont(
@@ -284,12 +283,12 @@ const contentWidth =
   pageWidth - marginX * 2
 
 const issuedDate =
-  new Date().toLocaleDateString("pl-PL")
+  new Date().toLocaleDateString("pl-PL", { timeZone: "Europe/Warsaw" })
 
 const paymentDate =
   payment?.created_at
     ? new Date(payment.created_at)
-        .toLocaleDateString("pl-PL")
+        .toLocaleDateString("pl-PL", { timeZone: "Europe/Warsaw" })
     : issuedDate
 
 const paymentStatus =
@@ -336,26 +335,46 @@ const drawCard = (
   })
 }
 
-const drawCardLines = (
-  lines: string[],
-  x: number,
-  startY: number,
-  maxWidth: number
-) => {
-  lines.forEach((line, index) => {
-    page.drawText(
-      line,
-      {
-        x,
-        y: startY - index * 15,
-        size: 10.5,
-        font,
-        color: textDark,
-        maxWidth,
-        lineHeight: 13
+// Wrap all buyer fields and adapt line spacing/font size to the fixed card.
+// A long company name/address must not cover the next field.
+const layoutCardLines = (lines: string[], maxWidth: number) => {
+  const wrap = (value: string, size: number) => {
+    const out: string[] = []
+    let line = ""
+    for (const word of value.split(" ")) {
+      const joined = line ? line + " " + word : word
+      if (font.widthOfTextAtSize(joined, size) <= maxWidth) {
+        line = joined; continue
       }
-    )
-  })
+      if (line) { out.push(line); line = "" }
+      for (const char of word) {
+        if (line && font.widthOfTextAtSize(line + char, size) > maxWidth) {
+          out.push(line); line = ""
+        }
+        line += char
+      }
+    }
+    if (line) out.push(line)
+    return out
+  }
+  let size = 10.5
+  let wrapped = lines.flatMap(line => wrap(line, size))
+  while (wrapped.length * (size + 2.5) > 90 && size > 7.5) {
+    size -= 0.5
+    wrapped = lines.flatMap(line => wrap(line, size))
+  }
+  // The card may expand into the blank space above the footer. For extremely
+  // wide names reduce type only as much as needed to fit that expanded card.
+  while (wrapped.length * (size + 2.5) > 149 && size > 6.5) {
+    size -= 0.5
+    wrapped = lines.flatMap(line => wrap(line, size))
+  }
+  return { lines: wrapped, size, height: wrapped.length * (size + 2.5) }
+}
+const drawCardLines = (layout: ReturnType<typeof layoutCardLines>, x: number, startY: number) => {
+  layout.lines.forEach((line, index) => page.drawText(line, {
+    x, y: startY - index * (layout.size + 2.5), size: layout.size, font, color: textDark
+  }))
 }
 
 let cursorY =
@@ -466,7 +485,10 @@ cursorY = headerY - 18
 const columnsGap = 16
 const columnWidth =
   (contentWidth - columnsGap) / 2
-const cardsHeight = 136
+const sellerLayout = layoutCardLines(sellerLines, columnWidth - 24)
+const buyerLayout = layoutCardLines(buyerLines, columnWidth - 24)
+const cardsHeight = Math.max(136, Math.ceil(Math.max(sellerLayout.height, buyerLayout.height) + 46))
+if (cardsHeight > 195) throw new Error("Receipt address too long for PDF")
 const cardsY =
   cursorY - cardsHeight
 
@@ -496,10 +518,9 @@ page.drawText(
 )
 
 drawCardLines(
-  sellerLines,
+  sellerLayout,
   marginX + 14,
-  cardsY + cardsHeight - 40,
-  columnWidth - 24
+  cardsY + cardsHeight - 40
 )
 
 const buyerX =
@@ -517,10 +538,9 @@ page.drawText(
 )
 
 drawCardLines(
-  buyerLines,
+  buyerLayout,
   buyerX + 14,
-  cardsY + cardsHeight - 40,
-  columnWidth - 24
+  cardsY + cardsHeight - 40
 )
 
 // ===== SEKCJA 3: SZCZEGÓŁY TRANSAKCJI =====
@@ -677,7 +697,7 @@ drawCard(
 )
 
 page.drawText(
-  "KWOTA DO ZAPŁATY",
+  "KWOTA OPŁACONA",
   {
     x: marginX + 16,
     y: summaryY + 52,
@@ -688,7 +708,7 @@ page.drawText(
 )
 
 page.drawText(
-  `${payment.amount} PLN`,
+  `${amount.toFixed(2).replace(".", ",")} PLN`,
   {
     x: marginX + 16,
     y: summaryY + 18,
@@ -782,53 +802,46 @@ const pdfBytes =
 const filePath =
   `receipts/${receiptNumber}.pdf`
 
-await supabase.storage
-  .from("receipts")
-  .upload(
-    filePath,
-    pdfBytes,
-    {
-      contentType:"application/pdf",
-      upsert:true
-    }
-  )
+const { data: uploaded, error: uploadError } = await supabase.storage
+  .from("receipts").upload(filePath, pdfBytes, { contentType: "application/pdf", upsert: false })
+if (uploadError || !uploaded) throw new Error("Receipt PDF upload failed")
 
-await supabase
-  .from("receipts")
-  .insert({
-    booking_id: booking.id,
-    user_id: booking.client_id,
-    receipt_number: receiptNumber,
-    pdf_url: filePath
-  })
+// The existing UNIQUE(booking_id) index prevents a second receipt.
+// Do not overwrite any previously issued file. If two requests raced,
+// preserve the winning record and remove only our unreferenced file.
+const { data: inserted, error: insertError } = await supabase.from("receipts")
+  .insert({ booking_id: booking.id, user_id: booking.client_id,
+    receipt_number: receiptNumber, pdf_url: filePath })
+  .select("booking_id,user_id,receipt_number,pdf_url").single()
 
-await supabase
-  .from("bookings")
-  .update({
-    receipt_generated: true
-  })
-  .eq("id", booking.id)
-
-console.log(
-  "Receipt READY:",
-  receiptNumber
-)
-
-return new Response(
-  JSON.stringify({
-    ok:true,
-    receipt_number:receiptNumber
-  }),
-  {
-    headers: jsonHeaders
+if (insertError || !inserted) {
+  const winner = await lookupReceipt(supabase, booking)
+  if (winner?.pdf_url === filePath) {
+    // An ambiguous network error can hide a committed insert.
+    return await finishExistingReceipt(supabase, booking, winner)
   }
-)
+  // With a definitive PostgreSQL rejection, no row can refer to this upload.
+  // Never delete on an ambiguous transport failure (could still be committed).
+  if (insertError?.code && /^[0-9A-Z]{5}$/.test(insertError.code) &&
+      !String(insertError.code).startsWith("PGRST") &&
+      !String(insertError.code).startsWith("08") &&
+      !["40003","57014","XX000"].includes(insertError.code)) {
+    const { error: cleanupError } = await supabase.storage.from("receipts").remove([filePath])
+    if (cleanupError) console.error("Receipt orphan cleanup failed", receiptNumber)
+  }
+  if (winner) return await finishExistingReceipt(supabase, booking, winner)
+  throw new Error("Receipt record insert failed")
+}
+
+const result = await finishExistingReceipt(supabase, booking, inserted)
+console.log("Receipt READY:", receiptNumber)
+return result
 } catch (err: any) {
   console.error(err)
 
   return new Response(
     JSON.stringify({
-      error: err.message
+      error: "Receipt generation failed; retry or contact support"
     }),
     {
       status: 500,

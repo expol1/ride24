@@ -2428,8 +2428,8 @@ async>
                         <h2 class="section-heading" data-pl="Dane do rachunku" data-en="Invoice details">Dane do rachunku</h2>
                         <div class="settings-card">
                             <div class="form-group">
-                                <label for="invoice-company" data-pl="Nazwa firmy *" data-en="Company name *">Nazwa firmy *</label>
-                                <input type="text" id="invoice-company" value="">
+                                <label for="invoice-company" data-pl="Nazwa firmy lub imię i nazwisko *" data-en="Company or full name *">Nazwa firmy lub imię i nazwisko *</label>
+                                <input type="text" id="invoice-company" value="" maxlength="140">
                             </div>
 
                             <div class="form-group">
@@ -2439,7 +2439,7 @@ async>
 
                             <div class="form-group invoice-field-full">
                                 <label for="invoice-street" data-pl="Ulica i numer *" data-en="Street and number *">Ulica i numer *</label>
-                                <input type="text" id="invoice-street" value="">
+                                <input type="text" id="invoice-street" value="" maxlength="160">
                             </div>
 
                             <div class="form-group">
@@ -2449,13 +2449,13 @@ async>
 
                             <div class="form-group">
                                 <label for="invoice-city" data-pl="Miasto *" data-en="City *">Miasto *</label>
-                                <input type="text" id="invoice-city" value="">
+                                <input type="text" id="invoice-city" value="" maxlength="100">
                             </div>
 
                             <div class="form-group invoice-remember-row">
                                 <label class="invoice-remember-label" for="invoice-remember">
                                     <input type="checkbox" id="invoice-remember" checked>
-                                    <span data-pl="Zapamiętaj dane" data-en="Remember data">Zapamiętaj dane</span>
+                                    <span data-pl="Zapamiętaj dane (odznacz, aby użyć jednorazowo)" data-en="Remember details (uncheck for single use)">Zapamiętaj dane (odznacz, aby użyć jednorazowo)</span>
                                 </label>
                             </div>
 
@@ -2611,7 +2611,7 @@ Dodaj opinię w Trustpilot
     <script type="module">
     import { createBookingExtras } from "./assets/helper/bookingExtras.js?v=20261212-arvent-oneway-breakdown2";
     import { configureLocalDriverAge } from "./assets/js/local-driver-age.mjs?v=20261215";
-    import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261119";
+    import { clientProfileErrors, additionalDriverErrors, invoiceProfileErrors } from "./assets/js/client-profile-required.mjs?v=20261222";
     import { licenceDisplay, licenceIso, bindLicenceInput, bindCountryPicker } from "./assets/js/client-profile-fields.mjs?v=20261218-country-edit-2";
         // Otwieranie modala
 window.requestDeleteAccount = function() {
@@ -5044,12 +5044,18 @@ function calculateRefundPercent(pickupDate) {
             return profile;
         }
 
+        // Single-use invoice details live only in this page, never in storage.
+        let singleUseInvoice = null;
+        let receiptConfirmation = null;
+        const invoiceSnapshot = profile => Object.fromEntries(["company_name","nip","street","postal_code","city"].map(key => [key, typeof profile?.[key] === "string" ? profile[key].trim().replace(/\s+/g," ") : ""]));
+        const getSingleUseInvoice = () => singleUseInvoice?.userId === currentUser?.id ? singleUseInvoice.profile : null;
+
         function sanitizeInvoiceNip(value) {
-            return (value || "").replace(/\D/g, "").slice(0, 10);
+            return (value || "").replace(/\D/g, "");
         }
 
         function formatInvoicePostalCode(value) {
-            const digits = (value || "").replace(/\D/g, "").slice(0, 5);
+            const digits = (value || "").replace(/\D/g, "");
             if (digits.length <= 2) return digits;
             return `${digits.slice(0, 2)}-${digits.slice(2)}`;
         }
@@ -5073,7 +5079,8 @@ function calculateRefundPercent(pickupDate) {
             }
         }
 
-        window.clearInvoiceForm = function() {
+        window.clearInvoiceForm = function(resetDraft = true) {
+            if (resetDraft) singleUseInvoice = null;
             const fieldIds = [
                 "invoice-company",
                 "invoice-nip",
@@ -5093,21 +5100,26 @@ function calculateRefundPercent(pickupDate) {
 
             window.setupInvoiceFieldHandlers();
 
-            const { data: invoiceData, error } = await db
+            const userId = currentUser.id;
+            const draft = getSingleUseInvoice();
+            const { data: savedData, error } = draft ? {data:null,error:null} : await db
                 .from("user_invoice_profiles")
                 .select("company_name, nip, street, postal_code, city")
-                .eq("user_id", currentUser.id)
+                .eq("user_id", userId)
                 .maybeSingle();
+            if (currentUser?.id !== userId) return;
+            const temporary = getSingleUseInvoice();
+            const invoiceData = temporary || savedData;
 
             if (error) {
                 console.error("Błąd ładowania danych do rachunku:", error);
                 return;
             }
 
-            window.clearInvoiceForm();
+            window.clearInvoiceForm(false);
 
             const rememberCheckbox = document.getElementById("invoice-remember");
-            if (rememberCheckbox) rememberCheckbox.checked = true;
+            if (rememberCheckbox) rememberCheckbox.checked = !temporary;
 
             // Previously stored partial invoice records remain editable until every required field is valid.
             window.r24SetProfileSectionMode("invoice",!!invoiceData && invoiceProfileErrors(invoiceData).length===0);
@@ -5120,9 +5132,9 @@ function calculateRefundPercent(pickupDate) {
             const cityInput = document.getElementById("invoice-city");
 
             if (companyInput) companyInput.value = invoiceData.company_name || "";
-            if (nipInput) nipInput.value = sanitizeInvoiceNip(invoiceData.nip || "");
+            if (nipInput) nipInput.value = invoiceData.nip || "";
             if (streetInput) streetInput.value = invoiceData.street || "";
-            if (postalInput) postalInput.value = formatInvoicePostalCode(invoiceData.postal_code || "");
+            if (postalInput) postalInput.value = invoiceData.postal_code || "";
             if (cityInput) cityInput.value = invoiceData.city || "";
         }
 
@@ -5142,14 +5154,6 @@ function calculateRefundPercent(pickupDate) {
             const rememberCheckbox = document.getElementById("invoice-remember");
             const shouldRemember = rememberCheckbox ? rememberCheckbox.checked : false;
 
-            if (!shouldRemember) {
-                window.showToast(
-                    isEn ? "The data was not saved because the remember option is disabled." : "Dane nie zostały zapisane, ponieważ opcja zapamiętywania jest wyłączona.",
-                    "info"
-                );
-                return;
-            }
-
             const companyInput = document.getElementById("invoice-company");
             const nipInput = document.getElementById("invoice-nip");
             const streetInput = document.getElementById("invoice-street");
@@ -5164,11 +5168,7 @@ function calculateRefundPercent(pickupDate) {
 
             const payload = {
                 user_id: currentUser.id,
-                company_name: companyInput ? companyInput.value.trim() : "",
-                nip: nipValue,
-                street: streetInput ? streetInput.value.trim() : "",
-                postal_code: postalValue,
-                city: cityInput ? cityInput.value.trim() : "",
+                ...invoiceSnapshot({company_name:companyInput?.value, nip:nipValue, street:streetInput?.value, postal_code:postalValue, city:cityInput?.value}),
                 updated_at: new Date().toISOString()
             };
             const invoiceErrors = invoiceProfileErrors(payload);
@@ -5180,11 +5180,19 @@ function calculateRefundPercent(pickupDate) {
                 return;
             }
 
-            const { error } = await db
-                .from("user_invoice_profiles")
-                .upsert(payload, { onConflict: "user_id" });
+            if (!shouldRemember) {
+                singleUseInvoice = {userId: currentUser.id, profile: invoiceSnapshot(payload)};
+                window.r24SetProfileSectionMode("invoice",true);
+                window.showToast(isEn ? "Details ready for single use. Nothing saved to your profile." : "Dane przygotowane jednorazowo. Nie zapisano ich w profilu.", "success");
+                return;
+            }
 
-            if (error) {
+            const { data: saved, error } = await db
+                .from("user_invoice_profiles")
+                .upsert(payload, { onConflict: "user_id" })
+                .select("company_name,nip,street,postal_code,city").single();
+
+            if (error || !saved || JSON.stringify(invoiceSnapshot(saved)) !== JSON.stringify(invoiceSnapshot(payload))) {
                 console.error("Błąd zapisu danych do rachunku:", error);
                 window.showToast(
                     isEn ? "Error while saving invoice data." : "Błąd podczas zapisu danych do rachunku.",
@@ -5193,6 +5201,7 @@ function calculateRefundPercent(pickupDate) {
                 return;
             }
 
+            singleUseInvoice = null;
             window.r24SetProfileSectionMode("invoice",true);
             window.showToast(
                 isEn ? "Invoice data saved." : "Dane do rachunku zapisane.",
@@ -5646,15 +5655,8 @@ window.cancelBooking = async function(id, currentStatus) {
     // 🔥 TU PÓŹNIEJ: Stripe redirect
 };
         function hasCompleteInvoiceProfile(profile) {
-    if (!profile) return false;
-
-    return Boolean(
-        (profile.company_name || "").trim() &&
-        (profile.street || "").trim() &&
-        (profile.postal_code || "").trim() &&
-        (profile.city || "").trim()
-    );
-}
+            return !!profile && invoiceProfileErrors(profile).length === 0;
+        }
 
         window.openInvoiceMissingModal = function() {
             const modal = document.getElementById("invoiceMissingModal");
@@ -5679,7 +5681,9 @@ window.cancelBooking = async function(id, currentStatus) {
             const addressLine2 = document.getElementById("receiptSummaryAddress2");
             const confirmBtn = document.getElementById("generateReceiptConfirmBtn");
 
-            if (!modal || !company || !nip || !addressLine1 || !addressLine2 || !confirmBtn) return;
+            if (!modal || !company || !nip || !addressLine1 || !addressLine2 || !confirmBtn || confirmBtn.disabled) return;
+            receiptConfirmation = { userId: currentUser.id, bookingId, profile: invoiceSnapshot(profile), singleUse: profile === getSingleUseInvoice() };
+            profile = receiptConfirmation.profile;
 
             company.textContent = profile.company_name || "-";
             nip.textContent = profile.nip || "-";
@@ -5692,6 +5696,8 @@ window.cancelBooking = async function(id, currentStatus) {
         window.closeReceiptSummaryModal = function() {
             const modal = document.getElementById("receiptSummaryModal");
             const confirmBtn = document.getElementById("generateReceiptConfirmBtn");
+            if (confirmBtn?.disabled) return;
+            receiptConfirmation = null;
             if (confirmBtn) delete confirmBtn.dataset.bookingId;
             if (modal) modal.style.display = "none";
         }
@@ -5726,7 +5732,26 @@ window.cancelBooking = async function(id, currentStatus) {
                 return;
             }
 
-            const { data: profile, error: profileError } = await db
+            // If a previous request saved the PDF but its booking flag failed,
+            // retry the server finalization without requiring new buyer details.
+            const { data: existing, error: existingError } = await db.from("receipts")
+                .select("receipt_number").eq("booking_id", bookingId).maybeSingle();
+            if (existingError) {
+                window.showToast(isEn ? "Error checking receipt." : "Błąd sprawdzania rachunku.", "error");
+                return;
+            }
+            if (existing) {
+                const { data, error } = await db.functions.invoke("generate-receipt", {body:{booking_id:bookingId}});
+                if (error || data?.ok !== true || !data.receipt_number) {
+                    window.showToast(isEn ? "Receipt recovery failed." : "Nie udało się odzyskać rachunku.", "error");
+                    return;
+                }
+                await loadClientBookings();
+                await window.downloadReceipt(bookingId);
+                return;
+            }
+            const temporary = getSingleUseInvoice();
+            const { data: profile, error: profileError } = temporary ? {data:temporary,error:null} : await db
                 .from("user_invoice_profiles")
                 .select("company_name, nip, street, postal_code, city")
                 .eq("user_id", currentUser.id)
@@ -5750,8 +5775,10 @@ window.cancelBooking = async function(id, currentStatus) {
             const btn = document.getElementById("generateReceiptConfirmBtn");
             const bookingId = btn?.dataset?.bookingId;
 
-            if (!bookingId) {
-                window.showToast(isEn ? "Booking ID missing." : "Brak ID rezerwacji.", "error");
+            if (btn?.disabled) return;
+            const confirmation = receiptConfirmation;
+            if (!bookingId || confirmation?.bookingId !== bookingId || confirmation?.userId !== currentUser?.id || !hasCompleteInvoiceProfile(confirmation?.profile)) {
+                window.showToast(isEn ? "Confirm valid receipt details again." : "Potwierdź ponownie poprawne dane rachunku.", "error");
                 return;
             }
 
@@ -5760,17 +5787,19 @@ window.cancelBooking = async function(id, currentStatus) {
             btn.innerText = isEn ? "Generating..." : "Generowanie...";
 
             try {
-                const { error } = await db.functions.invoke(
+                const { data, error } = await db.functions.invoke(
                     "generate-receipt",
                     {
                         body: {
-                            booking_id: bookingId
+                            booking_id: bookingId,
+                            invoice_profile: confirmation.profile
                         }
                     }
                 );
 
-                if (error) throw error;
-
+                if (error || data?.ok !== true || !data.receipt_number) throw error || new Error("Missing successful receipt response");
+                if (confirmation.singleUse && getSingleUseInvoice() && JSON.stringify(getSingleUseInvoice()) === JSON.stringify(confirmation.profile)) singleUseInvoice = null;
+                btn.disabled = false;
                 window.closeReceiptSummaryModal();
                 window.showToast(isEn ? "Receipt generated." : "Rachunek został wygenerowany.", "success");
                 await loadClientBookings();
@@ -5809,14 +5838,14 @@ window.cancelBooking = async function(id, currentStatus) {
 
             const { data: signedData, error: signedError } = await db.storage
                 .from("receipts")
-                .createSignedUrl(receipt.pdf_url, 60);
+                .createSignedUrl(receipt.pdf_url.replace(/^https:\/\/zwyerdeuvyzgkgwglowr\.supabase\.co\/storage\/v1\/object\/public\/receipts\//, ""), 60);
 
             if (signedError || !signedData?.signedUrl) {
                 window.showToast(isEn ? "Download error" : "Błąd pobierania", "error");
                 return;
             }
 
-            window.open(signedData.signedUrl, "_blank", "noopener");
+            window.location.href = signedData.signedUrl;
         }
 
         window.downloadVoucher = async function(id) {
@@ -6357,7 +6386,7 @@ window.closeReviewModal = function() {
 
             <div class="receipt-summary-box">
                 <div class="receipt-summary-row">
-                    <strong data-pl="Nazwa firmy:" data-en="Company name:">Nazwa firmy:</strong>
+                    <strong data-pl="Nabywca:" data-en="Buyer:">Nabywca:</strong>
                     <span id="receiptSummaryCompany">-</span>
                 </div>
                 <div class="receipt-summary-row">
