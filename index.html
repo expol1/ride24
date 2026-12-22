@@ -1501,6 +1501,15 @@
             transform: translateY(1px);
         }
 
+        #searchBtn[aria-busy="true"] {
+            background: #73D700;
+            color: #0F172A;
+            box-shadow: 0 4px 15px rgba(115, 215, 0, 0.3);
+            cursor: wait;
+            transform: none;
+            opacity: 1;
+        }
+
         /* --- SEKCJA "JAK DZIAŁA RIDE24" --- */
         .how-it-works-section {
             position: relative;
@@ -5868,8 +5877,8 @@ function collectSearchData() {
         // --- ✅ WSZYSTKO OK -> PRZECHODZIMY DO WYNIKÓW ---
         
         this.disabled = true;
-        this.innerHTML = lang === 'pl' ? 'SZUKAM AUT...' : 'SEARCHING...';
-        this.style.opacity = "0.8";
+        this.setAttribute("aria-busy", "true");
+        this.textContent = lang === 'pl' ? 'SZUKAM AUT...' : 'SEARCHING...';
         
         const searchData = {
             pickup_location: SELECTED_PICKUP,
@@ -5887,6 +5896,16 @@ function collectSearchData() {
         setTimeout(() => {
             window.location.href = "results.html";
         }, 600);
+    });
+
+    // Restore the search button if the browser returns to a cached form.
+    window.addEventListener("pageshow", () => {
+        const btn = document.getElementById("searchBtn");
+        if (btn?.getAttribute("aria-busy") !== "true") return;
+        btn.removeAttribute("aria-busy");
+        btn.disabled = false;
+        const lang = localStorage.getItem("lang") || "pl";
+        btn.textContent = lang === "en" ? btn.dataset.en : btn.dataset.pl;
     });
 
     document.addEventListener("DOMContentLoaded", async () => {
