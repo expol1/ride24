@@ -850,7 +850,7 @@
 
         .r24-premium-sales-grid {
             display: grid;
-            grid-template-columns: minmax(0, 1.38fr) minmax(82px, 0.78fr) minmax(0, 1.02fr) minmax(96px, 0.86fr);
+            grid-template-columns: minmax(0, 1.38fr) minmax(82px, 0.78fr) minmax(0, 1.02fr);
             align-items: stretch;
             justify-content: stretch;
             flex-wrap: nowrap;
@@ -1911,6 +1911,10 @@
                 overflow: visible;
                 gap: 10px;
                 padding: 0 0 12px;
+            }
+
+            .trust-badges.r24-premium-sales-grid .trust-badge:last-child {
+                grid-column: 1 / -1;
             }
 
             .trust-badges.r24-premium-sales-grid .trust-badge {
@@ -3535,17 +3539,6 @@ body .world-explorer.world-explorer-mobile::before {
                     <span class="r24-premium-sales-discount"><small data-pl="do" data-en="up to">do</small><strong>-20%</strong></span>
                 </button>
 
-<a class="trust-badge r24-premium-sales-tile r24-premium-sales-tile-stars r24-premium-sales-rating"
-   href="https://pl.trustpilot.com/review/ride24.pl"
-   target="_blank"
-   rel="noopener">
-
-    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-        <path fill="#00B67A"
-              d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/>
-    </svg>
-    <span>Trustpilot 4.3</span>
-</a>
             </div>
 
             <div class="world-explorer world-explorer-mobile">
