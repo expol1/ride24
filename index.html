@@ -3419,44 +3419,33 @@ body .world-explorer.world-explorer-mobile::before {
             }
         }
     </style>
-    <!-- TrustBox script -->
-    <script type="text/javascript" src="https://widget.trustpilot.com/bootstrap/v5/tp.widget.bootstrap.min.js" async></script>
-    <!-- End TrustBox script -->
-    <style id="ride24-trustbox-layout">
-        .hero-search .r24-premium-sales-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            align-items: stretch;
-        }
+    <style id="ride24-review-link-layout">
         .hero-search .r24-premium-sales-grid .r24-premium-sales-tile {
             min-height: 52px;
             height: 52px;
         }
-        .r24-trustpilot-tile {
+        .hero-search .r24-premium-sales-grid .r24-review-link {
             display: flex;
+            flex-direction: column;
             align-items: center;
             justify-content: center;
-            min-width: 0;
-            min-height: 52px;
-            border-radius: 24px;
-            background: rgba(255,255,255,.97);
-        }
-        .r24-trustpilot-tile > .trustpilot-widget {
-            width: 100%;
-            min-width: 0;
-            min-height: 52px;
+            gap: 2px;
+            white-space: normal;
             text-align: center;
+            line-height: 1.15;
+        }
+        .r24-review-link .r24-review-label {
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .r24-review-link .r24-review-name {
+            font-size: 15px;
+            font-weight: 700;
         }
         @media (max-width: 768px) {
-            .hero-search .r24-premium-sales-grid .r24-premium-sales-tile,
-            .r24-trustpilot-tile {
+            .hero-search .r24-premium-sales-grid .r24-premium-sales-tile {
                 min-height: 68px;
                 height: 68px;
-            }
-            .r24-trustpilot-tile { border-radius: 17px; }
-        }
-        @media (max-width: 380px) {
-            .hero-search .trust-badges.r24-premium-sales-grid {
-                grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr) !important;
             }
         }
     </style>
@@ -3576,13 +3565,11 @@ body .world-explorer.world-explorer-mobile::before {
                     <span class="r24-premium-sales-discount"><small data-pl="do" data-en="up to">do</small><strong>-20%</strong></span>
                 </button>
 
-                <div class="r24-trustpilot-tile">
-                    <!-- TrustBox widget - Review Collector -->
-                    <div class="trustpilot-widget" data-locale="pl-PL" data-template-id="56278e9abfbbba0bdcd568bc" data-businessunit-id="6a1d4a67eba0815053bfabc6" data-style-height="52px" data-style-width="100%">
-                      <a href="https://pl.trustpilot.com/review/ride24.pl" target="_blank" rel="noopener">Trustpilot</a>
-                    </div>
-                    <!-- End TrustBox widget -->
-                </div>
+                <a class="trust-badge r24-premium-sales-tile r24-premium-sales-tile-stars r24-review-link"
+                   href="https://pl.trustpilot.com/review/ride24.pl" target="_blank" rel="noopener">
+                    <span class="r24-review-label" data-pl="Zrecenzuj nas na" data-en="Review us on">Zrecenzuj nas na</span>
+                    <span class="r24-review-name">Trustpilot</span>
+                </a>
 
             </div>
 
@@ -4384,14 +4371,9 @@ function setLang(lang) {
     lang = lang === "en" ? "en" : "pl";
     localStorage.setItem("lang", lang);
     document.documentElement.lang = lang;
-    // Use the official TrustBox renderer when switching the site's locale.
-    const trustbox = document.querySelector(".r24-trustpilot-tile .trustpilot-widget");
-    const trustboxLocale = lang === "en" ? "en-US" : "pl-PL";
-    if (trustbox && trustbox.dataset.locale !== trustboxLocale) {
-        trustbox.dataset.locale = trustboxLocale;
-        if (window.Trustpilot && typeof window.Trustpilot.loadFromElement === "function") {
-            window.Trustpilot.loadFromElement(trustbox, true);
-        }
+    const reviewLink = document.querySelector(".r24-review-link");
+    if (reviewLink) {
+        reviewLink.href = lang === "en" ? "https://www.trustpilot.com/review/ride24.pl" : "https://pl.trustpilot.com/review/ride24.pl";
     }
 
     document.querySelectorAll("[data-pl][data-en]").forEach(el => {
