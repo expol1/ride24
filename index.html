@@ -451,7 +451,7 @@
         .hero {
             position: relative;
             /* Reserve a separate decorative strip below the hero content. */
-            padding: 40px 0 160px 0;
+            padding: 40px 0 calc(clamp(138px, 13vw, 180px) + 24px) 0;
             background: 
                 linear-gradient(
                     to bottom,
@@ -474,8 +474,8 @@
             position: absolute;
             right: max(4%, calc((100% - 1320px) / 2 + 52px));
             bottom: 12px;
-            width: clamp(260px, 24vw, 330px);
-            height: 136px;
+            width: clamp(320px, 31vw, 430px);
+            height: clamp(138px, 13vw, 180px);
             object-fit: cover;
             object-position: center 58%;
             z-index: 1;
