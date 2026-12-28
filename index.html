@@ -3477,6 +3477,19 @@ body .world-explorer .r24-network-pin:nth-of-type(even){animation-delay:.8s}
 @keyframes r24NetworkPulse{0%,100%{opacity:1}50%{opacity:.45}}
 @media(prefers-reduced-motion:reduce){body .world-explorer .r24-network-pin{animation:none}body .world-explorer .world-map-btn::after{transition:none}}
 </style>
+<style id="r24-network-premium-refined">
+body .world-explorer.world-explorer-desktop,body .world-explorer.world-explorer-mobile{background:linear-gradient(120deg,#246fe3 0%,#174ba9 55%,#123e92 100%)!important}
+body .world-explorer.world-explorer-desktop::before,body .world-explorer.world-explorer-mobile::before,body .world-explorer.world-explorer-desktop::after,body .world-explorer.world-explorer-mobile::after{content:none!important;display:none!important;background:none!important}
+body .world-explorer.world-explorer-desktop .world-explorer-card-head,body .world-explorer.world-explorer-mobile .world-explorer-card-head{background:transparent!important;overflow:visible!important;grid-template-columns:48px minmax(0,1fr)!important;isolation:isolate}
+body .world-explorer.world-explorer-desktop .world-explorer-map-art,body .world-explorer.world-explorer-mobile .world-explorer-map-art{background:none!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;opacity:1!important;display:block!important;position:absolute!important;inset:-12px -8px -8px auto!important;width:54%!important;max-width:none!important;height:auto!important;z-index:-1!important;overflow:visible!important;padding:0!important;transform:none!important;mask-image:none!important}
+body .world-explorer .world-explorer-map-art::before,body .world-explorer .world-explorer-map-art::after{content:none!important;display:none!important}
+body .world-explorer .world-explorer-map-art svg{background:none!important;border:0!important;box-shadow:none!important;width:100%!important;height:100%!important;opacity:1!important}
+body .world-explorer .world-explorer-copy{position:relative;z-index:2;background:none!important}
+body .world-explorer.world-explorer-desktop .world-explorer-copy h3,body .world-explorer.world-explorer-mobile .world-explorer-copy h3{color:#fff!important;text-shadow:0 1px 3px #102a6b80!important}
+body .world-explorer.world-explorer-desktop .world-explorer-copy .world-explorer-summary,body .world-explorer.world-explorer-mobile .world-explorer-copy .world-explorer-summary{color:#c5fa47!important;font-weight:800!important;text-shadow:0 1px 3px #102a6b!important;margin:0!important}
+body .world-explorer.world-explorer-desktop .world-explorer-globe,body .world-explorer.world-explorer-mobile .world-explorer-globe{color:#b6f522!important;background:#123e9266!important;border:1px solid #b6f52288!important;box-shadow:none!important}
+@media(max-width:768px){body .world-explorer.world-explorer-mobile .world-explorer-card-head{grid-template-columns:42px minmax(0,1fr)!important}body .world-explorer.world-explorer-mobile .world-explorer-map-art{width:46%!important;opacity:.7!important}}
+</style>
 </head>
 <body>
     <div id="toast-container"></div>
@@ -3530,7 +3543,7 @@ body .world-explorer .r24-network-pin:nth-of-type(even){animation-delay:.8s}
             <div class="world-explorer world-explorer-desktop">
 
                 <div class="world-explorer-card-head">
-                    <span class="world-explorer-globe" aria-hidden="true">🌐</span>
+                    <span class="world-explorer-globe" aria-hidden="true"><svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="16" cy="16" r="13"/><ellipse cx="16" cy="16" rx="6" ry="13"/><path d="M3 16h26M6 9h20M6 23h20"/></svg></span>
 
                     <div class="world-explorer-copy">
                         <h3
@@ -3602,7 +3615,7 @@ body .world-explorer .r24-network-pin:nth-of-type(even){animation-delay:.8s}
             <div class="world-explorer world-explorer-mobile">
 
                 <div class="world-explorer-card-head">
-                    <span class="world-explorer-globe" aria-hidden="true">🌐</span>
+                    <span class="world-explorer-globe" aria-hidden="true"><svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="16" cy="16" r="13"/><ellipse cx="16" cy="16" rx="6" ry="13"/><path d="M3 16h26M6 9h20M6 23h20"/></svg></span>
 
                     <div class="world-explorer-copy">
                         <h3
