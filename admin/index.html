@@ -252,7 +252,7 @@
         .guide-location-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
         .guide-location-search { flex: 1 1 260px; }
         .guide-location-search label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 7px; }
-        .guide-location-search input { width: 100%; min-width: 0; }
+        .guide-location-search input, .guide-location-search select { width: 100%; min-width: 0; }
         .guide-location-checkbox { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 10px 0; cursor: pointer; }
         .guide-location-count { flex-basis: 100%; font-size: 13px; color: var(--gray); }
         #guide-locations-tbody tr[hidden] { display: none; }
@@ -1936,7 +1936,7 @@
 </div>
 
 
-<details id="guide-assignments-section" class="table-container guide-table-section">
+<details id="guide-assignments-section" class="table-container guide-table-section" open>
 
     <summary class="table-header">
 
@@ -1948,10 +1948,14 @@
             <label for="guide-location-search">Szukaj lokalizacji</label>
             <input id="guide-location-search" class="form-control" type="search" placeholder="Kraj, miasto lub nazwa lokalizacji" oninput="filterGuideLocations()" aria-controls="guide-locations-tbody">
         </div>
-        <label class="guide-location-checkbox" for="guide-location-unassigned">
-            <input id="guide-location-unassigned" type="checkbox" onchange="filterGuideLocations()" aria-controls="guide-locations-tbody">
-            Tylko bez przewodnika
-        </label>
+        <div class="guide-location-search">
+            <label for="guide-location-mode">Pokaż lokalizacje</label>
+            <select id="guide-location-mode" class="form-control" onchange="loadGuideLocations()" aria-controls="guide-locations-tbody">
+                <option value="unassigned" selected>Bez autoprzewodnika</option>
+                <option value="assigned">Z przypisanym autoprzewodnikiem</option>
+                <option value="all">Wszystkie lokalizacje</option>
+            </select>
+        </div>
         <div id="guide-location-count" class="guide-location-count" role="status" aria-live="polite"></div>
     </div>
 
@@ -1989,7 +1993,7 @@
     </table>
 
 </details>
-<details id="guide-list-section" class="table-container guide-table-section" style="margin-top:25px;">
+<details id="guide-list-section" class="table-container guide-table-section" style="margin-top:25px;" ontoggle="if (this.open) loadGuides()">
 
     <summary class="table-header">
 
@@ -2611,8 +2615,9 @@ window.switchTab = function(tabId) {
             }
             if (tabId === "guides") {
 
-    loadGuides();
+    document.getElementById("guide-location-mode").value = "unassigned";
     loadGuideLocations();
+    if (document.getElementById("guide-list-section").open) loadGuides();
     loadGuideUploadStatus();
 
 }
@@ -6302,6 +6307,7 @@ ${data.sample_location?.city || "BRAK"}`
 }
 
 async function loadGuides() {
+    if (!document.getElementById("guide-list-section")?.open) return;
     const tbody = document.getElementById("guides-tbody");
     tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:30px;">Ładowanie…</td></tr>';
     const [{ data, error }, assignments] = await Promise.all([
@@ -6347,193 +6353,116 @@ function normalizeGuideLocationSearch(value) {
     return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
 }
 
+let guideLocationsRequest = 0;
+function escapeGuideMarkup(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[ch]);
+}
+
 function filterGuideLocations() {
     const tbody = document.getElementById("guide-locations-tbody");
     if (!tbody) return;
     const query = normalizeGuideLocationSearch(document.getElementById("guide-location-search")?.value.trim());
-    const onlyUnassigned = document.getElementById("guide-location-unassigned")?.checked;
     const rows = Array.from(tbody.querySelectorAll("tr[data-guide-location]"));
     let visible = 0;
     rows.forEach(row => {
-        const matches = row.dataset.guideSearch.includes(query) && (!onlyUnassigned || row.dataset.guideAssigned === "false");
+        const matches = row.dataset.guideSearch.includes(query);
         row.hidden = !matches;
         if (matches) visible++;
     });
     const empty = document.getElementById("guide-location-empty");
     if (empty) {
         empty.hidden = visible > 0;
-        empty.querySelector("td").textContent = rows.length ? "Brak lokalizacji pasujących do filtrów." : "Brak aktywnych lokalizacji.";
+        empty.querySelector("td").textContent = rows.length ? "Brak lokalizacji pasujących do wyszukiwania." : "Brak lokalizacji w wybranym widoku.";
     }
     const count = document.getElementById("guide-location-count");
-    if (count) count.textContent = `${visible} z ${rows.length} lokalizacji`;
+    if (count && empty) count.textContent = `${visible} z ${rows.length} lokalizacji`;
 }
 
 async function loadGuideLocations() {
-
     const tbody = document.getElementById("guide-locations-tbody");
-
     if (!tbody) return;
+    const request = ++guideLocationsRequest;
+    const mode = document.getElementById("guide-location-mode").value;
     document.getElementById("guide-location-count").textContent = "";
+    tbody.innerHTML = '<tr><td colspan="5">Ładowanie...</td></tr>';
 
-    tbody.innerHTML = `
-        <tr>
-            <td colspan="5">Ładowanie...</td>
-        </tr>
-    `;
+    try {
+        let locationQuery = db.from("partner_locations")
+            .select("id,country,region,city,location_name,display_name,guide_id")
+            .eq("active", true);
+        if (mode === "unassigned") locationQuery = locationQuery.is("guide_id", null);
+        else if (mode === "assigned") locationQuery = locationQuery.not("guide_id", "is", null);
+        const { data: locations, error: locError } = await locationQuery.order("country").order("city").order("location_name");
+        if (request !== guideLocationsRequest) return;
+        if (locError) throw locError;
 
-    const { data: locations, error: locError } = await db
-        .from("partner_locations")
-        .select(`
-            id,
-            country,
-            city,
-            location_name,
-            guide_id
-        `)
-        .eq("active", true)
-        .order("country")
-        .order("city");
+        const rows = locations || [];
+        if (rows.length) {
+            await window.Ride24LocationNames.loadDictionary(db).catch(() => {});
+            if (request !== guideLocationsRequest) return;
+        }
 
-    if (locError) {
-        console.error(locError);
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="5">Błąd ładowania lokalizacji.</td>
-            </tr>
-        `;
-        return;
+        // Fetch the guide choices once, only when there are locations to display.
+        let guides = [];
+        if (rows.length) {
+            const result = await db.from("travel_guides").select("id,title").eq("active", true).order("title");
+            if (request !== guideLocationsRequest) return;
+            if (result.error) throw result.error;
+            guides = result.data || [];
+        }
+
+        const guideIds = new Set(guides.map(g => g.id));
+        const names = window.Ride24LocationNames;
+        // Build the full markup once; repeated innerHTML += reparses all previous rows.
+        tbody.innerHTML = rows.map(loc => {
+            const options = ['<option value="">— brak —</option>'];
+            if (loc.guide_id && !guideIds.has(loc.guide_id)) {
+                options.push(`<option value="${escapeGuideMarkup(loc.guide_id)}" selected>Dotychczasowy przewodnik (nieaktywny)</option>`);
+            }
+            guides.forEach(g => options.push(`<option value="${escapeGuideMarkup(g.id)}" ${loc.guide_id === g.id ? "selected" : ""}>${escapeGuideMarkup(g.title)}</option>`));
+            const country = names.localizedCountry(loc.country, "pl") || loc.country || "";
+            const city = names.localizedCity(loc.city, loc.country, "pl") || loc.city || "";
+            const label = names.displayName(loc, "pl") || loc.location_name || "";
+            const search = normalizeGuideLocationSearch([country, city, label, loc.country, loc.city, loc.region, loc.location_name].filter(Boolean).join(" "));
+            return `<tr data-guide-location="${escapeGuideMarkup(loc.id)}" data-guide-search="${escapeGuideMarkup(search)}">
+                <td>${escapeGuideMarkup(country)}</td>
+                <td>${escapeGuideMarkup(city)}</td>
+                <td title="${escapeGuideMarkup(loc.location_name || "")}">${escapeGuideMarkup(label)}</td>
+                <td><select id="guide-${escapeGuideMarkup(loc.id)}">${options.join("")}</select></td>
+                <td><button class="btn-primary" type="button" onclick="saveLocationGuide(this.closest('tr').dataset.guideLocation)">💾 Zapisz</button></td>
+            </tr>`;
+        }).join("") + '<tr id="guide-location-empty"><td colspan="5"></td></tr>';
+        filterGuideLocations();
+    } catch (error) {
+        if (request !== guideLocationsRequest) return;
+        console.error(error);
+        tbody.innerHTML = '<tr><td colspan="5">Błąd ładowania lokalizacji lub przewodników. Spróbuj ponownie wybrać widok.</td></tr>';
     }
-
-    // Match the displayed Polish pickup labels without changing stored identifiers.
-    await window.Ride24LocationNames.loadDictionary(db).catch(() => {});
-
-    const { data: guides, error: guideError } = await db
-        .from("travel_guides")
-        .select("id,title")
-        .eq("active", true)
-        .order("title");
-
-    if (guideError) {
-        console.error(guideError);
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="5">Błąd ładowania przewodników.</td>
-            </tr>
-        `;
-        return;
-    }
-
-    tbody.innerHTML = "";
-(locations || []).sort((a, b) => {
-
-    if (!a.guide_id && b.guide_id) return -1;
-
-    if (a.guide_id && !b.guide_id) return 1;
-
-    return 0;
-
-});
-    (locations || []).forEach(loc => {
-
-        let options = `<option value="">— brak —</option>`;
-
-        guides.forEach(g => {
-
-            options += `
-                <option value="${g.id}"
-                    ${loc.guide_id === g.id ? "selected" : ""}>
-                    ${escapeHtml(g.title)}
-                </option>
-            `;
-
-        });
-
-        tbody.innerHTML += `
-
-            <tr data-guide-location="${loc.id}" data-guide-assigned="${loc.guide_id ? "true" : "false"}">
-
-                <td>${escapeHtml(window.Ride24LocationNames.localizedCountry(loc.country, "pl") || loc.country || "")}</td>
-
-                <td>${escapeHtml(window.Ride24LocationNames.localizedCity(loc.city, loc.country, "pl") || loc.city || "")}</td>
-
-                <td>${escapeHtml(window.Ride24LocationNames.displayName(loc, "pl") || loc.location_name || "")}</td>
-
-                <td>
-
-    <select
-        id="guide-${loc.id}">
-
-        ${options}
-
-    </select>
-
-</td>
-
-<td>
-
-    <button
-        class="btn-primary"
-        onclick="saveLocationGuide('${loc.id}')">
-
-        💾 Zapisz
-
-    </button>
-
-</td>
-
-            </tr>
-
-        `;
-
-    });
-    const originalsById = new Map((locations || []).map(loc => [loc.id, loc]));
-    tbody.querySelectorAll("tr[data-guide-location]").forEach(row => {
-        const original = originalsById.get(row.dataset.guideLocation) || {};
-        row.cells[2].title = original.location_name || "";
-        row.dataset.guideSearch = normalizeGuideLocationSearch(
-            Array.from(row.cells).slice(0, 3).map(cell => cell.textContent).join(" ") +
-            " " + [original.country, original.city, original.location_name].filter(Boolean).join(" ")
-        );
-    });
-    const emptyRow = document.createElement("tr");
-    emptyRow.id = "guide-location-empty";
-    emptyRow.innerHTML = '<td colspan="5"></td>';
-    tbody.appendChild(emptyRow);
-    filterGuideLocations();
-
 }
 
-async function saveLocationGuide(locationId){
-
-    const guideId =
-        document
-            .getElementById(`guide-${locationId}`)
-            .value;
-console.log("Location:", locationId);
-console.log("Guide:", guideId);
-    const { error } = await db
-        .from("partner_locations")
-        .update({
-            guide_id: guideId || null
-        })
-        .eq("id", locationId);
-
-    if(error){
-
+async function saveLocationGuide(locationId) {
+    const select = document.getElementById(`guide-${locationId}`);
+    if (!select) return;
+    const guideId = select.value;
+    const button = select.closest("tr")?.querySelector("button");
+    if (button?.disabled) return;
+    if (button) button.disabled = true;
+    try {
+        const { error } = await db.from("partner_locations")
+            .update({ guide_id: guideId || null })
+            .eq("id", locationId);
+        if (error) throw error;
+        await loadGuideLocations();
+        if (document.getElementById("guide-list-section")?.open) await loadGuides();
+        alert(guideId ? "Przypisano przewodnik." : "Usunięto przypisanie przewodnika.");
+    } catch (error) {
         console.error(error);
-
         alert("Błąd zapisu.");
-
-        return;
-
+    } finally {
+        if (button) button.disabled = false;
     }
-
-    const row = document.getElementById(`guide-${locationId}`)?.closest("tr");
-    if (row) row.dataset.guideAssigned = guideId ? "true" : "false";
-    filterGuideLocations();
-    await loadGuides();
-    alert("Przypisano przewodnik.");
-
 }
 
 // --- GENERATOR UMOWY PARTNERSKIEJ ---
