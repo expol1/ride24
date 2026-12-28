@@ -3460,6 +3460,23 @@ body .world-explorer.world-explorer-mobile::before {
             }
         }
     </style>
+<style id="r24-network-premium">
+body .world-explorer.world-explorer-desktop,body .world-explorer.world-explorer-mobile{background:linear-gradient(135deg,#267cf4,#123e92 78%,#102b66)!important;border:1px solid #ffffff55!important;box-shadow:0 12px 25px #123e9230!important}
+body .world-explorer.world-explorer-desktop::before,body .world-explorer.world-explorer-mobile::before{display:none!important;background:none!important}
+body .world-explorer .world-explorer-card-head{isolation:isolate}
+body .world-explorer .world-explorer-map-art{display:block!important;position:absolute!important;inset:-10px -8px -8px auto!important;width:58%!important;height:auto!important;z-index:-1!important;pointer-events:none}
+body .world-explorer .r24-network-art{width:100%;height:100%;display:block}
+body .world-explorer .world-explorer-copy h3{color:#fff!important;text-shadow:none!important}
+body .world-explorer .world-explorer-summary{color:#c5fa47!important;text-shadow:none!important}
+body .world-explorer .world-explorer-globe{background:#ffffff20!important;box-shadow:none!important}
+body .world-explorer .world-map-btn{background:linear-gradient(110deg,#b6f522,#76cf00)!important;color:#102a6b!important}
+body .world-explorer .world-map-btn::after{display:inline-block;transition:transform .3s ease}
+@media(hover:hover){body .world-explorer .world-map-btn:hover::after{transform:translateX(6px)}}
+body .world-explorer .r24-network-pin{animation:r24NetworkPulse 3s ease-in-out 3}
+body .world-explorer .r24-network-pin:nth-of-type(even){animation-delay:.8s}
+@keyframes r24NetworkPulse{0%,100%{opacity:1}50%{opacity:.45}}
+@media(prefers-reduced-motion:reduce){body .world-explorer .r24-network-pin{animation:none}body .world-explorer .world-map-btn::after{transition:none}}
+</style>
 </head>
 <body>
     <div id="toast-container"></div>
@@ -3527,9 +3544,7 @@ body .world-explorer.world-explorer-mobile::before {
                     </div>
 
                     <div class="world-explorer-map-art" aria-hidden="true">
-                        <img class="world-explorer-map-image"
-                             src="assets/img/ride24-map-card.webp"
-                             alt="">
+                        <svg class="r24-network-art" viewBox="0 0 260 140" aria-hidden="true" focusable="false"><g fill="#78c9ff" opacity=".27"><path d="M5 24 30 12 57 16 76 29 66 40 49 43 40 58 26 49 19 36Z M53 61 74 66 86 82 75 110 64 129 55 108 60 88Z M109 25 127 14 146 22 150 35 135 45 118 42 110 33Z M115 48 141 44 156 62 146 93 133 111 120 91 112 69Z M147 23 173 10 205 16 240 30 253 49 232 58 217 49 205 67 190 75 175 52 155 43Z M207 92 233 83 251 102 241 115 215 112Z"/></g><path d="M42 35Q95 -5 130 33T210 45M130 33Q180 40 226 99M42 35Q60 60 70 89" fill="none" stroke="#b6f522" stroke-dasharray="3 5" opacity=".6"/><g class="r24-network-pin" transform="translate(42 32)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g><g class="r24-network-pin" transform="translate(130 30)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g><g class="r24-network-pin" transform="translate(210 42)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g><g class="r24-network-pin" transform="translate(145 65)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g></svg>
                     </div>
                 </div>
 
@@ -3601,9 +3616,7 @@ body .world-explorer.world-explorer-mobile::before {
                     </div>
 
                     <div class="world-explorer-map-art" aria-hidden="true">
-                        <img class="world-explorer-map-image"
-                             src="assets/img/ride24-map-card.webp"
-                             alt="">
+                        <svg class="r24-network-art" viewBox="0 0 260 140" aria-hidden="true" focusable="false"><g fill="#78c9ff" opacity=".27"><path d="M5 24 30 12 57 16 76 29 66 40 49 43 40 58 26 49 19 36Z M53 61 74 66 86 82 75 110 64 129 55 108 60 88Z M109 25 127 14 146 22 150 35 135 45 118 42 110 33Z M115 48 141 44 156 62 146 93 133 111 120 91 112 69Z M147 23 173 10 205 16 240 30 253 49 232 58 217 49 205 67 190 75 175 52 155 43Z M207 92 233 83 251 102 241 115 215 112Z"/></g><path d="M42 35Q95 -5 130 33T210 45M130 33Q180 40 226 99M42 35Q60 60 70 89" fill="none" stroke="#b6f522" stroke-dasharray="3 5" opacity=".6"/><g class="r24-network-pin" transform="translate(42 32)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g><g class="r24-network-pin" transform="translate(130 30)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g><g class="r24-network-pin" transform="translate(210 42)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g><g class="r24-network-pin" transform="translate(145 65)"><path d="M0 -7a7 7 0 0 0-7 7c0 5 7 13 7 13S7 5 7 0a7 7 0 0 0-7-7" fill="#b6f522"/><circle r="2.5" fill="#123e92"/></g></svg>
                     </div>
                 </div>
 
