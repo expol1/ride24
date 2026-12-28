@@ -3506,10 +3506,52 @@ body .world-explorer.world-explorer-mobile .world-explorer-summary {
         font-size: 16px !important;
     }
 }
+body .world-explorer .world-explorer-summary.has-world-stats {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 !important;
+    line-height: 1.1 !important;
+}
+body .world-explorer .world-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    min-width: 64px;
+}
+body .world-explorer .world-stat + .world-stat {
+    border-left: 1px solid rgba(16,42,107,.20);
+    padding-left: 16px;
+    margin-left: 16px;
+}
 body .world-explorer .world-explorer-summary .world-stat-number {
+    font-family: Manrope, Inter, sans-serif;
+    font-size: 28px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.045em;
+    font-variant-numeric: tabular-nums;
     color: #97D700 !important;
-    -webkit-text-stroke: .35px #588000;
-    text-shadow: 0 1px 2px rgba(255,255,255,.70);
+    -webkit-text-stroke: .4px #527500;
+    text-shadow: 0 1px 2px rgba(255,255,255,.7);
+}
+body .world-explorer .world-stat-label {
+    color: #102a6b !important;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 0;
+    white-space: nowrap;
+}
+@media (max-width: 768px) {
+    body .world-explorer.world-explorer-mobile .world-stat { min-width: 53px; }
+    body .world-explorer.world-explorer-mobile .world-stat + .world-stat { padding-left: 11px; margin-left: 11px; }
+    body .world-explorer.world-explorer-mobile .world-stat-number { font-size: 24px; }
+    body .world-explorer.world-explorer-mobile .world-stat-label { font-size: 12px; }
 }
 body .world-explorer .world-explorer-globe { color: #123e92; }
 @media (max-width: 768px) {
@@ -4411,15 +4453,26 @@ function setLang(lang) {
         } else if (el.tagName === 'OPTION') {
             el.textContent = translated;
         } else if (el.classList.contains('world-explorer-summary')) {
-            // Decorate numbers for display only, leaving translated statistics intact.
-            const parts = translated.split(/(\d+)/);
-            el.replaceChildren(...parts.map(part => {
-                if (!/^\d+$/.test(part)) return document.createTextNode(part);
-                const number = document.createElement('span');
-                number.className = 'world-stat-number';
-                number.textContent = part;
-                return number;
-            }));
+            // Present the existing translated summary as two compact metrics.
+            const stats = translated.match(/^(\d+)\s+([^•]+?)\s*•\s*(\d+)\s+(.+)$/);
+            el.classList.toggle('has-world-stats', !!stats);
+            if (!stats) {
+                el.textContent = translated;
+            } else {
+                const makeMetric = (value, label) => {
+                    const metric = document.createElement('span');
+                    metric.className = 'world-stat';
+                    const number = document.createElement('span');
+                    number.className = 'world-stat-number';
+                    number.textContent = value;
+                    const name = document.createElement('span');
+                    name.className = 'world-stat-label';
+                    name.textContent = label;
+                    metric.append(number, document.createTextNode(' '), name);
+                    return metric;
+                };
+                el.replaceChildren(makeMetric(stats[1], stats[2]), document.createTextNode(' '), makeMetric(stats[3], stats[4]));
+            }
         } else {
             el.innerHTML = translated;
         }
