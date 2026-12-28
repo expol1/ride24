@@ -3506,6 +3506,12 @@ body .world-explorer.world-explorer-mobile .world-explorer-summary {
         font-size: 16px !important;
     }
 }
+body .world-explorer .world-explorer-summary .world-stat-number {
+    color: #97D700 !important;
+    font-weight: 800 !important;
+    -webkit-text-stroke: .35px #507900;
+    text-shadow: 0 1px 1px rgba(37,76,0,.24);
+}
 body .world-explorer .world-explorer-globe { color: #123e92; }
 @media (max-width: 768px) {
     body .world-explorer.world-explorer-mobile {
@@ -6380,8 +6386,10 @@ data-en="🌍 Ride24 World Map">
         const statsText = getRide24StatsText();
 
         document.querySelectorAll(".world-explorer-summary").forEach(item => {
-            item.dataset.pl = statsText.summaryPl;
-            item.dataset.en = statsText.summaryEn;
+            item.dataset.pl = statsText.summaryPl.replace(/\d+/g, '<span class="world-stat-number">            item.dataset.pl = statsText.summaryPl;
+            item.dataset.en = statsText.summaryEn;</span>');
+            item.dataset.en = statsText.summaryEn.replace(/\d+/g, '<span class="world-stat-number">            item.dataset.pl = statsText.summaryPl;
+            item.dataset.en = statsText.summaryEn;</span>');
         });
 
         const counters = [
