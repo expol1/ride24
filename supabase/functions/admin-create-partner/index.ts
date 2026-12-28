@@ -211,7 +211,7 @@ function cleanSecret(value: unknown, maxLength = MAX_SECRET_LENGTH): string | nu
 }
 
 function cleanDiscount(value: unknown): number {
-  const number = Number(value ?? 15);
+  const number = Number(value ?? 0);
   if (!Number.isFinite(number) || number < 0 || number > 50) {
     throw new Error("Nieprawidłowy rabat partnera");
   }

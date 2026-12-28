@@ -3618,7 +3618,7 @@ const data = {
     currency,
     discount_percent: Number.isFinite(Number(document.getElementById("new-p-discount").value))
         ? Number(document.getElementById("new-p-discount").value)
-        : 15,
+        : 0,
 
     // Freeze the selected agreement mode on the server BEFORE sending the
     // temporary password. If its PDF upload fails, standard signing stays blocked.
@@ -3762,7 +3762,7 @@ const data = {
         document.getElementById("new-p-phone").value = "";
         document.getElementById("new-p-country").value = "";
         document.getElementById("new-p-region").value = "";
-        document.getElementById("new-p-discount").value = "15";
+        document.getElementById("new-p-discount").value = "0";
         document.getElementById("new-p-terms-pdf").value = "";
         document.getElementById("new-p-rules-pdf").value = "";
         document.getElementById("new-p-agreement-pdf").value = "";
@@ -6715,7 +6715,7 @@ hereinafter referred to as the “Partner”.
 
 <div class="form-group">
     <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px;">Rabat partnera (%)</label>
-    <input type="number" id="new-p-discount" value="15" min="0" max="50" step="1" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px;">
+    <input type="number" id="new-p-discount" value="0" min="0" max="50" step="1" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px;">
 </div>
 <div style="grid-column:span 2; margin-top:8px; border:1px solid #DBEAFE; background:#F8FAFC; border-radius:12px; padding:16px;">
   <h3 style="font-size:14px; margin:0 0 7px; color:#1E3A8A;">Dokumenty PDF (opcjonalnie)</h3>
