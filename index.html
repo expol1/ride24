@@ -3506,6 +3506,11 @@ body .world-explorer.world-explorer-mobile .world-explorer-summary {
         font-size: 16px !important;
     }
 }
+body .world-explorer .world-explorer-summary .world-stat-number {
+    color: #97D700 !important;
+    -webkit-text-stroke: .35px #588000;
+    text-shadow: 0 1px 2px rgba(255,255,255,.70);
+}
 body .world-explorer .world-explorer-globe { color: #123e92; }
 @media (max-width: 768px) {
     body .world-explorer.world-explorer-mobile {
@@ -4405,6 +4410,16 @@ function setLang(lang) {
             el.placeholder = translated;
         } else if (el.tagName === 'OPTION') {
             el.textContent = translated;
+        } else if (el.classList.contains('world-explorer-summary')) {
+            // Decorate numbers for display only, leaving translated statistics intact.
+            const parts = translated.split(/(\d+)/);
+            el.replaceChildren(...parts.map(part => {
+                if (!/^\d+$/.test(part)) return document.createTextNode(part);
+                const number = document.createElement('span');
+                number.className = 'world-stat-number';
+                number.textContent = part;
+                return number;
+            }));
         } else {
             el.innerHTML = translated;
         }
