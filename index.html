@@ -450,7 +450,8 @@
         /* --- HERO SECTION --- */
         .hero {
             position: relative;
-            padding: 40px 0 80px 0;
+            /* Reserve a separate decorative strip below the hero content. */
+            padding: 40px 0 144px 0;
             background: 
                 linear-gradient(
                     to bottom,
@@ -471,10 +472,13 @@
 
         .hero-car {
             position: absolute;
-            right: 20px;
-            bottom: 10px;
-            width: 420px;
-            z-index: 20;
+            right: max(4%, calc((100% - 1320px) / 2 + 52px));
+            bottom: 12px;
+            width: clamp(250px, 27vw, 350px);
+            height: 120px;
+            object-fit: contain;
+            object-position: right bottom;
+            z-index: 1;
             pointer-events: none;
         }
 
@@ -3682,7 +3686,7 @@ body .world-explorer.world-explorer-mobile::before {
          
      
     </div>
-    <img src="auto.png" class="hero-car" loading="lazy" decoding="async">
+    <img src="auto.png" class="hero-car" alt="" aria-hidden="true" loading="lazy" decoding="async">
 </section>
 
 <section class="how-it-works-section">
