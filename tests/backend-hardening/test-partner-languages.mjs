@@ -532,27 +532,43 @@ test('homepage world map counters use correct Polish grammatical forms and prese
     assert.equal(english.locationTooltip, '64 locations');
 });
 
-test('homepage map uses the existing image as both desktop and mobile card backgrounds', () => {
+test('homepage map uses the full-card artwork on desktop and mobile without blocking the map controls', () => {
     const home = read('index.html');
     const dom = new JSDOM(home);
-    const d = dom.window.document;
-    const css = d.getElementById('ride24-world-explorer-full-image')?.textContent || '';
-    assert.ok(css.includes('url("assets/img/ride24-map-card.webp")'));
-    assert.match(css, /body \.world-explorer\.world-explorer-desktop::before/);
-    assert.match(css, /content: "" !important;[\s\S]*?display: block !important;/);
-    assert.match(css, /width: 214px;/);
-    assert.match(css, /width: 155px;/);
-    assert.match(css, /filter: contrast\(1\.18\) saturate\(1\.12\) brightness\(1\.02\)/);
-    assert.match(css, /opacity: \.88;/);
-    assert.match(css, /\.world-explorer \.world-explorer-card-head\s*\{[\s\S]*?z-index: 1;/);
-    assert.ok(!css.includes('background-size: cover, cover'), 'Do not enlarge the thumbnail across the full card');
-    assert.ok(css.includes('.world-explorer-map-art { display: none !important; }'));
-    assert.ok(css.includes('.world-explorer.world-explorer-mobile'));
-    assert.equal(d.querySelectorAll('.world-explorer .world-explorer-map-image[src="assets/img/ride24-map-card.webp"]').length, 2);
-    assert.match(home, /Thailand:\s*\{\s*code:\s*"TH"/);
-    assert.match(home, /tajlandia:\s*"Thailand"/);
-    assert.match(home, /\.from\('partner_locations'\)[\s\S]*?\.eq\('active', true\)/);
-    dom.window.close();
+    try {
+        const d = dom.window.document;
+        const baseCss = d.getElementById('ride24-world-explorer-full-image')?.textContent || '';
+        const css = d.getElementById('r24-network-milky-glass')?.textContent || '';
+        // The current design paints the map on ::before, not on two hidden <img> elements.
+        const sharedMap = /body\s+\.world-explorer\.world-explorer-desktop::before,\s*body\s+\.world-explorer\.world-explorer-mobile::before\s*\{([^}]+)\}/.exec(css)?.[1] || '';
+        assert.match(baseCss, /content:\s*""\s*!important;\s*display:\s*block\s*!important;/);
+        assert.match(sharedMap, /inset:\s*0\s*!important/);
+        assert.match(sharedMap, /background:[^;]*url\("assets\/img\/tloiii\.webp"\)[^;]*\/\s*cover\s+no-repeat\s*!important/);
+        assert.match(sharedMap, /pointer-events:\s*none\s*;/);
+        assert.match(sharedMap, /z-index:\s*0\s*;/);
+        assert.ok(existsSync(new URL('../../assets/img/tloiii.webp', import.meta.url)), 'Map background asset must exist');
+        const mobileMap = /body\s+\.world-explorer\.world-explorer-mobile::before\s*\{([^}]+)\}/g;
+        const mobileRules = [...css.matchAll(mobileMap)].map(match => match[1]);
+        assert.ok(mobileRules.some(rule => /background-image:[^;]*url\("assets\/img\/tloiii\.webp"\)/.test(rule)), 'Mobile override must retain the map background');
+        assert.match(baseCss, /\.world-explorer \.world-explorer-card-head\s*\{[^}]*z-index:\s*1\s*;/);
+        assert.match(baseCss, /\.world-explorer \.world-map-btn\s*\{[^}]*z-index:\s*1\s*;/);
+        for (const variant of ['desktop', 'mobile']) {
+            const cards = d.querySelectorAll('.world-explorer.world-explorer-' + variant);
+            assert.equal(cards.length, 1, 'Keep one world explorer card for ' + variant);
+            const card = cards[0];
+            assert.ok(card.querySelector('h3[data-pl][data-en]'), 'Keep the localized map title');
+            assert.ok(card.querySelector('.world-explorer-summary[data-pl][data-en]'), 'Keep the localized counters');
+            const button = card.querySelector('button.world-map-btn[data-pl][data-en]');
+            assert.ok(button, 'Keep the map button');
+            assert.equal(button.getAttribute('onclick'), 'openWorldMap()');
+            assert.equal(card.querySelectorAll('.world-explorer-map-image').length, 0, 'Do not restore the retired thumbnail markup');
+        }
+        assert.match(home, /Thailand:\s*\{\s*code:\s*"TH"/);
+        assert.match(home, /tajlandia:\s*"Thailand"/);
+        assert.match(home, /\.from\('partner_locations'\)[\s\S]*?\.eq\('active', true\)/);
+    } finally {
+        dom.window.close();
+    }
 });
 
 test('vehicle location selector defaults to all and reveals specific locations only when unchecked', () => {
