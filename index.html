@@ -3506,31 +3506,36 @@ body .world-explorer.world-explorer-mobile .world-explorer-summary {
         font-size: 16px !important;
     }
 }
-body .world-explorer .world-explorer-summary.has-world-stats {
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    width: fit-content;
+body .world-explorer.world-explorer-desktop .world-explorer-copy .world-explorer-summary.has-world-stats,
+body .world-explorer.world-explorer-mobile .world-explorer-copy .world-explorer-summary.has-world-stats {
+    display: grid !important;
+    grid-template-columns: max-content max-content !important;
+    grid-auto-flow: column !important;
+    align-items: center !important;
+    justify-content: start !important;
+    column-gap: 13px !important;
+    row-gap: 0 !important;
+    width: fit-content !important;
     max-width: 100%;
     margin: 0 !important;
     line-height: 1.1 !important;
 }
 body .world-explorer .world-stat {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
     justify-content: center;
     gap: 2px;
-    min-width: 64px;
+    min-width: 48px;
 }
 body .world-explorer .world-stat + .world-stat {
     border-left: 1px solid rgba(16,42,107,.20);
-    padding-left: 16px;
-    margin-left: 16px;
+    padding-left: 13px;
+    margin-left: 0;
 }
 body .world-explorer .world-explorer-summary .world-stat-number {
     font-family: Manrope, Inter, sans-serif;
-    font-size: 28px;
+    font-size: 23px;
     font-weight: 800;
     line-height: 1;
     letter-spacing: -.045em;
@@ -3548,9 +3553,10 @@ body .world-explorer .world-stat-label {
     white-space: nowrap;
 }
 @media (max-width: 768px) {
-    body .world-explorer.world-explorer-mobile .world-stat { min-width: 53px; }
-    body .world-explorer.world-explorer-mobile .world-stat + .world-stat { padding-left: 11px; margin-left: 11px; }
-    body .world-explorer.world-explorer-mobile .world-stat-number { font-size: 24px; }
+    body .world-explorer.world-explorer-mobile .world-explorer-copy .world-explorer-summary.has-world-stats { column-gap: 10px !important; }
+    body .world-explorer.world-explorer-mobile .world-stat { min-width: 43px; }
+    body .world-explorer.world-explorer-mobile .world-stat + .world-stat { padding-left: 10px; margin-left: 0; }
+    body .world-explorer.world-explorer-mobile .world-stat-number { font-size: 21px; }
     body .world-explorer.world-explorer-mobile .world-stat-label { font-size: 12px; }
 }
 body .world-explorer .world-explorer-globe { color: #123e92; }
