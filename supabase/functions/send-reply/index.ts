@@ -1,5 +1,4 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import nodemailer from "npm:nodemailer@6.9.16";
 import {
   corsHeaders,
   enforceRateLimit,
@@ -27,7 +26,7 @@ const MAX_REQUEST_BYTES = 64_000;
 const MAX_EMAIL_LENGTH = 254;
 const MAX_MESSAGE_LENGTH = 8_000;
 const MAX_NAME_LENGTH = 150;
-const SMTP_TIMEOUT_MS = 15_000;
+const RESEND_TIMEOUT_MS = 15_000;
 const RATE_LIMIT_REQUESTS = 10;
 const RATE_LIMIT_WINDOW_SECONDS = 60;
 
@@ -198,14 +197,10 @@ function messageHtml(
 </html>`;
 }
 
-function smtpConfiguration() {
-  const user = cleanEmail(Deno.env.get("GMAIL_SMTP_USER"));
-  const password = Deno.env.get("GMAIL_SMTP_APP_PASSWORD")?.replaceAll(" ", "").trim();
-  if (!user || !password || !/^[a-zA-Z0-9]{16}$/.test(password)) {
-    throw new Error("EMAIL_CONFIGURATION_MISSING");
-  }
-
-  return { host: "smtp.gmail.com", port: 465, secure: true, user, password, fromName: "Ride24" };
+function resendConfiguration(): string {
+  const key = Deno.env.get("RESEND_API_KEY")?.trim();
+  if (!key) throw new Error("EMAIL_CONFIGURATION_MISSING");
+  return key;
 }
 
 async function loadContactMessage(
@@ -243,48 +238,41 @@ async function sendReplyEmail(
   contact: ContactMessageRow,
   message: string,
   messageIdToken: string,
-): Promise<string> {
-  const smtp = smtpConfiguration();
-  const transporter = nodemailer.createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.secure,
-    auth: {
-      user: smtp.user,
-      pass: smtp.password,
-    },
-    connectionTimeout: SMTP_TIMEOUT_MS,
-    greetingTimeout: SMTP_TIMEOUT_MS,
-    socketTimeout: SMTP_TIMEOUT_MS,
-    pool: false,
-    tls: {
-      minVersion: "TLSv1.2",
-      rejectUnauthorized: true,
-    },
-  });
-
+  apiKey: string,
+): Promise<{ id: string | null; status: number; rejected: boolean }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), RESEND_TIMEOUT_MS);
   try {
-    const result = await transporter.sendMail({
-      from: {
-        name: smtp.fromName,
-        address: smtp.user,
-      },
-      to: { name: "", address: contact.email },
-      replyTo: smtp.user,
-      subject: "Odpowiedź od Ride24",
-      text: message,
-      html: messageHtml(contact.name, message),
-      messageId: `<ride24-reply-${messageIdToken}@ride24.pl>`,
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
       headers: {
-        "X-Ride24-Contact-Message": contact.id,
-        "X-Auto-Response-Suppress": "All",
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": `ride24-contact-reply/${messageIdToken}`,
       },
+      body: JSON.stringify({
+        from: "Ride24.pl <kontakt@ride24.pl>",
+        to: [contact.email],
+        reply_to: "kontakt@ride24.pl",
+        subject: "Odpowiedź od Ride24",
+        text: message,
+        html: messageHtml(contact.name, message),
+        headers: {
+          "X-Ride24-Contact-Message": contact.id,
+          "X-Auto-Response-Suppress": "All",
+        },
+      }),
+      signal: controller.signal,
+      redirect: "error",
     });
-
-    return cleanSingleLine(result.messageId, 500)
-      || `<ride24-reply-${messageIdToken}@ride24.pl>`;
+    const data: unknown = await response.json().catch(() => null);
+    const id = isRecord(data) && typeof data.id === "string" && isUuid(data.id) ? data.id : null;
+    // Explicit, definitive rejections only. A timeout, 409 or 5xx may
+    // represent an accepted request. Never release its durable claim.
+    const rejected = [400, 401, 403, 404, 405, 413, 422, 429].includes(response.status);
+    return { id: response.ok ? id : null, status: response.status, rejected };
   } finally {
-    transporter.close();
+    clearTimeout(timeout);
   }
 }
 
@@ -388,44 +376,49 @@ serve(async (req) => {
     const key = await fingerprint(contact, message);
     const delivery = { contact_id: contact.id, fingerprint: key };
     const deliveries = admin.from("contact_reply_deliveries");
-    // Commit the claim before contacting SMTP. An interrupted DATA exchange
-    // may have been accepted, so its claim must survive a client retry.
-    smtpConfiguration();
+    // Commit the durable claim before contacting Resend.
+    // Ambiguous outcomes must not cause another send.
+    const apiKey = resendConfiguration();
     const { error: claimError } = await deliveries.insert(delivery);
     if (claimError?.code === "23505") {
       const { data, error } = await deliveries.select("state").match(delivery).maybeSingle();
       if (error) throw new Error("DELIVERY_LOOKUP_FAILED");
       if (data?.state === "sent") {
-        return jsonResponse(req, { success: true, already_sent: true });
+        const saved = await saveReplyBestEffort(admin, contact, message);
+        return jsonResponse(req, { success: true, already_sent: true, saved_in_database: saved });
       }
-      return jsonResponse(req, { error: "Wysyłka w toku lub bez potwierdzenia. Sprawdź stan poprzedniej próby." }, 409);
+      return jsonResponse(req, { error: "Wysyłka w toku lub bez potwierdzenia. Sprawdź poprzednią próbę w Resend." }, 409);
     }
     if (claimError) throw new Error("DELIVERY_CLAIM_FAILED");
 
-    let smtpMessageId: string;
+    // Keep manual replies from consuming too much of the shared Resend quota.
+    const { data: dailyAllowed, error: dailyError } = await admin.rpc("consume_rate_limit", {
+      p_scope: "send-reply-daily", p_key: "ride24-manual-replies",
+      p_limit: 10, p_window_seconds: 86400,
+    });
+    if (dailyError || dailyAllowed !== true) {
+      const { error: releaseError } = await deliveries.delete().match(delivery).eq("state", "pending");
+      if (releaseError) throw new Error("DELIVERY_RELEASE_FAILED");
+      if (dailyError) throw new Error("DELIVERY_RATE_LIMIT_FAILED");
+      return jsonResponse(req, { error: "Dzienny limit 10 ręcznych odpowiedzi został osiągnięty. Pozostałe limity są przeznaczone dla wiadomości automatycznych." }, 429);
+    }
+    let result: Awaited<ReturnType<typeof sendReplyEmail>>;
     try {
-      smtpMessageId = await sendReplyEmail(contact, message, key);
-    } catch (error) {
-      const failure = isRecord(error) ? error : {};
-      const code = String(failure.code || "UNKNOWN");
-      const command = String(failure.command || "UNKNOWN");
-      const status = Number(failure.responseCode) || 0;
-      const rejected = (status >= 400 && status < 600) || ["EAUTH", "EDNS", "EENVELOPE"].includes(code)
-        || (command === "CONN" && ["ECONNREFUSED", "ENOTFOUND", "EDNS"].includes(code))
-        || ["EHLO", "HELO", "STARTTLS", "MAIL FROM", "RCPT TO"].includes(command);
-      console.error("send-reply SMTP", {
-        id: contact.id,
-        code: /^[A-Z0-9_]{1,30}$/.test(code) ? code : "UNKNOWN",
-        command: /^[A-Z ]{1,16}$/.test(command) ? command : "UNKNOWN",
-        status,
-      });
-      if (rejected) {
+      result = await sendReplyEmail(contact, message, key, apiKey);
+    } catch {
+      console.error("send-reply Resend outcome unknown", contact.id);
+      return jsonResponse(req, { error: "Brak potwierdzenia z Resend. Przed ponowieniem sprawdź poprzednią wysyłkę." }, 502);
+    }
+    if (!result.id) {
+      console.error("send-reply Resend rejected or unknown", { status: result.status, rejected: result.rejected });
+      if (result.rejected) {
         const { error: releaseError } = await deliveries.delete().match(delivery).eq("state", "pending");
         if (releaseError) throw new Error("DELIVERY_RELEASE_FAILED");
       }
-      return jsonResponse(req, { error: rejected
-        ? "Serwer poczty odrzucił próbę wysyłki. Treść odpowiedzi została zachowana."
-        : "Brak potwierdzenia z serwera poczty. Przed ponowieniem sprawdź poprzednią wysyłkę." }, 502);
+      return jsonResponse(req, { error: result.rejected
+        ? "Resend odrzucił próbę wysyłki. Treść odpowiedzi została zachowana."
+        : "Brak potwierdzenia z Resend. Przed ponowieniem sprawdź poprzednią wysyłkę."
+      }, result.status === 429 ? 429 : 502);
     }
     const { error: sentError } = await deliveries.update({ state: "sent" }).match(delivery);
     if (sentError) console.error("send-reply delivery receipt save failed", contact.id);
@@ -435,7 +428,7 @@ serve(async (req) => {
       success: true,
       contact_message_id: contact.id,
       saved_in_database: saved,
-      message_id: smtpMessageId,
+      message_id: result.id,
     });
   } catch (error) {
     console.error(
@@ -454,7 +447,7 @@ serve(async (req) => {
     );
 
     if (error instanceof Error && error.message === "EMAIL_CONFIGURATION_MISSING") {
-      return jsonResponse(req, { error: "Skonfiguruj konto Gmail i hasło aplikacji dla odpowiedzi Ride24." }, 503);
+      return jsonResponse(req, { error: "Brak konfiguracji Resend dla odpowiedzi Ride24." }, 503);
     }
     const publicError = publicErrorMessage(error);
     return jsonResponse(
