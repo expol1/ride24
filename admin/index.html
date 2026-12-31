@@ -2193,6 +2193,7 @@
             const { data, error } = await db
                 .from("contact_messages")
                 .select("id, name, email, message, created_at, replied_at")
+                .is("replied_at", null)
                 .order("created_at", { ascending: false });
 
             if (error) {
@@ -2695,7 +2696,7 @@ async function loadRadarData(){
     ['stat-total',db.from('bookings').select('id',{count:'exact',head:true}).in('status',RADAR_ACTIVE_BOOKING_STATUSES)],
     ['stat-pending',db.from('bookings').select('id',{count:'exact',head:true}).eq('status','pending')],
     ['stat-paid',db.from('bookings').select('id',{count:'exact',head:true}).eq('status','paid')],
-    ['stat-messages',db.from('contact_messages').select('id',{count:'exact',head:true})]
+    ['stat-messages',db.from('contact_messages').select('id',{count:'exact',head:true}).is('replied_at',null)]
   ];
   await Promise.all(counts.map(async ([id,promise])=>{
     const el=document.getElementById(id);
@@ -4227,7 +4228,10 @@ async function sendReply() {
         }
         const notice = document.getElementById('reply-confirmation');
         notice.textContent = (data.already_sent ? 'Ta odpowiedź została już wysłana do ' : 'Wysłano odpowiedź do ') + email + '.';
-        if (data.saved_in_database === false) notice.textContent += ' Nie udało się zapisać odpowiedzi w historii.';
+        if (data.saved_in_database === false) {
+            errorBox.textContent = 'Wiadomość została przyjęta przez Resend, ale nie zapisano historii. Ponów tę samą odpowiedź, aby odtworzyć zapis bez ponownej wysyłki.';
+            return;
+        }
         notice.hidden = false;
     } catch (error) {
         errorBox.textContent = error.message;
@@ -4238,7 +4242,7 @@ async function sendReply() {
         field.readOnly = false;
     }
     closeReplyModal();
-    await loadMessages();
+    await Promise.all([loadMessages(), loadRadarData()]);
 }
 async function loadMarketingSettings() {
 
