@@ -48,7 +48,8 @@ async function run(){
   assert.ok(selected,"Compact available");
   const quote=await request(gcQuery("/quote",gcQuoteParams(search,compact.id,selected.model_id,[77,81])));
   assert.equal(Number(quote.total_price),471,"Supplier's documented example, using 10:00–10:00");
-  pass("EUR 471 quoted example (airport to Sidari, full protection and Wi-Fi)");
+  assert.equal(Number(quote.location_fee),30);
+  pass("EUR 471 quoted example (airport to Sidari, full protection and Wi-Fi), EUR 30 return fee");
   for(const [id,status] of [[15,"pending"],[16,"confirmed"],[17,"cancelled"],[18,"cancelled"]]){
     const r=await request("/reservations/"+id);
     assert.equal(Number(r.id),id);assert.equal(r.status,status);
@@ -58,6 +59,30 @@ async function run(){
   const vans=await list("/cars/available",{...summer,type_id:minivans.id});
   assert.ok(!vans.some(v=>Number(v.model_id)===79&&v.available_vehicles>0));
   assert.ok(vans.some(v=>v.available_vehicles>0));pass("Vito blocked; alternative van available");
+  const modelBy=(pattern)=>{
+    const found=models.filter(m=>pattern.test([m.make,m.model].join(" ")));
+    assert.equal(found.length,1,"Supplier fixture model is unique");return found[0];
+  };
+  const duster=modelBy(/dacia.*duster/i),jimny=modelBy(/suzuki.*jimny/i),zafira=modelBy(/opel.*zafira/i);
+  const cabrio=sameName(types,/cabrio/i),kavos=sameName(locations,/kavos.*hotel/i);
+  const availability=async (type,start,end,from=airport,to=airport)=>list("/cars/available",{
+    ...gcSearchParams({pickup_date:start,return_date:end,pickup_time:"10:00",return_time:"10:00",
+      pickup_location_id:String(from.id),dropoff_location_id:String(to.id)},age),
+    type_id:Number(type)
+  });
+  const stock=(rows,model)=>rows.find(r=>Number(r.model_id)===Number(model.id))?.available_vehicles??0;
+  assert.equal(stock(await availability(duster.type_id,"2027-07-10","2027-07-20"),duster),1);
+  pass("Duster reduced availability");
+  assert.equal(stock(await availability(jimny.type_id,"2027-01-10","2027-01-24"),jimny),0);
+  pass("Jimny maintenance unavailability");
+  assert.ok(!(await availability(cabrio.id,"2027-01-10","2027-01-17")).some(r=>r.available_vehicles>0));
+  assert.ok(!(await availability(cabrio.id,"2027-07-12","2027-07-14")).some(r=>r.available_vehicles>0));
+  assert.ok(!(await availability(minivans.id,"2027-02-01","2027-02-14")).some(r=>r.available_vehicles>0));
+  pass("Cabrio season and minimum duration; minivan February blackout");
+  assert.equal(stock(await availability(jimny.type_id,"2027-07-12","2027-07-19",kavos,airport),jimny),0);
+  assert.equal(stock(await availability(zafira.type_id,"2027-07-12","2027-07-19",sidari,airport),zafira),0);
+  assert.equal(stock(await availability(zafira.type_id,"2027-07-12","2027-07-19",airport,kavos),zafira),0);
+  pass("Hotel delivery location restrictions");
   const mode=await request("/options/o_availability_mode");
   assert.equal(mode.value,"model_based");
   const insurance=await list("/car-types/"+compact.id+"/insurances");
