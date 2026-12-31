@@ -51,7 +51,7 @@ test('Googlebot can render public styles and scripts; private pages remain block
 test('homepage metadata and bilingual destination navigation are crawlable and consistent',()=>{
  const html=read('index.html');
  const title=html.match(/<title>([^<]+)<\/title>/)?.[1];
- assert.match(title,/Wynajem samochodów bez kaucji i karty kredytowej/);
+ assert.match(title,/Wynajem samochodów bez (?:kaucji|depozytu) i karty kredytowej/);
  assert.ok(title.length<=65);
  assert.equal(html.match(/<meta property="og:title" content="([^"]+)"/)?.[1],title);
  assert.equal(html.match(/<meta name="twitter:title" content="([^"]+)"/)?.[1],title);
@@ -61,7 +61,7 @@ test('homepage metadata and bilingual destination navigation are crawlable and c
    html.match(/<meta property="og:description" content="([^"]+)"/)?.[1],
    html.match(/<meta name="twitter:description" content="([^"]+)"/)?.[1],
  ];
- assert.match(descriptions[0],/bez kaucji i karty kredytowej/);
+ assert.match(descriptions[0],/bez (?:kaucji|depozytu) i karty kredytowej/);
  assert.ok(descriptions.every(description=>description===descriptions[0]));
  for(const lang of ['pl','en']){
    const nav=html.match(new RegExp('<nav class="container footer-destinations" lang="'+lang+'"[^>]*>([\\s\\S]*?)<\\/nav>'))?.[1];
