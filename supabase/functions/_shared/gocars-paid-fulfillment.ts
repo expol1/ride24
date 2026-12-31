@@ -1,7 +1,7 @@
 // Provider callbacks for Ride24's durable shared Stripe-first workflow;
 // sandbox only until independent E2E and tenant certification are passed.
-import { gcSandboxCredentialAllowed, gcSandboxCheckoutEnabled } from "./gocars-environment.mjs";
-import { gocarsRequote,gocarsSandboxCreate,gocarsSandboxCancel } from "./gocars-adapter.ts";
+import { gcSandboxCredentialAllowed, gcSandboxCheckoutEnabled, gcLiveEntryEnabled, gcLiveBindingAllowed, gcCheckoutAllowed, gcPreparedEnvironment } from "./gocars-environment.mjs";
+import { gocarsRequote,gocarsCreate,gocarsCancel } from "./gocars-adapter.ts";
 import { makeGoCarsRead } from "./gocars-read.ts";
 import { gcReceipt,gcReservationRequest } from "./gocars-contract.mjs";
 import { providerPricingSnapshot } from "./provider-services.mjs";
@@ -11,9 +11,9 @@ const env=(k:string)=>Deno.env.get(k);
 const fail=(code:string):never=>{throw new DefiniteApiFailure("GOCARS_"+code);};
 const cents=(v:any)=>Number.isFinite(Number(v))&&v!=null?Math.round(Number(v)*100):NaN;
 const stable=(v:any):string=>JSON.stringify(v==null?null:Array.isArray(v)?v.map(x=>JSON.parse(stable(x))):typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(stable(v[k]))])):v);
-export function gocarsPaymentApproved(){return gcSandboxCheckoutEnabled(env);}
+export function gocarsPaymentApproved(){return gcSandboxCheckoutEnabled(env)||gcLiveEntryEnabled(env);}
 export async function revalidatePaidGoCars(c:any,b:any,q:any){
-  if(!gcSandboxCredentialAllowed(c,env)||!String(b.client_email||"").endsWith("@example.com"))fail("SANDBOX_ONLY");
+  if(!gcCheckoutAllowed(c,env,b.client_email))fail("NOT_APPROVED");
   if(b.cancelled_at||!["pending","awaiting_payment"].includes(b.status))fail("BOOKING_NOT_PAYABLE");
   const o=q?.raw_response?.ride24_options,old=q?.raw_response?.provider_quote_data,s=o?.snapshot,bind=o?.binding;
   if(!q||!s||!bind||!old||q.id!==b.api_quote_id||q.booking_id!==b.id||q.partner_id!==b.partner_id||q.car_class_id!==b.car_class_id
@@ -37,21 +37,24 @@ export async function revalidatePaidGoCars(c:any,b:any,q:any){
   if(stable(snap)!==stable(s)||stable(fresh.offer.provider_quote_data)!==stable(old))fail("PRICE_OR_TERMS_CHANGED");
   const name=String(b.main_driver_name||"").trim().split(/\s+/);
   if(name.length<2||!b.client_phone)fail("CUSTOMER_FIELDS_REQUIRED");
-  const p={provider:"gocars",environment:"sandbox",ride24_booking_id:b.id,offer:fresh.offer,
+  const p={provider:"gocars",environment:gcPreparedEnvironment(c,env),tenant_host:new URL(c.api_url).hostname,partner_id:c.partner_id,ride24_booking_id:b.id,offer:fresh.offer,
     customer:{first_name:name[0],last_name:name.slice(1).join(" "),email:b.client_email,phone:b.client_phone}};
   // Validate request before the workflow atomically claims dispatch.
   gcReservationRequest(p,c.gocars_config);
   return p;
 }
 function exact(c:any,p:any) {
-  if(!gcSandboxCredentialAllowed(c,env)||p?.provider!=="gocars"||p?.environment!=="sandbox")fail("SANDBOX_ONLY");
+  const sandbox=p?.environment==="sandbox"&&gcSandboxCredentialAllowed(c,env);
+  const live=p?.environment==="live"&&gcLiveBindingAllowed(c,env);
+  if((!sandbox&&!live)||p?.provider!=="gocars"||p?.tenant_host!==new URL(c.api_url).hostname||p?.partner_id!==c.partner_id)fail("ENVIRONMENT_MISMATCH");
 }
 function accepted(r:any){return ["rejected","cancelled"].includes(r.status)?{...r,status:"rejected",definitive_rejection:true}:r;}
 export async function createPaidGoCars(c:any,p:any) {
   exact(c,p);
+  if(!gcCheckoutAllowed(c,env,p.customer?.email))fail("SALES_CLOSED_BEFORE_POST");
   // An HTTP 409 can also be an idempotency request in progress; never refund or
   // re-POST merely because of a status code. Shared workflow marks uncertainty.
-  return accepted(await gocarsSandboxCreate(c,p));
+  return accepted(await gocarsCreate(c,p));
 }
 export async function readPaidGoCarsStatus(c:any,ref:string,p:any) {
   exact(c,p);
@@ -61,5 +64,5 @@ export async function cancelPaidGoCars(c:any,ref:string,p:any) {
   exact(c,p);
   const before=gcReceipt(await makeGoCarsRead(c).reservation(ref),ref,p);
   if(before.status==="cancelled"||before.status==="rejected")return {...before,status:"cancelled"};
-  return gocarsSandboxCancel(c,ref,{...p,created_reference:ref});
+  return gocarsCancel(c,ref,{...p,created_reference:ref});
 }

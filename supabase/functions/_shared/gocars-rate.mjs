@@ -21,3 +21,17 @@ export function gcRateCooldown(key,error,now=Date.now()) {
   const n=Number(msg.match(/RETRY_AFTER:(\d+)$/)?.[1]??60);
   slot.until=Math.max(slot.until,now+Math.max(1,n)*1000);
 }
+
+// Reuse the existing database consume_rate_limit RPC for cross-isolate quota.
+// Its fixed windows may not align with GoCars' windows. Allow at most half the
+// supplier maximum in each 60s window (50 general / 12 priced); any rolling
+// minute can overlap at most two such occupied windows, still <=120/30.
+export function gcPricingRoute(route) {
+  const path=route.split("?")[0];
+  return path==="/cars/available"||path==="/quote"||path==="/long-term/offers"||/^\/extras\/\d+\/quote$/.test(path);
+}
+export async function gcSharedRateBudget(consume,key,route) {
+  if(typeof consume!=="function")throw Error("GOCARS_SHARED_RATE_UNAVAILABLE");
+  if(await consume("gocars_general",key,50,60)!==true)throw Error("GOCARS_RATE_LIMIT_SHARED");
+  if(gcPricingRoute(route)&&await consume("gocars_pricing",key,12,60)!==true)throw Error("GOCARS_RATE_LIMIT_SHARED");
+}

@@ -1,9 +1,10 @@
 import { partnerApiRequest, type PartnerApiCredentials } from "./partner-api.ts";
-import { gcRateBudget, gcRateCooldown } from "./gocars-rate.mjs";
+import { gcRateBudget, gcRateCooldown, gcSharedRateBudget } from "./gocars-rate.mjs";
+import { gcLiveCredentialAllowed, gcLiveBindingAllowed } from "./gocars-environment.mjs";
 import { gcList, gcQuery, gcBookingStatus } from "./gocars-contract.mjs";
 
 // Fixed GoCars transport using the existing secure Ride24 HTTP client.
-// Mutations are restricted to isolated sandbox acceptance.
+// Live mutations require explicit independently certified tenant/release gates.
 export function makeGoCarsRead(credentials: PartnerApiCredentials) {
   const url = new URL(credentials.api_url);
   if (url.protocol !== "https:" || !url.hostname.endsWith(".gocars.gr") ||
@@ -13,16 +14,27 @@ export function makeGoCarsRead(credentials: PartnerApiCredentials) {
   }
   // Do not accept custom endpoint/header overrides for this fixed contract.
   const safeCredentials = {...credentials,extra_headers:{},endpoints:{}};
-  const budgetKey=credentials.partner_id+":"+url.hostname;
+  // Same actual API key gets the same budget, even in different Edge isolates.
+  // Never send the bearer token itself to storage/logs. Cryptographic digest is
+  // used only as the server-owned rate-key (not returned to clients).
+  const budgetKey=crypto.subtle.digest("SHA-256",new TextEncoder().encode(url.hostname+"|"+credentials.bearer_token))
+    .then(b=>Array.from(new Uint8Array(b),n=>n.toString(16).padStart(2,"0")).join(""));
   const call = async (path:string,method="GET",body?:unknown,headers?:Record<string,string>) => {
-    if(method!=="GET" && (url.hostname!=="sandbox.gocars.gr" ||
-       Deno.env.get("GOCARS_SANDBOX_WRITE_ALLOWED")!=="true" ||
-       Deno.env.get("RIDE24_DEPLOYMENT_ENVIRONMENT")!=="test" ||
-       (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr")))
-      throw Error("GOCARS_SANDBOX_WRITE_BLOCKED");
-    gcRateBudget(budgetKey,path);
+    if(method!=="GET") {
+      const env=(k:string)=>Deno.env.get(k);
+      const sandbox=url.hostname==="sandbox.gocars.gr" && env("GOCARS_SANDBOX_WRITE_ALLOWED")==="true"
+        && env("RIDE24_DEPLOYMENT_ENVIRONMENT")==="test" && !(env("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr");
+      // A paid, already-booked reservation may be cancelled after new sales
+      // close; the caller must reconcile the stored immutable quote/reference.
+      const live=method==="POST"?gcLiveCredentialAllowed(credentials,env)
+        :method==="PATCH"&&gcLiveBindingAllowed(credentials,env)&&env("GOCARS_LIVE_CANCELLATION_ALLOWED")==="true";
+      if(!sandbox&&!live)throw Error("GOCARS_WRITE_BLOCKED");
+    }
+    const key=await budgetKey;
+    gcRateBudget(key,path);
+    await gcSharedRateBudget(credentials.gocars_consume_rate,key,path);
     try {return await partnerApiRequest<unknown>(safeCredentials,path,{method,body,headers,retryAfterHint:true});}
-    catch(e){gcRateCooldown(budgetKey,e);throw e;}
+    catch(e){gcRateCooldown(key,e);throw e;}
   };
   const request = (path:string) => call(path);
   const referencePath = (reference:string) => {
@@ -33,6 +45,11 @@ export function makeGoCarsRead(credentials: PartnerApiCredentials) {
     locations: () => gcList(request,"/locations/front-active"),
     types: () => gcList(request,"/car-types"),
     models: () => gcList(request,"/models"),
+    modelDetails: async (id:number) => {
+      if(!Number.isSafeInteger(id)||id<1)throw Error("GOCARS_ID_INVALID");
+      try {return await request("/models/"+id+"/details");}
+      catch(e){if(e instanceof Error&&["PARTNER_API_ERROR:HTTP:404","PARTNER_API_ERROR:HTTP:405","PARTNER_API_ERROR:HTTP:403"].includes(e.message))return null;throw e;}
+    },
     ageGroups: () => gcList(request,"/age-groups"),
     insurances: () => gcList(request,"/insurances"),
     extras: () => gcList(request,"/extras"),

@@ -3,10 +3,11 @@ on:
   # Temporary: run the isolated KayFleet head branch even while #187 has
   # conflicts with newer main; no production deployment or secrets involved.
   push:
-    branches: [feat/kayfleet-normalized-integration-20261127]
+    branches: [feat/kayfleet-normalized-integration-20261127, integration/gocars-v2]
     paths:
       - 'supabase/functions/**'
       - 'tests/backend-hardening/**'
+      - 'tests/gocars-sandbox-live.mjs'
       - '.github/workflows/api-compatibility.yml'
   pull_request:
     paths:
@@ -17,6 +18,15 @@ on:
       - 'tests/sandbox/**'
       - '.github/workflows/api-compatibility.yml'
   workflow_dispatch:
+    inputs:
+      gocars_sandbox_read:
+        description: "GoCars: run read-only sandbox acceptance (requires secret)"
+        type: boolean
+        default: false
+      gocars_sandbox_write:
+        description: "GoCars: create and cancel ONE fictional sandbox booking"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -44,6 +54,7 @@ jobs:
           test-voucher-booking-items.mjs test-voucher-booked-extras.mjs test-partner-voucher-notices.mjs test-rentacarzone-place-display.mjs test-automatic-time-fees.mjs
           test-admin-caravel-refund-guard.mjs test-native-booking-contract.mjs test-payment-return.mjs
           test-results-location-fee-sort.mjs test-auto-contact-notice.mjs
+          ../../supabase/functions/_shared/gocars-contract.test.mjs ../../supabase/functions/_shared/gocars-normalization.test.mjs
 
   kayfleet-deno-check:
     name: Type-check KayFleet Edge integration (no secrets)
@@ -65,3 +76,41 @@ jobs:
             supabase/functions/_shared/kayfleet-paid-fulfillment.ts \
             supabase/functions/client-push/index.ts \
             supabase/functions/partner-push/index.ts
+
+
+
+  gocars-deno-check:
+    name: Type-check GoCars Edge integration (no secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Deno check supplier adapter and paid quote integration
+        run: |
+          deno check --config supabase/functions/caravel-audit-deno.json \
+            supabase/functions/_shared/gocars-adapter.ts \
+            supabase/functions/_shared/gocars-booking-options.ts \
+            supabase/functions/_shared/gocars-paid-fulfillment.ts
+
+  gocars-sandbox-acceptance:
+    name: GoCars real sandbox (manual; never production)
+    if: github.event_name == 'workflow_dispatch' && (inputs.gocars_sandbox_read || inputs.gocars_sandbox_write)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gocars-sandbox-acceptance
+      cancel-in-progress: false
+    timeout-minutes: 10
+    env:
+      GOCARS_SANDBOX_API_KEY: ${{ secrets.GOCARS_SANDBOX_API_KEY }}
+      GOCARS_SANDBOX_CUSTOMER_FIELDS: ${{ vars.GOCARS_SANDBOX_CUSTOMER_FIELDS }}
+      GOCARS_SANDBOX_WRITE: ${{ inputs.gocars_sandbox_write && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run sandbox acceptance
+        run: node tests/gocars-sandbox-live.mjs

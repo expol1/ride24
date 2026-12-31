@@ -1,6 +1,7 @@
 import { type ApiLocation, type ApiVehicleGroup, type PartnerApiCredentials } from "./partner-api.ts";
 import { makeGoCarsRead } from "./gocars-read.ts";
-import { gcSandboxCredentialAllowed } from "./gocars-environment.mjs";
+import { gcCatalogProposal, GC_CORFU_GEOGRAPHY } from "./gocars-normalization.mjs";
+import { gcSandboxCredentialAllowed, gcLiveCredentialAllowed, gcLiveBindingAllowed } from "./gocars-environment.mjs";
 import { gcPricingModel, gcCatalogFromQuotes } from "./gocars-pricing.mjs";
 import { gcCatalogGroup, gcLocation, gcGroupId, gcSearchParams, gcQuoteParams, gcPricedGroup, gcAgeGroup, gcInsuranceIds, gcSelectedExtras, gcReceipt, gcReservationRequest } from "./gocars-contract.mjs";
 
@@ -14,11 +15,9 @@ const config = (c:PartnerApiCredentials):Config => {
 };
 function at(list:any, key:string) { if(!Array.isArray(list)) throw new Error("GOCARS_MAPPING_REQUIRED"); return list.find(x=>x.external_id===key); }
 const modelId=(x:any)=>gcGroupId(x.type_id,x.id);
-const mappedGroup=(row:any,x:Config)=>gcCatalogGroup(row,at(x.models,modelId(row)));
+const mappedGroup=(row:any,x:Config,type:any=null,detail:any=null)=>gcCatalogGroup(row,at(x.models,modelId(row)),type,detail);
 export function gocarsLiveSalesAllowed(_c:PartnerApiCredentials):boolean {
-  // Deliberately disabled until sandbox booking, pricing, Stripe, rate-limit and
-  // tenant certification are actually verified. A configuration flag alone is insufficient.
-  return false;
+  return gcLiveCredentialAllowed(_c,(k:string)=>Deno.env.get(k));
 }
 export async function gocarsTestConnection(c:PartnerApiCredentials) {
   const api=makeGoCarsRead(c);
@@ -31,10 +30,30 @@ export async function gocarsLocations(c:PartnerApiCredentials):Promise<ApiLocati
   if(!result.length)throw Error("GOCARS_NO_REVIEWED_LOCATIONS");
   return result as ApiLocation[];
 }
+export async function gocarsDiscoverCatalog(c:PartnerApiCredentials) {
+  const x=c.gocars_config as Config|undefined;
+  const api=makeGoCarsRead(c);
+  const [locations,types,models]=await Promise.all([api.locations(),api.types(),api.models()]);
+  const host=new URL(c.api_url).hostname;
+  const geography=x?.geography??(host==="autorentcorfu.gocars.gr" || (host==="sandbox.gocars.gr"&&c.partner_id==="8e592b77-ea6b-4bcc-b068-32ebf759acce")?GC_CORFU_GEOGRAPHY:null);
+  // Only for configuration/sync; never one details request per search result.
+  const details:Record<string,unknown>={};
+  for(const m of models)details[String(m.id)]=await api.modelDetails(Number(m.id));
+  return gcCatalogProposal(locations,types,models,details,geography);
+}
 export async function gocarsGroups(c:PartnerApiCredentials):Promise<ApiVehicleGroup[]> {
   const x=config(c);
   const api=makeGoCarsRead(c);
-  const groups=(await api.models()).map((r:any)=>mappedGroup(r,x)).filter(Boolean);
+  const [models,types]=await Promise.all([api.models(),api.types()]);
+  const groups=[];
+  for(const r of models) {
+    if(!at(x.models,modelId(r))?.approved)continue;
+    const type=types.find((t:any)=>String(t.id)===String(r.type_id));
+    if(!type)throw Error("GOCARS_TYPE_MISSING");
+    const detail=await api.modelDetails(Number(r.id));
+    const group=mappedGroup(r,x,type,detail);
+    if(group)groups.push(group);
+  }
   if(!groups.length)throw Error("GOCARS_NO_REVIEWED_MODELS");
   return groups as ApiVehicleGroup[];
 }
@@ -50,7 +69,7 @@ export async function gocarsReadOffers(c:PartnerApiCredentials,input:Search,age?
   const ageId=gcAgeGroup(await api.ageGroups(),age??x.preview_driver_age,x);
   const search=gcSearchParams(input,ageId);
   const available=await api.available(search);
-  const models=await api.models();
+  const [models,types]=await Promise.all([api.models(),api.types()]);
   const result:ApiVehicleGroup[]=[];
   // GoCars documents quote prices by type. Only reuse a quote for the same
   // type, dates, locations, age and exact insurance selection.
@@ -59,7 +78,9 @@ export async function gocarsReadOffers(c:PartnerApiCredentials,input:Search,age?
   for(const a of available as any[]) {
     const key=gcGroupId(a.type_id,a.model_id), r=models.find((m:any)=>modelId(m)===key);
     if(!r||!Number.isSafeInteger(a.available_vehicles)||a.available_vehicles<1)continue;
-    const group=mappedGroup(r,x), reviewed=at(x.models,key);
+    const type=types.find((t:any)=>String(t.id)===String(a.type_id));
+    if(!type)continue;
+    const group=mappedGroup({...r,image_url:a.image_url||r.image_url},x,type), reviewed=at(x.models,key);
     if(!group||!reviewed)continue;
     const typeId=Number(a.type_id);
     if(!insurances.has(typeId))insurances.set(typeId,await api.typeInsurances(typeId));
@@ -80,13 +101,17 @@ export async function gocarsRequote(c:PartnerApiCredentials,input:Search,groupId
   const [typeId,modelId]=groupId.split(":").map(Number);
   const a=(await api.available({...search,type_id:typeId})).find((r:any)=>gcGroupId(r.type_id,r.model_id)===groupId);
   if(!a)throw Error("GOCARS_PROVIDER_UNAVAILABLE");
-  const row=(await api.models()).find((r:any)=>gcGroupId(r.type_id,r.id)===groupId);
-  if(!row)throw Error("GOCARS_GROUP_NOT_FOUND");
+  const [models,types]=await Promise.all([api.models(),api.types()]);
+  const row=models.find((r:any)=>gcGroupId(r.type_id,r.id)===groupId);
+  const type=types.find((r:any)=>Number(r.id)===typeId);
+  if(!row||!type)throw Error("GOCARS_GROUP_NOT_FOUND");
   const mandatory=gcInsuranceIds(await api.typeInsurances(typeId),reviewed,age);
   const catalog=await api.typeExtras(typeId);
   const extras=gcSelectedExtras(catalog,reviewed,selected,additionalDriver,mandatory);
-  const quote=await api.quote(gcQuoteParams(search,typeId,modelId,extras));
-  return {offer:gcPricedGroup(gcCatalogGroup(row,reviewed),a,quote,search,reviewed,extras),quote,catalog,reviewed,calculated:gcPricingModel(quote,reviewed)};
+  const quote:any=await api.quote(gcQuoteParams(search,typeId,modelId,extras));
+  const group=gcCatalogGroup({...row,image_url:a.image_url||row.image_url},reviewed,type);
+  if(!group)throw Error("GOCARS_GROUP_NOT_APPROVED");
+  return {offer:gcPricedGroup(group,a,quote,search,reviewed,extras),quote,catalog,reviewed,calculated:gcPricingModel(quote,reviewed)};
 }
 export async function gocarsQuotedCatalog(c:PartnerApiCredentials,quoteData:any,reviewed:any,catalog:any[],margin:number) {
   const api=makeGoCarsRead(c);
@@ -102,18 +127,17 @@ export async function gocarsStatus(c:PartnerApiCredentials,reference:string) {
   return await makeGoCarsRead(c).status(reference);
 }
 // Actual POST never goes through the generic pre-payment booking creation path.
-// Until production certification this is callable only by an explicitly enabled
-// isolated sandbox acceptance runner with fictional customer data.
-export async function gocarsSandboxCreate(c:PartnerApiCredentials,prepared:any) {
+// Live is gated by certification and an independently bound tenant; tests use
+// an explicitly enabled isolated sandbox with fictional customer data.
+export async function gocarsCreate(c:PartnerApiCredentials,prepared:any) {
   const api=makeGoCarsRead(c);
-  if(new URL(c.api_url).hostname!=="sandbox.gocars.gr" ||
-     Deno.env.get("GOCARS_SANDBOX_WRITE_ALLOWED")!=="true" ||
-     Deno.env.get("RIDE24_DEPLOYMENT_ENVIRONMENT")!=="test" ||
-     (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr"))
-    throw Error("GOCARS_SANDBOX_WRITE_BLOCKED");
+  const env=(k:string)=>Deno.env.get(k);
+  const sandbox=gcSandboxCredentialAllowed(c,env)&&prepared.environment==="sandbox";
+  const live=gcLiveCredentialAllowed(c,env)&&prepared.environment==="live";
+  if((!sandbox&&!live)||prepared.tenant_host!==new URL(c.api_url).hostname||prepared.partner_id!==c.partner_id)throw Error("GOCARS_WRITE_BLOCKED");
   if((await api.availabilityMode() as any)?.value!=="model_based")throw Error("GOCARS_MODEL_MODE_REQUIRED");
   const request=gcReservationRequest(prepared,config(c));
-  if(!String(prepared.customer?.email).endsWith("@example.com"))throw Error("GOCARS_TEST_CUSTOMER_REQUIRED");
+  if(sandbox&&!String(prepared.customer?.email).endsWith("@example.com"))throw Error("GOCARS_TEST_CUSTOMER_REQUIRED");
   const reply:any=await api.create(request);
   if(reply?.status!=="OK"||!reply.id)throw Error("GOCARS_CREATE_RECEIPT_UNKNOWN");
   const ref=String(reply.id);
@@ -121,12 +145,15 @@ export async function gocarsSandboxCreate(c:PartnerApiCredentials,prepared:any) 
   try {return gcReceipt(await api.reservation(ref),ref,prepared);}
   catch {return {reference:ref,booking_reference:ref,status:"pending",needs_manual_review:true};}
 }
-export async function gocarsSandboxCancel(c:PartnerApiCredentials,reference:string,prepared:any) {
-  // Never touch the supplier's pre-existing read-only fixture reservations.
-  if(new URL(c.api_url).hostname!=="sandbox.gocars.gr" || Deno.env.get("GOCARS_SANDBOX_WRITE_ALLOWED")!=="true" ||
-     Deno.env.get("RIDE24_DEPLOYMENT_ENVIRONMENT")!=="test" || (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr")
-     || ["1","15","16","17","18"].includes(reference) || String(prepared?.created_reference)!==reference)
-    throw Error("GOCARS_SANDBOX_WRITE_BLOCKED");
+export async function gocarsCancel(c:PartnerApiCredentials,reference:string,prepared:any) {
+  // Protect fixture reservations in SANDBOX only; same numeric IDs can be
+  // legitimate independent reservations in the LIVE tenant.
+  const env=(k:string)=>Deno.env.get(k);
+  const sandbox=gcSandboxCredentialAllowed(c,env)&&prepared.environment==="sandbox";
+  const live=gcLiveBindingAllowed(c,env)&&prepared.environment==="live"&&env("GOCARS_LIVE_CANCELLATION_ALLOWED")==="true";
+  if((!sandbox&&!live)||prepared.tenant_host!==new URL(c.api_url).hostname||prepared.partner_id!==c.partner_id
+     || (sandbox&&["1","15","16","17","18"].includes(reference)) || String(prepared?.created_reference)!==reference)
+    throw Error("GOCARS_CANCELLATION_BLOCKED");
   const api=makeGoCarsRead(c);
   gcReceipt(await api.reservation(reference),reference,prepared);
   await api.cancel(reference);

@@ -1,3 +1,5 @@
+import { canonicalApiLocation } from "./provider-normalization.mjs";
+import { gcModelDisplay } from "./gocars-normalization.mjs";
 // GoCars v2 contract helpers. No network calls, database writes or release switch.
 // The shared Ride24 adapter must inject the existing partnerApiRequest transport.
 // Values marked reviewed must be verified per tenant before publishing offers.
@@ -56,23 +58,26 @@ export function gcLocation(row, reviewed) {
   if (reviewed?.approved !== true || row.front_active !== "T" || row.status !== "T") return null;
   const external_id = String(id(row.id));
   if (String(reviewed.external_id) !== external_id) fail("LOCATION_MISMATCH");
-  if (!["airport","city","office","hotel","port","other"].includes(reviewed.type)) fail("LOCATION_TYPE_INVALID");
-  return { external_id, country: text(reviewed.country), region: text(reviewed.region),
-    city: text(reviewed.city), location_name: text(reviewed.location_name), type: reviewed.type,
-    iata_code: reviewed.iata_code ?? null, active: true };
+  if (row.location_id!=null&&String(row.location_id)!==external_id) fail("LOCATION_MISMATCH");
+  if (reviewed.supplier_name && String(row.location_name||"").trim()!==reviewed.supplier_name) fail("LOCATION_NAME_CHANGED");
+  let type=reviewed.type==="port"?"seaport":reviewed.type==="other"?"custom":reviewed.type;
+  if (!["airport","city","office","hotel","seaport","custom"].includes(type)) fail("LOCATION_TYPE_INVALID");
+  if(type==="airport"&&!/^[A-Z]{3}$/.test(String(reviewed.iata_code||"")))fail("AIRPORT_IATA_UNVERIFIED");
+  return canonicalApiLocation({ external_id, country: text(reviewed.country), region: text(reviewed.region),
+    city: text(reviewed.city), location_name: text(reviewed.location_name), type,
+    iata_code: reviewed.iata_code ?? null, active: true,
+    // Quote already covers pickup/return; no local duplicate fee.
+    extra_fee:false,extra_fee_amount:null,return_fee_amount:null,
+    ...(typeof reviewed.return_only==="boolean"?{return_only:reviewed.return_only}:{}) });
 }
-export function gcCatalogGroup(row, reviewed) {
+export function gcCatalogGroup(row, reviewed, type=null,detail=null) {
   if (reviewed?.approved !== true) return null;
   const external_id = gcGroupId(row.type_id, row.id);
   if (reviewed.external_id !== external_id || !/^[A-F]$/.test(reviewed.class_code)) fail("GROUP_MAPPING_INVALID");
-  // Do not infer insurance, mileage, deposit or card requirements from a vehicle label.
-  const label = [text(row.make),text(row.model)].join(" ");
-  let image = null;
-  try { const url = new URL(row.image_url); if (url.protocol === "https:" && !url.username && !url.password) image = url.href; } catch {}
-  return { external_id, class_code: reviewed.class_code, public_price: 0, currency: text(reviewed.currency),
-    example_model: label, model: label, image, active: true,
-    transmission: reviewed.transmission ?? null, fuel_type: reviewed.fuel_type ?? null,
-    seats: Number.isSafeInteger(reviewed.seats) && reviewed.seats>0 ? reviewed.seats : null, description: reviewed.description ?? null };
+  if(reviewed.category_name&&type&&String(type.name||"").trim()!==reviewed.category_name)fail("CATEGORY_CHANGED");
+  if(reviewed.model&&reviewed.model!==[text(row.make),text(row.model)].join(" "))fail("MODEL_CHANGED");
+  const display=gcModelDisplay(row,type,detail,reviewed);
+  return { external_id, ...display, public_price: 0, currency: text(reviewed.currency),active:true,driver_included:false };
 }
 export function gcQuoteParams(search, typeId, modelId, extras) {
   if (!Array.isArray(extras) || extras.length > 30) fail("EXTRAS_INVALID");
@@ -102,7 +107,7 @@ export function gcPricedGroup(group, available, quote, search, reviewed, extras)
   const fees = Object.fromEntries(["car_rental_fee","age_fee","location_fee","out_of_hours_fee","extra_price","insurance"].map(k=>[k,money(quote[k])]));
   // The documented total (not a locally reconstructed fee) is authoritative.
   return { ...group, public_price: total / days, price_is_total: true, public_price_total: total,
-    deposit_amount: 0, mileage_limit: 0, features: { fullInsurance: true, noCreditCard: true, noCardHold: true },
+    deposit_amount: 0, mileage_limit: 0, features: { ...group.features, fullInsurance: true, noCreditCard: true, noCardHold: true },
     provider_quote_data: { type_id: id(available.type_id), model_id: id(available.model_id), ...search,
       extras: extras.map(id), total_price: total, fees } };
 }

@@ -19,6 +19,9 @@ export type PartnerApiCredentials = {
   premtimi_environment?: "sandbox" | "live";
   rentacarzone_environment?: "test" | "live";
   gocars_config?: unknown;
+  gocars_account_active?: boolean;
+  gocars_api_enabled?: boolean;
+  gocars_consume_rate?: (scope:string,key:string,limit:number,seconds:number)=>Promise<boolean>;
 };
 
 export type ApiLocation = {
@@ -378,10 +381,17 @@ export async function loadPartnerCredentials(
 
   const safeUrl = assertSafeApiUrl(data.api_url);
   const { data: partner, error: partnerError } = await admin
-    .from("partners").select("api_provider,api_enabled,api_settings").eq("id", normalizedPartnerId).maybeSingle();
+    .from("partners").select("api_provider,api_enabled,api_settings,active,account_status,agreement_accepted,profile_completed").eq("id", normalizedPartnerId).maybeSingle();
   if (partnerError || !partner) throw new Error("API_NOT_CONFIGURED");
   if (partner.api_provider === "gocars") {
-    return {...data,api_url:safeUrl,gocars_config:partner.api_settings?.gocars} as PartnerApiCredentials;
+    return {...data,api_url:safeUrl,gocars_config:partner.api_settings?.gocars,
+      gocars_account_active:partner.active===true&&partner.account_status==="active"&&partner.agreement_accepted===true&&partner.profile_completed===true,
+      gocars_api_enabled:partner.api_enabled===true,
+      gocars_consume_rate:async(scope:string,key:string,limit:number,seconds:number)=>{
+        const {data:allowed,error}=await admin.rpc("consume_rate_limit",{p_scope:scope,p_key:key,p_limit:limit,p_window_seconds:seconds});
+        if(error)throw Error("GOCARS_SHARED_RATE_UNAVAILABLE");
+        return allowed===true;
+      }} as PartnerApiCredentials;
   }
   if (partner.api_provider === "kayfleet" && partner.api_enabled === true) {
     // All *live* Fast Rent traffic uses the Supabase Edge secret. The TEST key

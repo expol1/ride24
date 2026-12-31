@@ -4089,11 +4089,21 @@ window.testRenteonAggregatorDemo = async function(action = "check_demo") {
 };
 
 window.testApiConnection = async function() {
+    const preview=document.getElementById("gocars-catalog-preview");
+    if(preview){preview.hidden=true;preview.textContent="";}
     try {
         setApiStatus("Zapisywanie i testowanie po\u0142\u0105czenia...");
         await window.saveApiConfiguration(false);
         const result = await callApiPartnerAdmin({ action: "test", partner_id: window.currentApiPartnerId });
         setApiStatus(result.message || "Po\u0142\u0105czenie poprawne", true);
+        if(preview && result.gocars_catalog) {
+          const p=result.gocars_catalog;
+          preview.hidden=false;
+          preview.textContent="Proponowane mapowanie (wymaga weryfikacji; nie publikuje ofert)\n"
+            +(p.locations||[]).map(x=>x.location_name+" | "+x.type+" | "+x.external_id).join("\n")
+            +"\n\n"+(p.models||[]).map(x=>x.class_code+" | "+x.model+" | "+(x.transmission||"—")+" | "+(x.fuel_type||"—")+" | "+(x.seats??"—")+" os.").join("\n")
+            +"\n\nNiezmapowane lokalizacje: "+(p.unmapped_locations||[]).length+"; grupy: "+(p.unmapped_models||[]).length;
+        }
     } catch (error) {
         setApiStatus(error.message, false);
     }
@@ -4164,6 +4174,7 @@ window.revokeArventCertification = async function() {
 };
 
 window.closeApiPartnerModal = function () {
+    const preview=document.getElementById("gocars-catalog-preview");if(preview){preview.hidden=true;preview.textContent="";}
 
     document.getElementById("apiPartnerModal").style.display = "none";
 
@@ -6900,7 +6911,7 @@ hereinafter referred to as the “Partner”.
                         <option value="custom">Custom API</option>
                         <option value="caravel">Caravel Channel API</option>
                         <option value="arvent_kolaycar">Arvent (kolayCAR)</option>
-                        <option value="gocars">GoCars v2 (testy – sprzedaż zablokowana)</option>
+                        <option value="gocars">GoCars v2</option>
                     </select>
                 </div>
 
@@ -6990,6 +7001,7 @@ hereinafter referred to as the “Partner”.
         <div class="form-group"><label>Punkty regulaminu: wyłączenia / opłata</label><input id="caravel-clause-refs" placeholder="5.4 / 7.1"></div>
     </div>
 </div>
+<pre id="gocars-catalog-preview" hidden style="white-space:pre-wrap;overflow:auto;max-height:300px;padding:12px;border:1px solid #E2E8F0;border-radius:8px;font-size:12px"></pre>
 <div id="api-test-status" style="padding:12px; border-radius:8px; background:#F3F4F6; font-weight:700;">&#9679; Nie sprawdzono</div>
                     <div id="api-readiness" role="status" style="margin-top:14px;padding:14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;font-size:13px"></div>
                 </div>

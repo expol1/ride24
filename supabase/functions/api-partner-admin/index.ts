@@ -609,7 +609,10 @@ async function saveConfiguration(
     currency,
     api_settings: { ...(provider==="gocars" && partner.api_provider==="gocars" &&
       previousCredentials?.api_url===apiUrl && isRecord(partner.api_settings)
-      ? partner.api_settings : {}), configured: true, status: "configured" },
+      ? partner.api_settings : {}),
+      ...(provider==="gocars"&&previousCredentials?.api_url===apiUrl&&incomingBearer&&incomingBearer!==previousCredentials?.bearer_token&&isRecord(partner.api_settings?.gocars)
+        ? {gocars:{...partner.api_settings.gocars,live_read_verified:false},gocars_sync_manifest:null}:{}),
+      configured: true, status: "configured" },
   }).eq("id", partner.id);
 
   if (partnerError) {
@@ -666,7 +669,7 @@ async function updateFailureState(
 async function testConnection(
   admin: AdminClient,
   partner: PartnerRow,
-): Promise<void> {
+): Promise<unknown> {
   const partnerId = partner.id;
   try {
     const snapshot = await getCredentials(admin, partnerId);
@@ -674,7 +677,10 @@ async function testConnection(
     const snapshotVersion = snapshot?.updated_at;
     if (!snapshotVersion) throw new Error("Nieprawidłowy stan konfiguracji API");
 
-    await testProviderConnection(partner.api_provider, credentials);
+    const gocarsCatalog=partner.api_provider==="gocars"
+      ? await (await import("../_shared/gocars-adapter.ts")).gocarsDiscoverCatalog(credentials)
+      : null;
+    if(partner.api_provider!=="gocars")await testProviderConnection(partner.api_provider, credentials);
 
     const now = new Date().toISOString();
     const { data: updatedCredentials, error: credentialsError } = await admin
@@ -702,6 +708,7 @@ async function testConnection(
       api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
     }).eq("id", partnerId);
     if (partnerError) throw new Error("Nie udało się zapisać wyniku testu partnera");
+    return gocarsCatalog;
   } catch (error) {
     const message = statusMessageForError(error, "test");
     await updateFailureState(admin, partnerId, message, "test", true).catch(() => undefined);
@@ -791,8 +798,9 @@ async function syncPartner(
     if(partner.api_provider==="gocars" && new URL(credentials.api_url).hostname==="sandbox.gocars.gr"
       && (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr"))
       throw new Error("GoCars sandbox: synchronizacja tylko w środowisku testowym");
-    const gocarsSandboxActive=partner.api_provider==="gocars" && partner.api_enabled===true &&
-      (await import("../_shared/gocars-environment.mjs")).gcSandboxCredentialAllowed(credentials,(k:string)=>Deno.env.get(k));
+    const gcEnv=partner.api_provider==="gocars"?await import("../_shared/gocars-environment.mjs"):null;
+    const gocarsSandboxActive=gcEnv!==null && partner.api_enabled===true &&
+      (gcEnv.gcSandboxCredentialAllowed(credentials,(k:string)=>Deno.env.get(k))||gcEnv.gcLiveCredentialAllowed(credentials,(k:string)=>Deno.env.get(k)));
     const locations = await fetchProviderLocations(
       partner.api_provider,
       credentials,
@@ -833,7 +841,7 @@ async function syncPartner(
       location_name: location.location_name,
       display_name: location.display_name,
       ...(typeof location.return_only === "boolean" ? { return_only: location.return_only } : {}),
-      type: partner.api_provider==="gocars" && ["port","other"].includes(String(location.type)) ? "custom" : LOCATION_TYPES.has(String(location.type || "").toLowerCase())
+      type: partner.api_provider==="gocars" && location.type==="seaport" ? "seaport" : LOCATION_TYPES.has(String(location.type || "").toLowerCase())
         ? String(location.type).toLowerCase()
         : "city",
       extra_fee: location.extra_fee === true,
@@ -881,12 +889,12 @@ async function syncPartner(
     for (const row of locationRows) {
       const old: any = locationsById.get(row.external_id);
       if (old && old.is_api_managed !== true) throw new Error("API_LOCATION_OWNERSHIP_CONFLICT");
-      if (row.extra_fee_amount == null && old) row.extra_fee = old.extra_fee;
+      if (partner.api_provider!=="gocars" && row.extra_fee_amount == null && old) row.extra_fee = old.extra_fee;
     }
     for (const row of groupRows) {
       const old: any = groupsById.get(row.external_id);
       if (old && old.is_api_managed !== true) throw new Error("API_GROUP_OWNERSHIP_CONFLICT");
-      if (old?.features) row.features = { ...old.features, ...row.features };
+      if (partner.api_provider!=="gocars" && old?.features) row.features = { ...old.features, ...row.features };
     }
     // Synchronizacja jest wyłącznie add/update. Brakujące rekordy nie są
     // automatycznie usuwane ani wyłączane po chwilowej awarii zewnętrznego API.
@@ -896,16 +904,26 @@ async function syncPartner(
       locationRows.map(row => {
         const previous: any = locationsById.get(row.external_id);
         if (previous && previous.is_api_managed !== true) throw new Error("API_LOCATION_OWNERSHIP_CONFLICT");
-        return preserveKnownFields(row, previous, ["city", "region", "extra_fee_amount", "return_fee_amount"]);
+        return preserveKnownFields(row, previous, partner.api_provider==="gocars"?["city","region"]:["city", "region", "extra_fee_amount", "return_fee_amount"]);
       }),
       "partner_id,external_id",
     );
     const carClassIds = await upsertCarClassBatches(admin, groupRows.map(row => {
       const previous: any = groupsById.get(row.external_id);
       if (previous && previous.is_api_managed !== true) throw new Error("API_GROUP_OWNERSHIP_CONFLICT");
-      return preserveKnownFields(row, previous, ["class_code", "model", "example_model", "description", "image", "transmission", "fuel_type", "seats", "bags", "deposit_amount", "mileage_limit"]);
+      return partner.api_provider==="gocars"?row:preserveKnownFields(row, previous, ["class_code", "model", "example_model", "description", "image", "transmission", "fuel_type", "seats", "bags", "deposit_amount", "mileage_limit"]);
     }));
 
+    if(partner.api_provider==="gocars") {
+      const currentLocations=new Set(locationRows.map(r=>r.external_id)),currentGroups=new Set(groupRows.map(r=>r.external_id));
+      for(const [table,rows,current] of [["partner_locations",oldLocations.data||[],currentLocations],["car_classes",oldGroups.data||[],currentGroups]] as const) {
+        const stale=(rows as any[]).filter(r=>r.is_api_managed===true&&!current.has(r.external_id)).map(r=>r.id);
+        for(let i=0;i<stale.length;i+=100){
+          const {error}=await admin.from(table).update({active:false}).eq("partner_id",partner.id).eq("is_api_managed",true).in("id",stale.slice(i,i+100));
+          if(error)throw Error("GOCARS_STALE_CATALOGUE_SYNC_FAILED");
+        }
+      }
+    }
     let seasonalCount = 0;
     for (const group of groups) {
       const carClassId = carClassIds.get(group.external_id);
@@ -958,6 +976,7 @@ async function syncPartner(
       api_last_sync_at: now,
       api_last_error: null,
       api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
+        ...(partner.api_provider==="gocars"?{gocars_sync_manifest:{host:new URL(credentials.api_url).hostname,at:now,locations:locationRows.map(r=>r.external_id),groups:groupRows.map(r=>r.external_id)}}:{}),
         // Syncing available groups does not invalidate a successful
         // independently audited Arvent booking/cancellation certification.
         ...(partner.api_provider === "arvent_kolaycar" &&
@@ -992,9 +1011,16 @@ function ensureCommerciallyActive(partner: PartnerRow): void {
 
 async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise<void> {
   if(partner.api_provider==="gocars") {
-    const {gcSandboxCredentialAllowed}=await import("../_shared/gocars-environment.mjs");
-    if(!gcSandboxCredentialAllowed(await loadPartnerCredentials(admin,partner.id),(k:string)=>Deno.env.get(k)))
+    const {gcSandboxCredentialAllowed,gcLiveActivationAllowed}=await import("../_shared/gocars-environment.mjs");
+    const c=await loadPartnerCredentials(admin,partner.id);
+    const env=(k:string)=>Deno.env.get(k);
+    if(!gcSandboxCredentialAllowed(c,env)&&!gcLiveActivationAllowed(c,env))
       throw new Error("GoCars: aktywacja LIVE zablokowana do certyfikacji E2E i zatwierdzenia warunków LIVE");
+    const m=partner.api_settings?.gocars_sync_manifest;
+    const stored=await getCredentials(admin,partner.id);
+    if(!isRecord(m)||m.host!==new URL(c.api_url).hostname||typeof m.at!=="string"||Date.parse(m.at)!==Date.parse(String(stored?.last_sync_at||""))||
+      !Array.isArray(m.locations)||!m.locations.length||!Array.isArray(m.groups)||!m.groups.length)
+      throw Error("GoCars: wymagana aktualna synchronizacja katalogu");
   }
   if (partner.id === PREMTIMI_PARTNER_ID) {
     const { premtimiEnvironment, premtimiAirportRoutesEnabled } = await import("../_shared/premtimi-environment.mjs");
@@ -1095,10 +1121,15 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
   if (partner.api_provider === "kayfleet" || partner.api_provider === "gocars") {
     // Staged points/groups were intentionally inactive until the release.
     // Publish only after the same production gate has approved the partner.
-    const l=await admin.from("partner_locations").update({active:true})
+    let lQuery=admin.from("partner_locations").update({active:true})
       .eq("partner_id",partner.id).eq("is_api_managed",true);
-    const c=await admin.from("car_classes").update({active:true})
+    let cQuery=admin.from("car_classes").update({active:true})
       .eq("partner_id",partner.id).eq("is_api_managed",true);
+    if(partner.api_provider==="gocars"){
+      const m=partner.api_settings?.gocars_sync_manifest as {locations:string[],groups:string[]};
+      lQuery=lQuery.in("external_id",m.locations);cQuery=cQuery.in("external_id",m.groups);
+    }
+    const l=await lQuery,c=await cQuery;
     if(l.error || c.error){
       await Promise.allSettled([
         admin.from("partners").update({api_enabled:false,api_status:"disabled"})
@@ -1190,8 +1221,9 @@ serve(async (req) => {
       && partner.active!==true && partner.api_enabled!==true;
     if (action === "test") {
       if(!gocarsDraft)ensureCommerciallyActive(partner);
-      await testConnection(admin, partner);
+      const gocarsCatalog=await testConnection(admin, partner);
       return jsonResponse(req, {
+        ...(partner.api_provider==="gocars"?{gocars_catalog:gocarsCatalog}:{}),
         success: true,
         message: "Połączenie techniczne poprawne. Pełna wycena i dodatki wymagają testu integracji.",
         readiness: await inspectApiReadiness(admin, partner, await getCredentials(admin, partner.id)),

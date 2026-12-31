@@ -1002,9 +1002,8 @@ serve(async (req) => {
     const isGoCarsBooking=car.partner.api_provider==="gocars";
     if(isGoCarsBooking) {
       const {loadPartnerCredentials}=await import("../_shared/partner-api.ts");
-      const {gcSandboxCredentialAllowed}=await import("../_shared/gocars-environment.mjs");
-      if(!gcSandboxCredentialAllowed(await loadPartnerCredentials(admin,car.partner_id),(k:string)=>Deno.env.get(k))
-        ||!String(user.email||"").endsWith("@example.com")||body.pricing_version!==2)throw quoteChanged();
+      const {gcCheckoutAllowed}=await import("../_shared/gocars-environment.mjs");
+      if(!gcCheckoutAllowed(await loadPartnerCredentials(admin,car.partner_id),(k:string)=>Deno.env.get(k),user.email)||body.pricing_version!==2)throw quoteChanged();
     }
     // A physical, named bank debit card is mandatory for AVIA Ride24 rentals
     // even when paying cash. Never collect/store actual card data here.

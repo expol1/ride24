@@ -6,13 +6,12 @@ import { customerPricing } from "./booking-items.mjs";
 import { providerPricingSnapshot } from "./provider-services.mjs";
 import { exchangeRate } from "./booking-exchange-rate.ts";
 import { loadPartnerCredentials } from "./partner-api.ts";
-import { gcSandboxCredentialAllowed } from "./gocars-environment.mjs";
+import { gcCheckoutAllowed } from "./gocars-environment.mjs";
 import { gocarsRequote,gocarsQuotedCatalog } from "./gocars-adapter.ts";
 
 export async function makeGoCarsBookingOptions(admin:any,user:any,car:any,body:any,ages:number[]) {
   const c=await loadPartnerCredentials(admin,car.partner_id);
-  if(!gcSandboxCredentialAllowed(c,(k:string)=>Deno.env.get(k))
-     ||!String(user.email||"").endsWith("@example.com"))throw new BookingOptionsError("GOCARS_NOT_CERTIFIED",
+  if(!gcCheckoutAllowed(c,(k:string)=>Deno.env.get(k),user.email))throw new BookingOptionsError("GOCARS_NOT_CERTIFIED",
        "Oferty GoCars nie są jeszcze dostępne.","GoCars offers are not yet available.",409);
   if(!Array.isArray(ages)||ages.length!==(body.additional_driver_id?2:1)||ages.some(a=>!Number.isInteger(a)||a<25||a>78))throw quoteChanged();
   const {data:q,error}=await admin.from("api_quotes").select("*").eq("id",body.api_quote_id)
@@ -26,7 +25,7 @@ export async function makeGoCarsBookingOptions(admin:any,user:any,car:any,body:a
     pickup_date:q.start_date,return_date:q.end_date,pickup_time:body.pickup_time,return_time:body.return_time,currency:"EUR"};
   const selections=body.extras??[];
   const result=await gocarsRequote(c,context,q.external_group_id,ages[0],selections,Boolean(body.additional_driver_id));
-  const pricing=result.offer.provider_quote_data;
+  const pricing:any=result.offer.provider_quote_data;
   // No silent date/location/model or underlying rental/insurance change.
   // Age and optional additions are explicitly repriced in the existing modal.
   for(const key of ["from","to","pickup_id","return_id","type_id","model_id"])if(old[key]!==pricing[key])throw quoteChanged();
