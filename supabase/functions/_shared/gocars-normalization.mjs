@@ -77,6 +77,7 @@ export function gcLocationSuggestion(row,profile){
 }
 export function gcCatalogProposal(locations,types,models,details,profile){
   const typeMap=new Map(types.map(t=>[String(t.id),t]));
+  /** @type {{locations: any[], models: any[], unmapped_locations: any[], unmapped_models: any[]}} */
   const output={locations:[],models:[],unmapped_locations:[],unmapped_models:[]};
   const seen=new Set();
   for(const l of locations){
