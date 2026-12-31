@@ -158,6 +158,7 @@ function normalizeContactMessage(value: unknown): ContactMessageRow | null {
 function messageHtml(
   recipientName: string | null,
   message: string,
+  templateVersion: number,
 ): string {
   const greeting = recipientName
     ? `Dzień dobry ${escapeHtml(recipientName)},`
@@ -181,7 +182,7 @@ function messageHtml(
   <div style="width:100%;padding:40px 0;background:#F8FAFC">
     <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #E2E8F0;border-top:8px solid #73D700">
       <div style="padding:30px;text-align:center;background:#1E3A8A">
-        <img src="https://ride24.pl/assets/bez.png" width="160" alt="Ride24">
+        ${templateVersion === 2 ? '<img src="cid:ride24-logo" width="160" alt="Ride24" style="color:#ffffff;font-weight:bold;max-width:160px;height:auto;">' : '<img src="https://ride24.pl/assets/bez.png" width="160" alt="Ride24">'}
       </div>
       <div style="padding:38px 34px">
         <p style="font-size:16px;line-height:1.65;color:#334155;margin:0 0 20px">${greeting}</p>
@@ -239,6 +240,7 @@ async function sendReplyEmail(
   message: string,
   messageIdToken: string,
   apiKey: string,
+  templateVersion: number,
 ): Promise<{ id: string | null; status: number; rejected: boolean; accepted: boolean }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), RESEND_TIMEOUT_MS);
@@ -256,7 +258,12 @@ async function sendReplyEmail(
         reply_to: "kontakt@ride24.pl",
         subject: "Odpowiedź od Ride24",
         text: message,
-        html: messageHtml(contact.name, message),
+        html: messageHtml(contact.name, message, templateVersion),
+        ...(templateVersion === 2 ? { attachments: [{
+          path: "https://zwyerdeuvyzgkgwglowr.supabase.co/storage/v1/object/public/assets/bez.png",
+          filename: "ride24-logo.png",
+          content_id: "ride24-logo",
+        }] } : {}),
         headers: {
           "X-Ride24-Contact-Message": contact.id,
           "X-Auto-Response-Suppress": "All",
@@ -381,9 +388,10 @@ serve(async (req) => {
     // Ambiguous outcomes must not cause another send.
     const apiKey = resendConfiguration();
     let recovering = false;
-    const { error: claimError } = await deliveries.insert(delivery);
+    let templateVersion = 2;
+    const { error: claimError } = await deliveries.insert({ ...delivery, template_version: templateVersion });
     if (claimError?.code === "23505") {
-      const { data, error } = await deliveries.select("state, created_at").match(delivery).maybeSingle();
+      const { data, error } = await deliveries.select("state, created_at, template_version").match(delivery).maybeSingle();
       if (error) throw new Error("DELIVERY_LOOKUP_FAILED");
       if (data?.state === "sent") {
         const saved = await saveReplyBestEffort(admin, contact, message);
@@ -396,6 +404,7 @@ serve(async (req) => {
       if (data?.state !== "pending" || !Number.isFinite(created) || created < Date.parse("2026-12-31T12:07:17.254Z") || age < 0 || age >= 23 * 60 * 60 * 1000) {
         return jsonResponse(req, { error: "Wysyłka bez potwierdzenia. Sprawdź poprzednią próbę w Resend przed ponowieniem." }, 409);
       }
+      templateVersion = data.template_version === 2 ? 2 : 1;
       recovering = true;
     } else if (claimError) throw new Error("DELIVERY_CLAIM_FAILED");
 
@@ -414,7 +423,7 @@ serve(async (req) => {
     }
     let result: Awaited<ReturnType<typeof sendReplyEmail>>;
     try {
-      result = await sendReplyEmail(contact, message, key, apiKey);
+      result = await sendReplyEmail(contact, message, key, apiKey, templateVersion);
     } catch {
       console.error("send-reply Resend outcome unknown", contact.id);
       return jsonResponse(req, { error: "Brak potwierdzenia z Resend. Przed ponowieniem sprawdź poprzednią wysyłkę." }, 502);
