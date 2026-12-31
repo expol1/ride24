@@ -54,6 +54,11 @@ function fixture(change=()=>{},flags={}){
  const require=n=>n.includes('provider-services')?services:n.includes('api-payment-flow')?flow
   :n.includes('arvent-driver-eligibility')?license
   :n.includes('caravel-paid-fulfillment')?{caravelPaidFulfillmentApproved:()=>false}
+  :n.includes('gocars-paid-fulfillment')?{gocarsPaymentApproved:()=>false,
+    revalidatePaidGoCars:()=>{throw Error('GoCars path must not run for Arvent');},
+    createPaidGoCars:()=>{throw Error('GoCars path must not run for Arvent');},
+    cancelPaidGoCars:()=>{throw Error('GoCars path must not run for Arvent');},
+    readPaidGoCarsStatus:()=>{throw Error('GoCars path must not run for Arvent');}}
   :n.includes('kayfleet-paid-fulfillment')?{kayfleetPaymentApproved:()=>false}
   :n.includes('arvent-kolaycar-contract')?arventContract:n.includes('arvent-kolaycar')?arvent:n.includes('renteon-aggregator')?renteon
   :(()=>{throw Error('Unexpected import: '+n)})();
@@ -261,3 +266,4 @@ test('Arvent certification marker persists across later successful API catalog s
  assert.match(sync,/partner\.api_settings\.arvent_certified === true/);
  assert.match(sync,/\{ arvent_certified: true \}/);
 });
+

@@ -112,6 +112,7 @@ function setup() {
       if(specifier.startsWith('npm:stripe'))return {default:class Stripe {}};
       if(specifier.includes('provider-normalization'))return normalization;
       if(specifier.includes('api-booking-options.ts'))return {makeApiBookingOptions:()=>{throw Error('Unexpected provider options call');}};
+      if(specifier.includes('gocars-booking-options.ts'))return {makeGoCarsBookingOptions:()=>{throw Error('GoCars must not run for other partners');}};
       if(specifier.includes('kayfleet-booking-options.ts'))return {makeKayfleetBookingOptions:()=>{throw Error('KayFleet must not run for other partners');}};
       if(specifier.includes('api-readiness'))return readiness;
       if(specifier.includes('arvent-extras-pricing.mjs'))return arventPricing;
@@ -336,3 +337,4 @@ test('accepted provider extras snapshot survives booking creation without losing
  assert.equal(s.saved[0].partner_net_price_snapshot,335);assert.equal(s.saved[0].online_payment_pln,129.65);
  assert.equal(s.tables.api_quotes[0].booking_id,booking);
 });
+

@@ -32,7 +32,6 @@ const RENTACARZONE_PARTNER_ID = "7fe075ea-60b1-44af-8f83-a18cd269e445";
 // failure, activation and deactivation keep them and only update the status.
 const keepsApiSettings = (partnerId: string) =>
   partnerId === PREMTIMI_PARTNER_ID || partnerId === RENTACARZONE_PARTNER_ID;
-const preserveProviderSettings = (partner:PartnerRow) => keepsApiSettings(partner.id) || partner.api_provider === "gocars";
 
 type AdminClient = Awaited<ReturnType<typeof requireAdmin>>["admin"];
 type Action = "get" | "save" | "test" | "sync" | "activate" | "deactivate";
@@ -705,7 +704,7 @@ async function testConnection(
       api_status: "tested",
       api_last_test_at: now,
       api_last_error: null,
-      api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
+      api_settings: { ...((keepsApiSettings(partner.id) || partner.api_provider === "gocars") && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
     }).eq("id", partnerId);
     if (partnerError) throw new Error("Nie udało się zapisać wyniku testu partnera");
     return gocarsCatalog;
@@ -975,7 +974,7 @@ async function syncPartner(
       api_status: nextStatus,
       api_last_sync_at: now,
       api_last_error: null,
-      api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
+      api_settings: { ...((keepsApiSettings(partner.id) || partner.api_provider === "gocars") && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
         ...(partner.api_provider==="gocars"?{gocars_sync_manifest:{host:new URL(credentials.api_url).hostname,at:now,locations:locationRows.map(r=>r.external_id),groups:groupRows.map(r=>r.external_id)}}:{}),
         // Syncing available groups does not invalidate a successful
         // independently audited Arvent booking/cancellation certification.
@@ -1113,7 +1112,7 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
     api_enabled: true,
     api_status: "active",
     api_last_error: null,
-    api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
+    api_settings: { ...((keepsApiSettings(partner.id) || partner.api_provider === "gocars") && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
       ...(partner.api_provider === "arvent_kolaycar" ? { arvent_certified: true } : {}),
       ...(partner.api_provider === "kayfleet" ? { kayfleet_certified: true } : {}) },
   }).eq("id", partner.id);
