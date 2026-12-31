@@ -239,7 +239,7 @@ async function sendReplyEmail(
   message: string,
   messageIdToken: string,
   apiKey: string,
-): Promise<{ id: string | null; status: number; rejected: boolean }> {
+): Promise<{ id: string | null; status: number; rejected: boolean; accepted: boolean }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), RESEND_TIMEOUT_MS);
   try {
@@ -266,11 +266,12 @@ async function sendReplyEmail(
       redirect: "error",
     });
     const data: unknown = await response.json().catch(() => null);
-    const id = isRecord(data) && typeof data.id === "string" && isUuid(data.id) ? data.id : null;
+    const id = isRecord(data) && typeof data.id === "string" ? cleanSingleLine(data.id, 500) : null;
+    if (response.ok && !id) console.warn("send-reply Resend accepted without usable receipt ID");
     // Explicit, definitive rejections only. A timeout, 409 or 5xx may
     // represent an accepted request. Never release its durable claim.
     const rejected = [400, 401, 403, 404, 405, 413, 422, 429].includes(response.status);
-    return { id: response.ok ? id : null, status: response.status, rejected };
+    return { id: response.ok ? id : null, status: response.status, rejected, accepted: response.ok };
   } finally {
     clearTimeout(timeout);
   }
@@ -379,19 +380,27 @@ serve(async (req) => {
     // Commit the durable claim before contacting Resend.
     // Ambiguous outcomes must not cause another send.
     const apiKey = resendConfiguration();
+    let recovering = false;
     const { error: claimError } = await deliveries.insert(delivery);
     if (claimError?.code === "23505") {
-      const { data, error } = await deliveries.select("state").match(delivery).maybeSingle();
+      const { data, error } = await deliveries.select("state, created_at").match(delivery).maybeSingle();
       if (error) throw new Error("DELIVERY_LOOKUP_FAILED");
       if (data?.state === "sent") {
         const saved = await saveReplyBestEffort(admin, contact, message);
         return jsonResponse(req, { success: true, already_sent: true, saved_in_database: saved });
       }
-      return jsonResponse(req, { error: "Wysyłka w toku lub bez potwierdzenia. Sprawdź poprzednią próbę w Resend." }, 409);
-    }
-    if (claimError) throw new Error("DELIVERY_CLAIM_FAILED");
+      const created = Date.parse(data?.created_at || "");
+      // Only claims created after the Resend rollout can be safely replayed.
+      // Leave a one-hour buffer before the provider idempotency key expires.
+      const age = Date.now() - created;
+      if (data?.state !== "pending" || !Number.isFinite(created) || created < Date.parse("2026-12-31T12:07:17.254Z") || age < 0 || age >= 23 * 60 * 60 * 1000) {
+        return jsonResponse(req, { error: "Wysyłka bez potwierdzenia. Sprawdź poprzednią próbę w Resend przed ponowieniem." }, 409);
+      }
+      recovering = true;
+    } else if (claimError) throw new Error("DELIVERY_CLAIM_FAILED");
 
     // Keep manual replies from consuming too much of the shared Resend quota.
+    if (!recovering) {
     const { data: dailyAllowed, error: dailyError } = await admin.rpc("consume_rate_limit", {
       p_scope: "send-reply-daily", p_key: "ride24-manual-replies",
       p_limit: 10, p_window_seconds: 86400,
@@ -402,6 +411,7 @@ serve(async (req) => {
       if (dailyError) throw new Error("DELIVERY_RATE_LIMIT_FAILED");
       return jsonResponse(req, { error: "Dzienny limit 10 ręcznych odpowiedzi został osiągnięty. Pozostałe limity są przeznaczone dla wiadomości automatycznych." }, 429);
     }
+    }
     let result: Awaited<ReturnType<typeof sendReplyEmail>>;
     try {
       result = await sendReplyEmail(contact, message, key, apiKey);
@@ -409,13 +419,13 @@ serve(async (req) => {
       console.error("send-reply Resend outcome unknown", contact.id);
       return jsonResponse(req, { error: "Brak potwierdzenia z Resend. Przed ponowieniem sprawdź poprzednią wysyłkę." }, 502);
     }
-    if (!result.id) {
+    if (!result.accepted) {
       console.error("send-reply Resend rejected or unknown", { status: result.status, rejected: result.rejected });
-      if (result.rejected) {
+      if (result.rejected && !recovering) {
         const { error: releaseError } = await deliveries.delete().match(delivery).eq("state", "pending");
         if (releaseError) throw new Error("DELIVERY_RELEASE_FAILED");
       }
-      return jsonResponse(req, { error: result.rejected
+      return jsonResponse(req, { error: result.rejected && !recovering
         ? "Resend odrzucił próbę wysyłki. Treść odpowiedzi została zachowana."
         : "Brak potwierdzenia z Resend. Przed ponowieniem sprawdź poprzednią wysyłkę."
       }, result.status === 429 ? 429 : 502);
@@ -426,6 +436,7 @@ serve(async (req) => {
 
     return jsonResponse(req, {
       success: true,
+      recovered: recovering,
       contact_message_id: contact.id,
       saved_in_database: saved,
       message_id: result.id,
