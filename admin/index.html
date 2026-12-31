@@ -3806,6 +3806,11 @@ window.togglePartnerType = function () {
 
 
 const API_PROVIDER_PRESETS = {
+    gocars: {
+        auth_type: "bearer",
+        api_url_placeholder: "https://twoja-wypozyczalnia.gocars.gr/api/v2",
+        endpoints: { health: "/locations/front-active", locations: "/locations/front-active", groups: "/models", search: "/cars/available", booking_create: "/reservations", booking_save: "/reservations", booking_status: "/reservations/{id}", booking_cancel: "/reservations/{id}" }
+    },
     caravel: {
         auth_type: "custom_headers",
         api_url_placeholder: "https://api.caravelway.com",
@@ -6895,6 +6900,7 @@ hereinafter referred to as the “Partner”.
                         <option value="custom">Custom API</option>
                         <option value="caravel">Caravel Channel API</option>
                         <option value="arvent_kolaycar">Arvent (kolayCAR)</option>
+                        <option value="gocars">GoCars v2 (testy – sprzedaż zablokowana)</option>
                     </select>
                 </div>
 

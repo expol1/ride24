@@ -18,6 +18,7 @@ export type PartnerApiCredentials = {
   timeout_ms?: number | null;
   premtimi_environment?: "sandbox" | "live";
   rentacarzone_environment?: "test" | "live";
+  gocars_config?: unknown;
 };
 
 export type ApiLocation = {
@@ -379,6 +380,9 @@ export async function loadPartnerCredentials(
   const { data: partner, error: partnerError } = await admin
     .from("partners").select("api_provider,api_enabled,api_settings").eq("id", normalizedPartnerId).maybeSingle();
   if (partnerError || !partner) throw new Error("API_NOT_CONFIGURED");
+  if (partner.api_provider === "gocars") {
+    return {...data,api_url:safeUrl,gocars_config:partner.api_settings?.gocars} as PartnerApiCredentials;
+  }
   if (partner.api_provider === "kayfleet" && partner.api_enabled === true) {
     // All *live* Fast Rent traffic uses the Supabase Edge secret. The TEST key
     // remains in partner_api_credentials for isolated pre-launch certification.

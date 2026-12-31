@@ -25,6 +25,7 @@ import {cancelCaravelBooking} from "./caravel-paid-fulfillment.ts";
 export type ProviderKey =
   | "ride24_standard_v1"
   | "custom"
+  | "gocars"
   | "kayfleet"
   | "renteon"
   | "renteon_aggregator"
@@ -234,7 +235,7 @@ function normalizeCurrency(value: unknown): string | null {
 
 function safeProvider(provider: unknown): ProviderKey {
   const key = String(provider || "custom").trim().toLowerCase();
-  if (["ride24_standard_v1", "custom", "kayfleet", "renteon", "renteon_aggregator", "easy_web_rent", "arvent_kolaycar"].includes(key)) return key as ProviderKey;
+  if (["ride24_standard_v1", "custom", "gocars", "kayfleet", "renteon", "renteon_aggregator", "easy_web_rent", "arvent_kolaycar"].includes(key)) return key as ProviderKey;
   throw new Error('PARTNER_API_ERROR:UNSUPPORTED_PROVIDER');
 }
 
@@ -1005,6 +1006,7 @@ export async function testProviderConnection(
     return;
   }
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { return await (await import("./gocars-adapter.ts")).gocarsTestConnection(credentials); }
   if (provider === "kayfleet") {
     const { kayfleetLocations } = await import("./kayfleet-adapter.ts");
     await kayfleetLocations(credentials);
@@ -1041,6 +1043,7 @@ export async function fetchProviderLocations(
     return domesticLocations((await (await premtimiClient(credentials)).locations()).data);
   }
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { return await (await import("./gocars-adapter.ts")).gocarsLocations(credentials); }
   if (provider === "kayfleet") {
     const { kayfleetLocations } = await import("./kayfleet-adapter.ts");
     return await kayfleetLocations(credentials);
@@ -1090,6 +1093,7 @@ export async function fetchProviderGroups(
     return modelGroups((await (await premtimiClient(credentials)).vehicles()).data);
   }
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { return await (await import("./gocars-adapter.ts")).gocarsGroups(credentials); }
   if (provider === "kayfleet") {
     const { kayfleetGroups } = await import("./kayfleet-adapter.ts");
     return await kayfleetGroups(credentials);
@@ -1163,6 +1167,7 @@ export async function searchProvider(
     return modelGroups(catalogue.data,quote.data,environment.name);
   }
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { return await (await import("./gocars-adapter.ts")).gocarsSearch(credentials,input); }
   if (provider === "kayfleet") {
     const { kayfleetSearch } = await import("./kayfleet-adapter.ts");
     return await kayfleetSearch(credentials, input);
@@ -1268,6 +1273,7 @@ export async function createProviderBooking(
   // Rent a Car Zone books only through the paid workflow (api-provider-fulfillment).
   if (credentials.partner_id === RCZ_ID) throw Error("RCZ_USE_PAID_WORKFLOW");
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { throw new Error("GOCARS_PAID_FLOW_NOT_CERTIFIED"); }
   if (provider === "kayfleet") {
     const { kayfleetCreateBooking } = await import("./kayfleet-adapter.ts");
     return await kayfleetCreateBooking();
@@ -1494,6 +1500,7 @@ export async function getProviderBookingStatus(
     return {reference:row.reference,status:row.status,status_updated_at:row.changed_at};
   }
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { return await (await import("./gocars-adapter.ts")).gocarsStatus(credentials,externalReference); }
   if (provider === "kayfleet") {
     const { kayfleetBookingStatus } = await import("./kayfleet-adapter.ts");
     return await kayfleetBookingStatus(credentials, externalReference);
@@ -1555,6 +1562,7 @@ export async function cancelProviderBooking(
     return {reference:row.reference,status:row.status};
   }
   const provider = safeProvider(providerValue);
+  if (provider === "gocars") { throw new Error("GOCARS_CANCELLATION_NOT_CERTIFIED"); }
   if (provider === "kayfleet") {
     const { kayfleetCancel } = await import("./kayfleet-adapter.ts");
     return await kayfleetCancel(credentials, externalReference, typeof body.reason === "string" ? body.reason : undefined);

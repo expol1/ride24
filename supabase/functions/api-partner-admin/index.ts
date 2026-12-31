@@ -32,6 +32,7 @@ const RENTACARZONE_PARTNER_ID = "7fe075ea-60b1-44af-8f83-a18cd269e445";
 // failure, activation and deactivation keep them and only update the status.
 const keepsApiSettings = (partnerId: string) =>
   partnerId === PREMTIMI_PARTNER_ID || partnerId === RENTACARZONE_PARTNER_ID;
+const preserveProviderSettings = (partner:PartnerRow) => keepsApiSettings(partner.id) || partner.api_provider === "gocars";
 
 type AdminClient = Awaited<ReturnType<typeof requireAdmin>>["admin"];
 type Action = "get" | "save" | "test" | "sync" | "activate" | "deactivate";
@@ -99,7 +100,7 @@ const ACTIONS = new Set<Action>([
   "activate",
   "deactivate",
 ]);
-const PROVIDERS = new Set(["ride24_standard_v1", "custom", "renteon", "renteon_aggregator", "easy_web_rent", "arvent_kolaycar", "kayfleet", "caravel"]);
+const PROVIDERS = new Set(["ride24_standard_v1", "custom", "renteon", "renteon_aggregator", "easy_web_rent", "arvent_kolaycar", "kayfleet", "caravel", "gocars"]);
 const AUTH_TYPES = new Set(["custom_headers", "basic", "bearer", "renteon_oauth"]);
 const ENDPOINT_NAMES = new Set([
   "auth",
@@ -515,6 +516,16 @@ async function saveConfiguration(
   const aggregatorCode = provider === "renteon_aggregator"
     ? String(body.renteon_provider_code ?? previousCredentials?.renteon_provider_code ?? "").trim()
     : null;
+  if (provider === "gocars") {
+    const url=new URL(apiUrl);
+    if(url.protocol!=="https:"||!url.hostname.endsWith(".gocars.gr")||url.pathname.replace(/\/$/,"")!=="/api/v2"
+      ||url.search||url.hash||url.username||url.password||url.port||authType!=="bearer"||currency!=="EUR"||discount!==0)
+      throw new Error("GoCars wymaga HTTPS /api/v2, Bearer, EUR i rabatu 0% do certyfikacji");
+    // Never use sandbox data on the production project, even in a draft sync.
+    if(url.hostname==="sandbox.gocars.gr" && (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr"))
+      throw new Error("GoCars sandbox wymaga osobnego środowiska testowego");
+    body.endpoints={}; body.extra_headers={};
+  }
   if (provider === "caravel") {
     // Caravel: fixed production host, API key header, no discount (its quote is the
     // exact on-arrival price; the Ride24 fee is added separately).
@@ -544,6 +555,9 @@ async function saveConfiguration(
   const incomingPassword = cleanOptionalSecret(body.password);
   const incomingBearer = cleanOptionalSecret(body.bearer_token);
 
+  if(provider==="gocars" && (!incomingBearer &&
+      (partner.api_provider!=="gocars" || previousCredentials?.api_url!==apiUrl)))
+    throw new Error("GoCars: podaj nowy klucz Bearer dla tego środowiska");
   // Aggregator has fixed, audited routes. Never trust UI endpoint or header overrides.
   const endpoints = provider === "renteon_aggregator"
     ? {}
@@ -593,7 +607,9 @@ async function saveConfiguration(
     api_last_error: null,
     discount_percent: discount,
     currency,
-    api_settings: { configured: true, status: "configured" },
+    api_settings: { ...(provider==="gocars" && partner.api_provider==="gocars" &&
+      previousCredentials?.api_url===apiUrl && isRecord(partner.api_settings)
+      ? partner.api_settings : {}), configured: true, status: "configured" },
   }).eq("id", partner.id);
 
   if (partnerError) {
@@ -634,10 +650,11 @@ async function updateFailureState(
       updated_at: now,
     };
 
+  const {data:currentPartner}=await admin.from("partners").select("api_provider").eq("id",partnerId).maybeSingle();
   const partnerPatch: Record<string, unknown> = {
     api_status: "error",
     api_last_error: message,
-    ...(!keepsApiSettings(partnerId) ? { api_settings: { configured: true, status: "error" } } : {}),
+    ...(!keepsApiSettings(partnerId) && currentPartner?.api_provider !== "gocars" ? { api_settings: { configured: true, status: "error" } } : {}),
   };
   if (operation === "test") partnerPatch.api_last_test_at = now;
   if (disableApi) partnerPatch.api_enabled = false;
@@ -682,7 +699,7 @@ async function testConnection(
       api_status: "tested",
       api_last_test_at: now,
       api_last_error: null,
-      api_settings: { ...(keepsApiSettings(partner.id) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
+      api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "tested" },
     }).eq("id", partnerId);
     if (partnerError) throw new Error("Nie udało się zapisać wyniku testu partnera");
   } catch (error) {
@@ -771,6 +788,9 @@ async function syncPartner(
 
   try {
     const credentials = await loadPartnerCredentials(admin, partner.id);
+    if(partner.api_provider==="gocars" && new URL(credentials.api_url).hostname==="sandbox.gocars.gr"
+      && (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr"))
+      throw new Error("GoCars sandbox: synchronizacja tylko w środowisku testowym");
     const locations = await fetchProviderLocations(
       partner.api_provider,
       credentials,
@@ -811,7 +831,7 @@ async function syncPartner(
       location_name: location.location_name,
       display_name: location.display_name,
       ...(typeof location.return_only === "boolean" ? { return_only: location.return_only } : {}),
-      type: LOCATION_TYPES.has(String(location.type || "").toLowerCase())
+      type: partner.api_provider==="gocars" && ["port","other"].includes(String(location.type)) ? "custom" : LOCATION_TYPES.has(String(location.type || "").toLowerCase())
         ? String(location.type).toLowerCase()
         : "city",
       extra_fee: location.extra_fee === true,
@@ -819,7 +839,7 @@ async function syncPartner(
       return_fee_amount: location.return_fee_amount ?? null,
       contact_required: location.contact_required === true,
       // KayFleet points are staged, never published before partner activation.
-      active: partner.api_provider === "kayfleet"
+      active: partner.api_provider === "gocars" ? false : partner.api_provider === "kayfleet"
         ? (partner.api_enabled === true && location.active !== false)
         : location.active !== false,
     }));
@@ -850,7 +870,7 @@ async function syncPartner(
       deposit_amount: partner.api_provider === 'kayfleet' ? 0 : (group.deposit_amount ?? null),
       ...(partner.api_provider === 'kayfleet' ? {min_driver_age: 25} : {}),
       driver_included: group.driver_included === true,
-      active: partner.api_provider === "kayfleet"
+      active: partner.api_provider === "gocars" ? false : partner.api_provider === "kayfleet"
         ? (partner.api_enabled === true && group.active !== false)
         : group.active !== false,
     }));
@@ -935,7 +955,7 @@ async function syncPartner(
       api_status: nextStatus,
       api_last_sync_at: now,
       api_last_error: null,
-      api_settings: { ...(keepsApiSettings(partner.id) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
+      api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: nextStatus,
         // Syncing available groups does not invalidate a successful
         // independently audited Arvent booking/cancellation certification.
         ...(partner.api_provider === "arvent_kolaycar" &&
@@ -969,6 +989,7 @@ function ensureCommerciallyActive(partner: PartnerRow): void {
 }
 
 async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise<void> {
+  if(partner.api_provider==="gocars")throw new Error("GoCars: aktywacja API zablokowana do certyfikacji E2E i zatwierdzenia warunków LIVE");
   if (partner.id === PREMTIMI_PARTNER_ID) {
     const { premtimiEnvironment, premtimiAirportRoutesEnabled } = await import("../_shared/premtimi-environment.mjs");
     const credentials = await loadPartnerCredentials(admin, partner.id);
@@ -1060,7 +1081,7 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
     api_enabled: true,
     api_status: "active",
     api_last_error: null,
-    api_settings: { ...(keepsApiSettings(partner.id) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
+    api_settings: { ...(preserveProviderSettings(partner) && isRecord(partner.api_settings) ? partner.api_settings : {}), configured: true, status: "active",
       ...(partner.api_provider === "arvent_kolaycar" ? { arvent_certified: true } : {}),
       ...(partner.api_provider === "kayfleet" ? { kayfleet_certified: true } : {}) },
   }).eq("id", partner.id);
@@ -1087,11 +1108,12 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
 }
 
 async function deactivatePartner(admin: AdminClient, partnerId: string): Promise<void> {
+  const {data:currentPartner}=await admin.from("partners").select("api_provider").eq("id",partnerId).maybeSingle();
   const { error } = await admin.from("partners").update({
     api_enabled: false,
     api_status: "disabled",
     api_last_error: null,
-    ...(!keepsApiSettings(partnerId) ? { api_settings: { configured: true, status: "disabled" } } : {}),
+    ...(!keepsApiSettings(partnerId) && currentPartner?.api_provider !== "gocars" ? { api_settings: { configured: true, status: "disabled" } } : {}),
   }).eq("id", partnerId);
   if (error) throw new Error("Nie udało się wyłączyć partnera API");
   if (partnerId === "776e8e67-0d41-4349-801c-f48fecfdc1d5") {
@@ -1158,8 +1180,10 @@ serve(async (req) => {
       });
     }
 
+    const gocarsDraft = partner.api_provider==="gocars" && partner.account_status==="pending"
+      && partner.active!==true && partner.api_enabled!==true;
     if (action === "test") {
-      ensureCommerciallyActive(partner);
+      if(!gocarsDraft)ensureCommerciallyActive(partner);
       await testConnection(admin, partner);
       return jsonResponse(req, {
         success: true,
@@ -1169,7 +1193,7 @@ serve(async (req) => {
     }
 
     if (action === "sync") {
-      ensureCommerciallyActive(partner);
+      if(!gocarsDraft)ensureCommerciallyActive(partner);
       const result = await syncPartner(admin, partner);
       return jsonResponse(req, {
         success: true,
