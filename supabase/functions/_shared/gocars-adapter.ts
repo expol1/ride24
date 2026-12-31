@@ -45,7 +45,7 @@ export async function gocarsGroups(c:PartnerApiCredentials):Promise<ApiVehicleGr
   const x=config(c);
   const api=makeGoCarsRead(c);
   const [models,types]=await Promise.all([api.models(),api.types()]);
-  const groups=[];
+  const groups:NonNullable<ReturnType<typeof gcCatalogGroup>>[]=[];
   for(const r of models) {
     if(!at(x.models,modelId(r))?.approved)continue;
     const type=types.find((t:any)=>String(t.id)===String(r.type_id));
@@ -116,7 +116,7 @@ export async function gocarsRequote(c:PartnerApiCredentials,input:Search,groupId
 export async function gocarsQuotedCatalog(c:PartnerApiCredentials,quoteData:any,reviewed:any,catalog:any[],margin:number) {
   const api=makeGoCarsRead(c);
   const {from,to,type_id,age_group_id}=quoteData;
-  const quotes=[];
+  const quotes:unknown[]=[];
   for (const r of catalog) {
     if(!reviewed.extras?.some((x:any)=>Number(x.id)===Number(r.id)&&x.approved===true&&x.code!=="additional_driver"))continue;
     quotes.push(await api.extraQuote(Number(r.id),{from,to,type_id,age_group_id,qty:1}));

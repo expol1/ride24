@@ -37,26 +37,31 @@ export function makeGoCarsRead(credentials: PartnerApiCredentials) {
     catch(e){gcRateCooldown(key,e);throw e;}
   };
   const request = (path:string) => call(path);
+  const list = async (path:string,params:Record<string,string|number>={}):Promise<any[]> => {
+    const rows=await gcList(request,path,params);
+    if(!Array.isArray(rows))throw Error("GOCARS_PAGE_INVALID");
+    return rows;
+  };
   const referencePath = (reference:string) => {
     if (!/^[1-9]\d*$/.test(reference)) throw new Error("GOCARS_ID_INVALID");
     return "/reservations/"+reference;
   };
   return {
-    locations: () => gcList(request,"/locations/front-active"),
-    types: () => gcList(request,"/car-types"),
-    models: () => gcList(request,"/models"),
+    locations: () => list("/locations/front-active"),
+    types: () => list("/car-types"),
+    models: () => list("/models"),
     modelDetails: async (id:number) => {
       if(!Number.isSafeInteger(id)||id<1)throw Error("GOCARS_ID_INVALID");
       try {return await request("/models/"+id+"/details");}
       catch(e){if(e instanceof Error&&["PARTNER_API_ERROR:HTTP:404","PARTNER_API_ERROR:HTTP:405","PARTNER_API_ERROR:HTTP:403"].includes(e.message))return null;throw e;}
     },
-    ageGroups: () => gcList(request,"/age-groups"),
-    insurances: () => gcList(request,"/insurances"),
-    extras: () => gcList(request,"/extras"),
-    available: (params: Record<string, string | number>) => gcList(request,"/cars/available",params),
+    ageGroups: () => list("/age-groups"),
+    insurances: () => list("/insurances"),
+    extras: () => list("/extras"),
+    available: (params: Record<string, string | number>) => list("/cars/available",params),
     quote: (params: Record<string, string | number>) => request(gcQuery("/quote",params)),
-    typeInsurances: (id:number) => gcList(request,"/car-types/"+id+"/insurances"),
-    typeExtras: (id:number) => gcList(request,"/car-types/"+id+"/extras"),
+    typeInsurances: (id:number) => list("/car-types/"+id+"/insurances"),
+    typeExtras: (id:number) => list("/car-types/"+id+"/extras"),
     extraQuote: (id:number,params:Record<string,string|number>) => request(gcQuery("/extras/"+id+"/quote",params)),
     availabilityMode: () => request("/options/o_availability_mode"),
     reservation: (reference:string) => request(referencePath(reference)),
