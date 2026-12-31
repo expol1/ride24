@@ -23,12 +23,13 @@ const sample={
   {id:'b6',status:'rejected',partner_id:'p2',reservation_code:'TEST-6'},
   {id:'b7',status:'expired',partner_id:'p2',reservation_code:'TEST-7'}
  ],
- contact_messages:[{id:'m1'}]
+ contact_messages:[{id:'m1',replied_at:null},{id:'m2',replied_at:'2026-12-30T12:00:00Z'}]
 };
 class Query {
  constructor(table){this.table=table;this.filters=[];this.rangeFrom=0;this.rangeTo=99999;this.countRequested=false;}
  select(_columns,options={}){this.countRequested=options.count==='exact';this.head=options.head===true;return this;}
  eq(key,value){this.filters.push(r=>r[key]===value);return this;}
+ is(key,value){this.filters.push(r=>r[key]===value);return this;}
  in(key,values){this.filters.push(r=>values.includes(r[key]));return this;}
  order(){return this;}
  range(a,b){this.rangeFrom=a;this.rangeTo=b;return this;}
