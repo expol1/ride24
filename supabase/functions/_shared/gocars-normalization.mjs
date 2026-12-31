@@ -7,7 +7,7 @@ const positive=(v,min,max)=> (typeof v==="number"||typeof v==="string"&&/^\d+$/.
 function image(v){try{const u=new URL(String(v));return u.protocol==="https:"&&!u.username&&!u.password?u.href:null;}catch{return null;}}
 const lookup=(v,map)=>map.get(key(v))??null;
 export function gcTransmission(v){return lookup(v,new Map([["manual","manual"],["manual transmission","manual"],["automatic","automatic"],["automatic transmission","automatic"],["auto","automatic"]]));}
-export function gcFuel(v){return lookup(v,new Map([["petrol","petrol"],["gasoline","petrol"],["benzine","petrol"],["diesel","diesel"],["hybrid","hybrid"],["petrol hybrid","hybrid"],["plug in hybrid","hybrid"],["electric","electric"],["ev","electric"],["lpg","lpg"],["autogas","lpg"],["petrol lpg","lpg"]]));}
+export function gcFuel(v){return lookup(v,new Map([["petrol","petrol"],["gasoline","petrol"],["benzine","petrol"],["diesel","diesel"],["hybrid","hybrid"],["petrol hybrid","hybrid"],["hybrid petrol","hybrid"],["plug in hybrid","hybrid"],["electric","electric"],["ev","electric"],["lpg","lpg"],["autogas","lpg"],["petrol lpg","lpg"],["gas petrol","lpg"],["lpg petrol","lpg"]]));}
 export function gcClassSuggestion(type,passengers=null,reviewedAcriss=null){
   const n=key(type);
   if(reviewedAcriss){const code=ride24ClassFromAcriss(reviewedAcriss,passengers);if(code)return code;}
@@ -40,20 +40,23 @@ export function gcModelDisplay(model,type,detail,reviewed={}){
   const modelName=[clean(model.make),clean(model.model)].filter(Boolean).join(" ");
   const seats=positive(d.passengers??model.passengers,1,16)??positive(reviewed.seats,1,16);
   const doors=positive(d.doors??model.doors,1,8)??positive(reviewed.doors,1,8);
-  const bags=positive(d.bags??model.bags,0,20)??positive(reviewed.bags,0,20);
+  const bags=positive(d.luggages??d.bags??model.luggages??model.bags,0,20)??positive(reviewed.bags,0,20);
+  const ac=key(d.air_condition??model.air_condition);
+  const airConditioning=["aircondition","clima","air conditioning"].includes(ac)?true:ac==="none"||ac==="no"?false:typeof reviewed.features?.air_conditioning==="boolean"?reviewed.features.air_conditioning:null;
   const transmission=gcTransmission(d.transmission??model.transmission)??gcTransmission(reviewed.transmission);
   const fuel_type=gcFuel(d.fuel??model.fuel)??gcFuel(reviewed.fuel_type);
   const desc=clean(d.description??model.description??reviewed.description,2000)||category||modelName;
   const cls=reviewed.class_code||gcClassSuggestion(category,seats,reviewed.acriss_verified===true?reviewed.acriss:null);
   return {class_code:cls,model:modelName,example_model:modelName,
     image:image(model.image_url)||image(d.image_url)||null,seats,bags,transmission,fuel_type,
-    description:desc,features:{...(category?{category_name:category}:{}),...(doors!=null?{number_of_doors:doors}:{}),
+    description:desc,features:{...(category?{category_name:category}:{}),...(doors!=null?{number_of_doors:doors}:{}),...(airConditioning!=null?{air_conditioning:airConditioning}:{}),
       ...(/\b(cabrio|cabriolet|convertible)\b/.test(key(category))?{body_type:"cabrio"}:{})}};
 }
 // Explicit geographic dictionary for AutoRent Corfu. These are name aliases,
 // not assumed IDs, locations, delivery fees, or active status in the LIVE tenant.
 // Unrecognized locations stay in proposal review instead of being assigned to an airport.
-export const GC_CORFU_GEOGRAPHY={country:"Greece",region:"Corfu",aliases:[
+// Supplier confirmed Type A = economy in its sandbox; this is a suggestion, not approval.
+export const GC_CORFU_GEOGRAPHY={country:"Greece",region:"Corfu",category_aliases:[{match:"Type A",class_code:"A"}],category_minimums:[{match:"Type E Cabrio",days:3}],aliases:[
   {match:["airport","corfu airport","corfu airport cfu"],city:"Corfu",location_name:"Corfu Airport (CFU)",type:"airport",iata_code:"CFU"},
   {match:["port","corfu port"],city:"Corfu",location_name:"Corfu Port",type:"seaport"},
   {match:["new port","corfu new port"],city:"Corfu",location_name:"Corfu New Port",type:"seaport"},
@@ -86,9 +89,13 @@ export function gcCatalogProposal(locations,types,models,details,profile){
   for(const m of models){
     const t=typeMap.get(String(m.type_id)),id=String(m.type_id)+":"+String(m.id);
     if(seen.has(id))throw Error("GOCARS_DUPLICATE_MODEL");seen.add(id);
-    const display=gcModelDisplay(m,t,details?.[String(m.id)]);
+    const category=clean(t?.name);
+    const alias=profile?.category_aliases?.find(x=>key(x.match)===key(category)&&/^[A-F]$/.test(x.class_code));
+    const minimum=profile?.category_minimums?.find(x=>key(x.match)===key(category)&&Number.isInteger(x.days)&&x.days>=1&&x.days<=366);
+    const display=gcModelDisplay(m,t,details?.[String(m.id)],alias?{class_code:alias.class_code}:{});
+
     if(!t||!display.class_code||!display.model)output.unmapped_models.push({external_id:id,name:display.model,category:clean(t?.name)});
-    else output.models.push({external_id:id,...display,category_name:clean(t.name),approved:false});
+    else output.models.push({external_id:id,...display,category_name:clean(t.name),approved:false,...(minimum?{minimum_rental_days_suggested:minimum.days,minimum_rental_days_verified:false}:{})});
   }
   return output;
 }

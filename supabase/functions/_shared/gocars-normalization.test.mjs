@@ -81,3 +81,12 @@ test("live release requires sandbox E2E, live tenant approval, actual active acc
   assert.equal(gcLiveBindingAllowed({...c,api_url:"https://sandbox.gocars.gr/api/v2"},env),false);
   assert.equal(gcLiveCredentialAllowed({...c,gocars_api_enabled:true},k=>({...flags,GOCARS_LIVE_SALES_APPROVED:"false"})[k]),false);
 });
+test("actual GoCars enum values, luggages and Type A alias reviewed by tenant",()=>{
+  const mini={id:6,type_id:48,make:"Fiat",model:"Panda"};
+  const detail={id:6,type_id:48,make:"Fiat",model:"Panda",passengers:"3",doors:"3",luggages:"3",handbags:"44",air_condition:"aircondition",transmission:"manual",fuel:"hybrid_petrol"};
+  const result=gcCatalogProposal([],[{id:48,name:"Type A"}],[mini],{6:detail},GC_CORFU_GEOGRAPHY);
+  assert.equal(result.models[0].class_code,"A");assert.equal(result.models[0].fuel_type,"hybrid");
+  assert.equal(result.models[0].bags,3);assert.equal(result.models[0].features.air_conditioning,true);assert.equal(result.models[0].approved,false);
+  assert.equal(gcModelDisplay(mini,{name:"Type A"},{...detail,fuel:"gas_petrol",air_condition:"clima"}).fuel_type,"lpg");
+  assert.equal(gcCatalogProposal([],[{id:48,name:"Type A"}],[mini],{6:detail},null).unmapped_models.length,1);
+});

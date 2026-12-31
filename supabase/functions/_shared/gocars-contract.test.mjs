@@ -19,7 +19,7 @@ test("wrong model, currency or stale dates fail closed",()=>{assert.throws(()=>g
 test("negative or missing prices, unavailable cars and missing extras withheld",()=>{assert.throws(()=>gcPricedGroup(group,available,{...quote,total_price:null},search,reviewed,[9]));assert.throws(()=>gcPricedGroup(group,{...available,available_vehicles:0},quote,search,reviewed,[9]));assert.throws(()=>gcPricedGroup(group,available,{...quote,extras:[]},search,reviewed,[9]));});
 test("status requires matching numeric reference and known status",()=>{assert.deepEqual(gcBookingStatus({id:1,status:"confirmed"},1),{reference:"1",booking_reference:"1",status:"confirmed"});assert.throws(()=>gcBookingStatus({id:2,status:"confirmed"},1));assert.throws(()=>gcBookingStatus({id:1,status:"OK"},1));});
 
-import {gcAgeGroup,gcInsuranceIds,gcSelectedExtras,gcReservationRequest,gcReceipt} from "./gocars-contract.mjs";
+import {gcAgeGroup,gcApprovedMinimumDays,gcInsuranceIds,gcSelectedExtras,gcReservationRequest,gcReceipt} from "./gocars-contract.mjs";
 import {gcPricingSnapshot} from "./gocars-pricing.mjs";
 import {gcRateBudget,gcRateCooldown} from "./gocars-rate.mjs";
 const terms={...reviewed,insurance_terms_verified:true,insurance_age_verified:true,insurance_excess:0,
@@ -88,4 +88,20 @@ test("isolated checkout refuses production, live host, live Stripe and absent sw
   assert.equal(gcSandboxCheckoutEnabled(k=>({...vals,SUPABASE_URL:"https://zwyerdeuvyzgkgwglowr.supabase.co"})[k]),false);
   assert.equal(gcSandboxCheckoutEnabled(k=>({...vals,STRIPE_SECRET_KEY:"sk_live_fixture"})[k]),false);
   assert.equal(gcSandboxCheckoutEnabled(k=>({...vals,GOCARS_SANDBOX_WRITE_ALLOWED:"false"})[k]),false);
+});
+test("GoCars explicit null preauthorization remains blocked unless separately confirmed for the tenant",()=>{
+  const terms={rental_terms_verified:true,insurance_terms_verified:true,insurance_age_verified:true,no_card_hold:true,deposit_amount:0,insurance_excess:0,required_insurance_ids:[77]};
+  const row={id:77,excess_price:"0",preauth_price:null,per_preauth:"booking",display_preauth_on_checkout:"F"};
+  assert.throws(()=>gcInsuranceIds([row],terms,40),/GOCARS_INSURANCE_PREAUTH_UNVERIFIED/);
+  assert.deepEqual(gcInsuranceIds([row],{...terms,null_preauth_means_none_verified:true},40),[77]);
+  assert.throws(()=>gcInsuranceIds([{...row,preauth_price:undefined}],{...terms,null_preauth_means_none_verified:true},40));
+  assert.throws(()=>gcInsuranceIds([{...row,display_preauth_on_checkout:"T"}],{...terms,null_preauth_means_none_verified:true},40));
+});
+
+test("a documented but unreviewed group minimum cannot authorize an offer",()=>{
+  assert.equal(gcApprovedMinimumDays({minimum_rental_days:3}),null);
+  assert.equal(gcApprovedMinimumDays({minimum_rental_days:3,minimum_rental_days_verified:true}),3);
+  assert.equal(gcApprovedMinimumDays({minimum_rental_days:1,minimum_rental_days_verified:true}),1);
+  assert.equal(gcApprovedMinimumDays({minimum_rental_days:"3",minimum_rental_days_verified:true}),null);
+  assert.equal(gcApprovedMinimumDays({minimum_rental_days:0,minimum_rental_days_verified:true}),null);
 });

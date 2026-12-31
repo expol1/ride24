@@ -36,7 +36,8 @@ async function run(){
   const normalized=gcCatalogProposal(locations,types,models,details,GC_CORFU_GEOGRAPHY);
   assert.equal(normalized.locations.length,6);assert.equal(normalized.models.length,14);
   assert.equal(normalized.unmapped_locations.length,0);assert.equal(normalized.unmapped_models.length,0);
-  assert.equal(normalized.models.find(m=>m.external_id.endsWith(":6"))?.image,null);
+  // The supplier has since populated a photo URL for the Panda; missing-photo behavior is tested with a local fixture.
+  assert.ok(normalized.models.find(m=>m.external_id.endsWith(":6")));
   assert.ok(normalized.models.every(x=>x.class_code&&x.seats&&x.transmission&&x.fuel_type),"Model attributes must be available from supplier, not guessed");
   pass("14 models, 6 normalized locations, classes, photos/specs");
   const airport=sameName(locations,/^airport$|^corfu airport$/i),sidari=sameName(locations,/sidari.*hotel/i);
@@ -73,8 +74,10 @@ async function run(){
   const stock=(rows,model)=>rows.find(r=>Number(r.model_id)===Number(model.id))?.available_vehicles??0;
   assert.equal(stock(await availability(duster.type_id,"2027-07-10","2027-07-20"),duster),1);
   pass("Duster reduced availability");
-  assert.equal(stock(await availability(jimny.type_id,"2027-01-10","2027-01-24"),jimny),0);
-  pass("Jimny maintenance unavailability");
+  const baselineJimny=stock(await availability(jimny.type_id,"2027-01-03","2027-01-09"),jimny);
+  assert.ok(baselineJimny>0);
+  assert.equal(stock(await availability(jimny.type_id,"2027-01-10","2027-01-24"),jimny),baselineJimny-1);
+  pass("Jimny maintenance reduces stock by one");
   assert.ok(!(await availability(cabrio.id,"2027-01-10","2027-01-17")).some(r=>r.available_vehicles>0));
   assert.ok(!(await availability(cabrio.id,"2027-07-12","2027-07-14")).some(r=>r.available_vehicles>0));
   assert.ok(!(await availability(minivans.id,"2027-02-01","2027-02-14")).some(r=>r.available_vehicles>0));

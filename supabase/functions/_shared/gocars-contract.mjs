@@ -121,6 +121,12 @@ export function gcBookingStatus(row, expectedId) {
 // no per-car double-booking check on the registration path. Use model-based only.
 
 // Driver age must match the actual live tenant's nonoverlapping age groups.
+// Verified group-level minimum is enforced with Ride24's shared duration
+// logic. Unknown commercial terms cannot be published as a one-day offer.
+export function gcApprovedMinimumDays(reviewed) {
+  const minimum=reviewed?.minimum_rental_days;
+  return reviewed?.minimum_rental_days_verified===true&&Number.isInteger(minimum)&&minimum>=1&&minimum<=366?minimum:null;
+}
 export function gcAgeGroup(rows, age, config) {
   if(!Number.isSafeInteger(age)||!Number.isSafeInteger(config.minimum_age)||!Number.isSafeInteger(config.maximum_age)
     ||age<config.minimum_age||age>config.maximum_age)fail("DRIVER_AGE_NOT_ALLOWED");
@@ -145,7 +151,14 @@ export function gcInsuranceIds(rows,reviewed,age) {
     const r=rows.find(x=>Number(x.id)===k);
     // Exact supplier fields must be certified for the age; never interpret an
     // absent excess or preauthorization value as zero.
-    if(!r||money(r.excess_price)!==0||money(r.preauth_price)!==0)fail("INSURANCE_UNVERIFIED");
+    if(!r||money(r.excess_price)!==0)fail("INSURANCE_UNVERIFIED");
+    // Actual GoCars sandbox emits an explicit null, not 0. Keep it blocked
+    // unless the technical team confirms that this exact representation
+    // signifies no pre-authorisation and the reviewed tenant flags agree.
+    if(r.preauth_price===null){
+      if(reviewed.null_preauth_means_none_verified!==true||!Object.hasOwn(r,"preauth_price")||
+        r.per_preauth!=="booking"||r.display_preauth_on_checkout!=="F")fail("INSURANCE_PREAUTH_UNVERIFIED");
+    }else if(r.preauth_price===undefined||money(r.preauth_price)!==0)fail("INSURANCE_PREAUTH_UNVERIFIED");
   }
   return ids;
 }

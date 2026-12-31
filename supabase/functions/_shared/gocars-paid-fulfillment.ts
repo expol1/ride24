@@ -32,7 +32,7 @@ export async function revalidatePaidGoCars(c:any,b:any,q:any){
     pickup_date:b.start_date,return_date:b.end_date,pickup_time:b.pickup_time,return_time:b.return_time,currency:"EUR"};
   let fresh;
   try {fresh=await gocarsRequote(c,input,q.external_group_id,ages[0],bind.selections,Boolean(b.additional_driver_id));}
-  catch(e) {if(e instanceof Error&&["GOCARS_PROVIDER_UNAVAILABLE","GOCARS_GROUP_NOT_APPROVED","GOCARS_DRIVER_AGE_NOT_ALLOWED","GOCARS_INSURANCE_UNVERIFIED","GOCARS_EXTRAS_INVALID"].includes(e.message))fail("TERMS_OR_AVAILABILITY_CHANGED");throw e;}
+  catch(e) {if(e instanceof Error&&["GOCARS_PROVIDER_UNAVAILABLE","GOCARS_GROUP_NOT_APPROVED","GOCARS_MINIMUM_RENTAL_NOT_MET","GOCARS_DRIVER_AGE_NOT_ALLOWED","GOCARS_INSURANCE_UNVERIFIED","GOCARS_INSURANCE_PREAUTH_UNVERIFIED","GOCARS_EXTRAS_INVALID"].includes(e.message))fail("TERMS_OR_AVAILABILITY_CHANGED");throw e;}
   const snap=providerPricingSnapshot(fresh.calculated,{marginPercent:Number(q.platform_margin_percent),loyaltyPercent:Number(b.loyalty_discount_percent)||0,exchangeRate:Number(s.exchange_rate),days:Number(fresh.quote.real_rental_days)});
   if(stable(snap)!==stable(s)||stable(fresh.offer.provider_quote_data)!==stable(old))fail("PRICE_OR_TERMS_CHANGED");
   const name=String(b.main_driver_name||"").trim().split(/\s+/);

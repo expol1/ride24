@@ -93,7 +93,8 @@ jobs:
           deno check --config supabase/functions/caravel-audit-deno.json \
             supabase/functions/_shared/gocars-adapter.ts \
             supabase/functions/_shared/gocars-booking-options.ts \
-            supabase/functions/_shared/gocars-paid-fulfillment.ts
+            supabase/functions/_shared/gocars-paid-fulfillment.ts \
+            supabase/functions/gocars-sandbox-diagnostic/index.ts
 
   gocars-sandbox-acceptance:
     name: GoCars real sandbox (manual; never production)

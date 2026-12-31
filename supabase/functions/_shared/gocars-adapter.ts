@@ -1,9 +1,10 @@
 import { type ApiLocation, type ApiVehicleGroup, type PartnerApiCredentials } from "./partner-api.ts";
 import { makeGoCarsRead } from "./gocars-read.ts";
+import { rentalDuration, meetsMinimumRental } from "./rental-duration.ts";
 import { gcCatalogProposal, GC_CORFU_GEOGRAPHY } from "./gocars-normalization.mjs";
 import { gcSandboxCredentialAllowed, gcLiveCredentialAllowed, gcLiveBindingAllowed } from "./gocars-environment.mjs";
 import { gcPricingModel, gcCatalogFromQuotes } from "./gocars-pricing.mjs";
-import { gcCatalogGroup, gcLocation, gcGroupId, gcSearchParams, gcQuoteParams, gcPricedGroup, gcAgeGroup, gcInsuranceIds, gcSelectedExtras, gcReceipt, gcReservationRequest } from "./gocars-contract.mjs";
+import { gcCatalogGroup, gcLocation, gcGroupId, gcSearchParams, gcQuoteParams, gcPricedGroup, gcAgeGroup, gcApprovedMinimumDays, gcInsuranceIds, gcSelectedExtras, gcReceipt, gcReservationRequest } from "./gocars-contract.mjs";
 
 type Search = {pickup_location_id:string;dropoff_location_id:string;pickup_date:string;return_date:string;pickup_time?:string|null;return_time?:string|null;currency?:string|null};
 type Config = Record<string,any>;
@@ -15,6 +16,14 @@ const config = (c:PartnerApiCredentials):Config => {
 };
 function at(list:any, key:string) { if(!Array.isArray(list)) throw new Error("GOCARS_MAPPING_REQUIRED"); return list.find(x=>x.external_id===key); }
 const modelId=(x:any)=>gcGroupId(x.type_id,x.id);
+// The supplier sandbox returned a valid two-day quote for a documented three-day
+// Cabrio minimum; never depend on the upstream quote to enforce reviewed terms.
+// Use Ride24's existing full-day minimum rental rule, not a new billing model.
+function minimumAllowed(input:Search,reviewed:any):boolean {
+  const minimum=gcApprovedMinimumDays(reviewed);
+  if(minimum===null)return false;
+  return meetsMinimumRental(rentalDuration(input.pickup_date,input.return_date,input.pickup_time||"",input.return_time||""),minimum);
+}
 const mappedGroup=(row:any,x:Config,type:any=null,detail:any=null)=>gcCatalogGroup(row,at(x.models,modelId(row)),type,detail);
 export function gocarsLiveSalesAllowed(_c:PartnerApiCredentials):boolean {
   return gcLiveCredentialAllowed(_c,(k:string)=>Deno.env.get(k));
@@ -81,7 +90,7 @@ export async function gocarsReadOffers(c:PartnerApiCredentials,input:Search,age?
     const type=types.find((t:any)=>String(t.id)===String(a.type_id));
     if(!type)continue;
     const group=mappedGroup({...r,image_url:a.image_url||r.image_url},x,type), reviewed=at(x.models,key);
-    if(!group||!reviewed)continue;
+    if(!group||!reviewed||!minimumAllowed(input,reviewed))continue;
     const typeId=Number(a.type_id);
     if(!insurances.has(typeId))insurances.set(typeId,await api.typeInsurances(typeId));
     const extras=gcInsuranceIds(insurances.get(typeId),reviewed,age??x.preview_driver_age);
@@ -96,6 +105,7 @@ export async function gocarsReadOffers(c:PartnerApiCredentials,input:Search,age?
 export async function gocarsRequote(c:PartnerApiCredentials,input:Search,groupId:string,age:number,selected:any[],additionalDriver:boolean) {
   const x=config(c), api=makeGoCarsRead(c), reviewed=at(x.models,groupId);
   if(!reviewed?.approved)throw Error("GOCARS_GROUP_NOT_APPROVED");
+  if(!minimumAllowed(input,reviewed))throw Error("GOCARS_MINIMUM_RENTAL_NOT_MET");
   const ageId=gcAgeGroup(await api.ageGroups(),age,x);
   const search=gcSearchParams(input,ageId);
   const [typeId,modelId]=groupId.split(":").map(Number);
