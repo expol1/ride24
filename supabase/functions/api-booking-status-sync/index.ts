@@ -532,6 +532,7 @@ async function processPending(
 
   for (const booking of bookings) {
     const provider = booking.partner.api_provider || "custom";
+    if(provider==="gocars")continue; // only existing paid workflow may reconcile GoCars receipts
     const deadline = responseDeadline(
       booking.partner_response_deadline,
       booking.created_at,
@@ -751,6 +752,7 @@ async function cancelFinalized(
     }
 
     const provider = booking.partner.api_provider || "custom";
+    if(provider==="gocars")continue; // only existing paid workflow may reconcile GoCars receipts
 
     try {
       // Credentials pozostają używane dla istniejących bookingów nawet wtedy,

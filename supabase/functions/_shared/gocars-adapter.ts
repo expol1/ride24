@@ -1,5 +1,6 @@
 import { type ApiLocation, type ApiVehicleGroup, type PartnerApiCredentials } from "./partner-api.ts";
 import { makeGoCarsRead } from "./gocars-read.ts";
+import { gcSandboxCredentialAllowed } from "./gocars-environment.mjs";
 import { gcPricingModel, gcCatalogFromQuotes } from "./gocars-pricing.mjs";
 import { gcCatalogGroup, gcLocation, gcGroupId, gcSearchParams, gcQuoteParams, gcPricedGroup, gcAgeGroup, gcInsuranceIds, gcSelectedExtras, gcReceipt, gcReservationRequest } from "./gocars-contract.mjs";
 
@@ -38,7 +39,7 @@ export async function gocarsGroups(c:PartnerApiCredentials):Promise<ApiVehicleGr
   return groups as ApiVehicleGroup[];
 }
 export async function gocarsSearch(c:PartnerApiCredentials,input:Search):Promise<ApiVehicleGroup[]> {
-  if(!gocarsLiveSalesAllowed(c))return [];
+  if(!gcSandboxCredentialAllowed(c,(k:string)=>Deno.env.get(k)) && !gocarsLiveSalesAllowed(c))return [];
   return await gocarsReadOffers(c,input);
 }
 // Used by controlled integration tests; not a public-search bypass.
@@ -66,7 +67,8 @@ export async function gocarsReadOffers(c:PartnerApiCredentials,input:Search,age?
     const cacheKey=JSON.stringify([typeId,extras]);
     if(!quoted.has(cacheKey))quoted.set(cacheKey,await api.quote(gcQuoteParams(search,typeId,a.model_id,extras)));
     const offer=gcPricedGroup(group,a,quoted.get(cacheKey),search,reviewed,extras);
-    result.push({...offer,features:{...offer.features,minimum_driver_age:x.minimum_age,max_driver_age:x.maximum_age,min_license_years:x.min_license_years},driver_included:true} as ApiVehicleGroup);
+    gcPricingModel(quoted.get(cacheKey),reviewed);
+    result.push({...offer,features:{...offer.features,minimum_driver_age:x.minimum_age,max_driver_age:x.maximum_age,min_license_years:x.min_license_years},driver_included:false} as ApiVehicleGroup);
   }
   return result;
 }
@@ -114,7 +116,10 @@ export async function gocarsSandboxCreate(c:PartnerApiCredentials,prepared:any) 
   if(!String(prepared.customer?.email).endsWith("@example.com"))throw Error("GOCARS_TEST_CUSTOMER_REQUIRED");
   const reply:any=await api.create(request);
   if(reply?.status!=="OK"||!reply.id)throw Error("GOCARS_CREATE_RECEIPT_UNKNOWN");
-  return gcReceipt(await api.reservation(String(reply.id)),reply.id,prepared);
+  const ref=String(reply.id);
+  if(!/^[1-9]\d*$/.test(ref))throw Error("GOCARS_CREATE_RECEIPT_UNKNOWN");
+  try {return gcReceipt(await api.reservation(ref),ref,prepared);}
+  catch {return {reference:ref,booking_reference:ref,status:"pending",needs_manual_review:true};}
 }
 export async function gocarsSandboxCancel(c:PartnerApiCredentials,reference:string,prepared:any) {
   // Never touch the supplier's pre-existing read-only fixture reservations.

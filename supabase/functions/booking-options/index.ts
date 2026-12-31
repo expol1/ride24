@@ -1,4 +1,5 @@
 import { makeApiBookingOptions, readArventExtrasCatalog, readArventOfferExtras } from "../_shared/api-booking-options.ts";
+import { makeGoCarsBookingOptions } from "../_shared/gocars-booking-options.ts";
 import { makeKayfleetBookingOptions } from "../_shared/kayfleet-booking-options.ts";
 import { driverAgeAllowed, driverAgeLimits } from "../_shared/driver-age.mjs";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
@@ -260,6 +261,10 @@ serve(async(req: Request)=>{
       }});
     }
     if(partner.provider_type==='api') {
+      if(partner.api_provider==='gocars') {
+        await assertApiPricingCompatible(admin,car.partner_id,partner.api_provider);
+        return jsonResponse(req,await makeGoCarsBookingOptions(admin,user,car,body,driverAges));
+      }
       if(partner.api_provider==='kayfleet' && body.api_quote_id) {
         await assertApiPricingCompatible(admin,car.partner_id,partner.api_provider || "custom");
         return jsonResponse(req,await makeKayfleetBookingOptions(admin,user,car,body,driverAges));

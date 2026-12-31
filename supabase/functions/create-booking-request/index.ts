@@ -999,6 +999,13 @@ serve(async (req) => {
       }, 409);
     }
 
+    const isGoCarsBooking=car.partner.api_provider==="gocars";
+    if(isGoCarsBooking) {
+      const {loadPartnerCredentials}=await import("../_shared/partner-api.ts");
+      const {gcSandboxCredentialAllowed}=await import("../_shared/gocars-environment.mjs");
+      if(!gcSandboxCredentialAllowed(await loadPartnerCredentials(admin,car.partner_id),(k:string)=>Deno.env.get(k))
+        ||!String(user.email||"").endsWith("@example.com")||body.pricing_version!==2)throw quoteChanged();
+    }
     // A physical, named bank debit card is mandatory for AVIA Ride24 rentals
     // even when paying cash. Never collect/store actual card data here.
     const isAvia = car.partner_id === "91e04805-31da-4242-9e6f-b6075019d784";
@@ -1151,6 +1158,10 @@ serve(async (req) => {
       && Number(car.partner.min_license_years) >= 1
       && Number(car.partner.min_license_years) <= 50
       ? Number(car.partner.min_license_years) : 0;
+    if (isGoCarsBooking && ((arventLicenseYears(mainDriverLicenseSince,startDate.text)??0)<1 ||
+      (additionalDriverId&&(arventLicenseYears(savedAdditionalDriverLicenseSince,startDate.text)??0)<1))) {
+      return jsonResponse(req,{code:"GOCARS_LICENCE_TENURE",error:"Każdy kierowca musi mieć prawo jazdy od co najmniej roku.",error_en:"Each driver must have held a driving licence for at least one year."},400);
+    }
     if (localMinLicenseYears > 0) {
       const mainYears = arventLicenseYears(mainDriverLicenseSince, startDate.text);
       if (mainYears === null) {
@@ -1516,6 +1527,7 @@ serve(async (req) => {
       const raw=quoteClaim?.row.raw_response;
       pricingItemsSnapshot=assertApiOptionsQuote(raw,body,user.id,
         [mainDriverAge,...(additionalDriverAge!==null?[additionalDriverAge]:[])]);
+      if(isGoCarsBooking && (!pricingItemsSnapshot || !quoteClaim || !isRecord(raw) || !isRecord(raw.provider_quote_data)))throw quoteChanged();
       if (isPremtimiBooking) {
         const {buildAcceptedRequest}=await import("../_shared/premtimi-fulfillment.mjs");
         if (!pricingItemsSnapshot || !quoteClaim || !isRecord(raw) || !isRecord(raw.premtimi)) throw quoteChanged();
@@ -1677,8 +1689,8 @@ serve(async (req) => {
       client_email: cleanText(user.email, 254),
       main_driver_name: mainDriverName,
       main_driver_age: mainDriverAge,
-      ...(isPremtimiBooking || isArventBooking || isRentACarZoneBooking || localMinLicenseYears > 0 ? { main_driver_license_since: mainDriverLicenseSince } : {}),
-      ...((car.partner.provider_type === "local" || (isArventBooking && additionalDriverId) || (isRentACarZoneBooking && additionalDriverId)) && savedAdditionalDriverLicenseSince
+      ...(isGoCarsBooking || isPremtimiBooking || isArventBooking || isRentACarZoneBooking || localMinLicenseYears > 0 ? { main_driver_license_since: mainDriverLicenseSince } : {}),
+      ...((car.partner.provider_type === "local" || (isGoCarsBooking && additionalDriverId) || (isArventBooking && additionalDriverId) || (isRentACarZoneBooking && additionalDriverId)) && savedAdditionalDriverLicenseSince
         ? { additional_driver_license_since: savedAdditionalDriverLicenseSince } : {}),
       ...(localMinLicenseYears > 0 ? { min_license_years_snapshot: localMinLicenseYears } : {}),
       add_driver_name: additionalDriverName,

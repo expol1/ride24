@@ -75,3 +75,17 @@ test("local budget stays under supplier pricing limit and honors Retry-After",()
   assert.throws(()=>gcRateBudget("test","/models",80000));
   gcRateBudget("test","/models",91000);
 });
+import {gcSandboxCheckoutEnabled,gcSandboxCredentialAllowed} from "./gocars-environment.mjs";
+test("isolated checkout refuses production, live host, live Stripe and absent switches",()=>{
+  const vals={SUPABASE_URL:"http://localhost:54321",RIDE24_DEPLOYMENT_ENVIRONMENT:"test",GOCARS_SANDBOX_CHECKOUT_ENABLED:"true",
+    GOCARS_SANDBOX_WRITE_ALLOWED:"true",STRIPE_SECRET_KEY:"sk_test_fixture"};
+  const env=k=>vals[k];
+  assert.equal(gcSandboxCheckoutEnabled(env),true);
+  assert.equal(gcSandboxCredentialAllowed({api_url:"https://sandbox.gocars.gr/api/v2",auth_type:"bearer",
+    gocars_config:{host:"sandbox.gocars.gr",reviewed:true,sandbox_checkout_approved:true}},env),true);
+  assert.equal(gcSandboxCredentialAllowed({api_url:"https://autorentcorfu.gocars.gr/api/v2",auth_type:"bearer",
+    gocars_config:{host:"autorentcorfu.gocars.gr",reviewed:true,sandbox_checkout_approved:true}},env),false);
+  assert.equal(gcSandboxCheckoutEnabled(k=>({...vals,SUPABASE_URL:"https://zwyerdeuvyzgkgwglowr.supabase.co"})[k]),false);
+  assert.equal(gcSandboxCheckoutEnabled(k=>({...vals,STRIPE_SECRET_KEY:"sk_live_fixture"})[k]),false);
+  assert.equal(gcSandboxCheckoutEnabled(k=>({...vals,GOCARS_SANDBOX_WRITE_ALLOWED:"false"})[k]),false);
+});

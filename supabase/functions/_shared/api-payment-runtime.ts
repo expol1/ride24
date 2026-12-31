@@ -79,6 +79,12 @@ export async function runApiPayment(admin:any,stripe:any,id:string) {
        await load();
        return arventLookupByAgencyReference(credentials,w.prepared_quote);
      }
+     // GoCars: a known reference is read and fully reconciled against the
+     // immutable prepared quote; never repeat an ambiguous POST.
+     if(w.prepared_quote?.provider==='gocars'&&w.prepared_quote.ride24_booking_id===id){
+       if(w.last_error==='CANCELLED_DURING_DISPATCH')return null;
+       await load();return readPaidProviderStatus(credentials,w.provider_reference,w.prepared_quote);
+     }
      if(w.last_error==='PROVIDER_RESPONSE_REQUIRES_REVIEW'||w.last_error==='CANCELLED_DURING_DISPATCH')return null;
      await load();return readPaidProviderStatus(credentials,w.provider_reference,w.prepared_quote);
    },

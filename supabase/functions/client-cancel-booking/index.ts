@@ -351,14 +351,16 @@ async function cancelAtApi(
       admin,
       booking.partner_id,
     );
-    const response = await cancelProviderBooking(
-      booking.partner.api_provider,
-      credentials,
-      booking.api_booking_reference,
-      {
-        idempotency_key: `ride24:cancel:${booking.id}`,
-        reason: "client_cancelled",
-      },
+    const response = booking.partner.api_provider==="gocars" ? await (async()=>{
+      const {data:w,error}=await admin.from("api_booking_workflows").select("provider_reference,prepared_quote")
+        .eq("booking_id",booking.id).maybeSingle();
+      if(error||!w||w.provider_reference!==booking.api_booking_reference||w.prepared_quote?.ride24_booking_id!==booking.id)
+        throw Error("GOCARS_CANCELLATION_BINDING_REQUIRED");
+      const {cancelPaidGoCars}=await import("../_shared/gocars-paid-fulfillment.ts");
+      return cancelPaidGoCars(credentials,booking.api_booking_reference!,w.prepared_quote);
+    })() : await cancelProviderBooking(
+      booking.partner.api_provider, credentials, booking.api_booking_reference,
+      {idempotency_key: `ride24:cancel:${booking.id}`,reason:"client_cancelled"},
     );
 
     assertSupplierCancellation(response, booking.api_booking_reference);

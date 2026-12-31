@@ -1,3 +1,4 @@
+import {gocarsPaymentApproved,revalidatePaidGoCars,createPaidGoCars,readPaidGoCarsStatus,cancelPaidGoCars} from "./gocars-paid-fulfillment.ts";
 import { aggregatorAvailability, aggregatorQuoteOptions, aggregatorBook, aggregatorStatus } from './renteon-aggregator.ts';
 import { arventSearch, arventCreateBooking, arventBookingStatus, arventCancelBooking } from './arvent-kolaycar.ts';
 import { arventLicenseEligible } from './arvent-driver-eligibility.mjs';
@@ -68,7 +69,8 @@ async function rczOperations(credentials:any,prepared?:any,{forWrite=true,payer=
 export function hasPaidFulfillmentAdapter(provider:unknown,partnerId?:unknown) {
  if(partnerId===RCZ_ID) return rczPaymentPossible();
  if(partnerId===PREMTIMI_ID) return premtimiPaymentPossible();
- return (provider==='kayfleet'&&kayfleetPaymentApproved())
+ return (provider==='gocars'&&gocarsPaymentApproved())
+  ||(provider==='kayfleet'&&kayfleetPaymentApproved())
   ||provider==='renteon_aggregator'
   ||(provider==='arvent_kolaycar'&&arventPaymentApproved())
   // Caravel: same shared Stripe-first workflow; disabled until both server flags are set.
@@ -107,6 +109,7 @@ export async function revalidatePaidProvider(credentials:any,booking:any,quote:a
    }
  }
  if(!hasPaidFulfillmentAdapter(booking.partners.api_provider))fail('ADAPTER_NOT_READY');
+ if(booking.partners.api_provider==='gocars')return revalidatePaidGoCars(credentials,booking,quote);
  if(booking.partners.api_provider==='kayfleet')
   return revalidatePaidKayfleet(credentials,booking,quote);
  if(booking.partners.api_provider==='arvent_kolaycar')
@@ -302,6 +305,7 @@ export async function createPaidProvider(credentials:any,input:any) {
      throw e;
    }
  }
+ if(input?.provider==='gocars')return createPaidGoCars(credentials,input);
  if(input?.provider==='kayfleet') return createPaidKayfleet(credentials,input);
  if(input?.provider==='caravel')return createPaidCaravel(credentials,input);
  if(input?.provider==='arvent_kolaycar'){
@@ -319,6 +323,7 @@ export async function createPaidProvider(credentials:any,input:any) {
 // Ride24-initiated cancellation after the supplier approval deadline. Only
 // Arvent uses it; the result is "cancelled" only after GET shows status 3.
 export async function cancelPaidProviderAfterTimeout(credentials:any,reference:string,prepared:any) {
+ if(prepared?.provider==='gocars')return cancelPaidGoCars(credentials,reference,prepared);
  if(prepared?.provider==='kayfleet')return cancelPaidKayfleetAfterTimeout(credentials,reference,prepared);
  if(RCZ_PROVIDERS.includes(prepared?.provider)) {
    // Rent a Car Zone pending deadline: an in-flight booking can be cancelled
@@ -342,6 +347,7 @@ export async function readPaidProviderStatus(credentials:any,reference:string,pr
    gates.assertPreparedEnvironment(prepared,environment);
    return ops.receipt((await api.booking(reference)).data,prepared.request);
  }
+ if(prepared?.provider==='gocars')return readPaidGoCarsStatus(credentials,reference,prepared);
  if(prepared?.provider==='kayfleet')return readPaidKayfleetStatus(credentials,reference,prepared);
  if(prepared?.provider==='caravel')return readPaidCaravelStatus(credentials,reference,prepared);
  if(prepared?.provider==='arvent_kolaycar'){

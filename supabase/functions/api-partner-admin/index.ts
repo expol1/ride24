@@ -791,6 +791,8 @@ async function syncPartner(
     if(partner.api_provider==="gocars" && new URL(credentials.api_url).hostname==="sandbox.gocars.gr"
       && (Deno.env.get("SUPABASE_URL")||"").includes("zwyerdeuvyzgkgwglowr"))
       throw new Error("GoCars sandbox: synchronizacja tylko w środowisku testowym");
+    const gocarsSandboxActive=partner.api_provider==="gocars" && partner.api_enabled===true &&
+      (await import("../_shared/gocars-environment.mjs")).gcSandboxCredentialAllowed(credentials,(k:string)=>Deno.env.get(k));
     const locations = await fetchProviderLocations(
       partner.api_provider,
       credentials,
@@ -839,7 +841,7 @@ async function syncPartner(
       return_fee_amount: location.return_fee_amount ?? null,
       contact_required: location.contact_required === true,
       // KayFleet points are staged, never published before partner activation.
-      active: partner.api_provider === "gocars" ? false : partner.api_provider === "kayfleet"
+      active: partner.api_provider === "gocars" ? (gocarsSandboxActive && location.active !== false) : partner.api_provider === "kayfleet"
         ? (partner.api_enabled === true && location.active !== false)
         : location.active !== false,
     }));
@@ -868,9 +870,9 @@ async function syncPartner(
       },
       mileage_limit: group.mileage_limit ?? null,
       deposit_amount: partner.api_provider === 'kayfleet' ? 0 : (group.deposit_amount ?? null),
-      ...(partner.api_provider === 'kayfleet' ? {min_driver_age: 25} : {}),
+      ...(["kayfleet","gocars"].includes(partner.api_provider||"") ? {min_driver_age: 25} : {}),
       driver_included: group.driver_included === true,
-      active: partner.api_provider === "gocars" ? false : partner.api_provider === "kayfleet"
+      active: partner.api_provider === "gocars" ? (gocarsSandboxActive && group.active !== false) : partner.api_provider === "kayfleet"
         ? (partner.api_enabled === true && group.active !== false)
         : group.active !== false,
     }));
@@ -989,7 +991,11 @@ function ensureCommerciallyActive(partner: PartnerRow): void {
 }
 
 async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise<void> {
-  if(partner.api_provider==="gocars")throw new Error("GoCars: aktywacja API zablokowana do certyfikacji E2E i zatwierdzenia warunków LIVE");
+  if(partner.api_provider==="gocars") {
+    const {gcSandboxCredentialAllowed}=await import("../_shared/gocars-environment.mjs");
+    if(!gcSandboxCredentialAllowed(await loadPartnerCredentials(admin,partner.id),(k:string)=>Deno.env.get(k)))
+      throw new Error("GoCars: aktywacja LIVE zablokowana do certyfikacji E2E i zatwierdzenia warunków LIVE");
+  }
   if (partner.id === PREMTIMI_PARTNER_ID) {
     const { premtimiEnvironment, premtimiAirportRoutesEnabled } = await import("../_shared/premtimi-environment.mjs");
     const credentials = await loadPartnerCredentials(admin, partner.id);
@@ -1086,7 +1092,7 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
       ...(partner.api_provider === "kayfleet" ? { kayfleet_certified: true } : {}) },
   }).eq("id", partner.id);
   if (error) throw new Error("Nie udało się aktywować partnera API");
-  if (partner.api_provider === "kayfleet") {
+  if (partner.api_provider === "kayfleet" || partner.api_provider === "gocars") {
     // Staged points/groups were intentionally inactive until the release.
     // Publish only after the same production gate has approved the partner.
     const l=await admin.from("partner_locations").update({active:true})
@@ -1102,7 +1108,7 @@ async function activatePartner(admin: AdminClient, partner: PartnerRow): Promise
         admin.from("car_classes").update({active:false})
           .eq("partner_id",partner.id).eq("is_api_managed",true),
       ]);
-      throw new Error("KayFleet: publikacja floty nieudana, integracja została wyłączona");
+      throw new Error(partner.api_provider==="gocars" ? "GoCars: publikacja floty testowej nieudana, integracja została wyłączona" : "KayFleet: publikacja floty nieudana, integracja została wyłączona");
     }
   }
 }
@@ -1116,7 +1122,7 @@ async function deactivatePartner(admin: AdminClient, partnerId: string): Promise
     ...(!keepsApiSettings(partnerId) && currentPartner?.api_provider !== "gocars" ? { api_settings: { configured: true, status: "disabled" } } : {}),
   }).eq("id", partnerId);
   if (error) throw new Error("Nie udało się wyłączyć partnera API");
-  if (partnerId === "776e8e67-0d41-4349-801c-f48fecfdc1d5") {
+  if (partnerId === "776e8e67-0d41-4349-801c-f48fecfdc1d5" || currentPartner?.api_provider==="gocars") {
     // The global autocomplete looks at active partner_locations, not only
     // api_enabled. Hide all Fast Rent points and classes on deactivation.
     const l=await admin.from("partner_locations").update({active:false})
