@@ -1647,6 +1647,10 @@
             font-weight: 500;
         }
 
+        html[lang="pl"] .footer-directory-link[lang="en"],
+        html[lang="en"] .footer-directory-link[lang="pl"] { display: none; }
+        .footer-links { flex-wrap: wrap; row-gap: 8px; }
+
         .footer-links a:hover { 
             color: white;
         }
@@ -4376,6 +4380,8 @@ html[lang="pl"] #ride24-android.r24p7 .r24p7-en { display:none; }
             <a href="javascript:void(0)" onclick="openLegal('regulamin')" data-pl="Regulamin" data-en="Terms">Regulamin</a>
             <a href="javascript:void(0)" onclick="openLegal('polityka')" data-pl="Polityka prywatności" data-en="Privacy Policy">Polityka prywatności</a>
             <a href="javascript:void(0)" onclick="openLegal('kontakt')" data-pl="Kontakt" data-en="Contact">Kontakt</a>
+            <a class="footer-directory-link" lang="pl" href="/kierunki">Kierunki wynajmu</a>
+            <a class="footer-directory-link" lang="en" href="/destinations">Rental destinations</a>
         </div>
 
         <div class="saas-social-container">

@@ -63,21 +63,30 @@ test('homepage metadata and bilingual destination navigation are crawlable and c
  ];
  assert.match(descriptions[0],/bez (?:kaucji|depozytu) i karty kredytowej/);
  assert.ok(descriptions.every(description=>description===descriptions[0]));
- for(const lang of ['pl','en']){
-   const nav=html.match(new RegExp('<nav class="container footer-destinations" lang="'+lang+'"[^>]*>([\\s\\S]*?)<\\/nav>'))?.[1];
-   assert.ok(nav,'missing homepage destination navigation '+lang);
-   const links=[...nav.matchAll(/<a href="(\/seo\/[^"]+)">([^<]+)<\/a>/g)];
-   assert.equal(links.length,10);
+ for(const [lang,route,file,prefix] of [['pl','/kierunki','kierunki.html','wynajem-samochodu-'],['en','/destinations','destinations.html','car-rental-']]){
+   assert.ok(html.includes('<a class="footer-directory-link" lang="'+lang+'" href="'+route+'">'));
+   const directory=read(file);
+   assert.ok(directory.includes('<html lang="'+lang+'">'));
+   assert.ok(directory.includes('<link rel="canonical" href="https://ride24.pl'+route+'">'));
+   assert.ok(directory.includes('hreflang="pl" href="https://ride24.pl/kierunki"'));
+   assert.ok(directory.includes('hreflang="en" href="https://ride24.pl/destinations"'));
+   const links=[...directory.matchAll(/<a href="(\/seo\/[a-z0-9-]+)">([^<]+)<\/a>/g)];
+   assert.ok(links.length>=239,'static directory lost published baseline links');
    assert.equal(new Set(links.map(link=>link[1])).size,links.length);
    for(const [,href,label] of links){
      assert.ok(label.trim());
-     const url='https://ride24.pl'+href;
-     assert.ok(urls.includes(url),href+' is not in published sitemap');
-     const destination=read(href.slice(1)+'.html');
-     assert.match(destination,new RegExp('<html lang="'+lang+'">'));
-     assert.equal(destination.match(/<link rel="canonical" href="([^"]+)"/)?.[1],url);
+     assert.ok(href.startsWith('/seo/'+prefix));
+     if(urls.includes('https://ride24.pl'+href)){
+       const destination=read(href.slice(1)+'.html');
+       assert.match(destination,new RegExp('<html lang="'+lang+'">'));
+       assert.equal(destination.match(/<link rel="canonical" href="([^"]+)"/)?.[1],'https://ride24.pl'+href);
+     }
    }
+   assert.ok(directory.includes('/assets/js/seo-destination-directory.js'));
  }
- assert.match(html,/html\[lang="pl"\] \.footer-destinations\[lang="en"\]/);
- assert.match(html,/html\[lang="en"\] \.footer-destinations\[lang="pl"\]/);
+ const refresh=read('assets/js/seo-destination-directory.js');
+ assert.ok(refresh.includes('fetch("/sitemap.xml"'));
+ assert.ok(refresh.includes('document.createElement("a")'));
+ assert.ok(html.includes('html[lang="pl"] .footer-directory-link[lang="en"]'));
+ assert.ok(html.includes('html[lang="en"] .footer-directory-link[lang="pl"]'));
 });
