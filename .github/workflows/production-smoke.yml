@@ -1,0 +1,73 @@
+name: Ride24 WWW production smoke
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Test phase
+        type: choice
+        options: [standalone, before, after]
+        default: standalone
+      baseline_run_id:
+        description: Optional previous GitHub Actions run ID (for after comparison)
+        type: string
+        required: false
+  pull_request:
+    paths:
+      - 'tests/production-smoke/**'
+      - '.github/workflows/production-smoke.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/production-smoke/test_run.py
+  production-read-only:
+    if: github.event_name == 'workflow_dispatch'
+    needs: self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate baseline run ID
+        if: inputs.baseline_run_id != ''
+        env:
+          RUN_ID: ${{ inputs.baseline_run_id }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
+      - name: Download previous report
+        if: inputs.baseline_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ride24-qa-report
+          path: .qa-baseline
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.baseline_run_id }}
+      - name: Run read-only public checks
+        env:
+          PHASE: ${{ inputs.phase }}
+          RUN_ID: ${{ inputs.baseline_run_id }}
+        run: |
+          args=(--phase "$PHASE" --report .qa-output/report.json)
+          if [[ -n "$RUN_ID" ]]; then args+=(--baseline .qa-baseline/report.json); fi
+          python tests/production-smoke/run.py "${args[@]}"
+      - name: Save QA report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ride24-qa-report
+          path: .qa-output/report.json
+          if-no-files-found: warn
+          retention-days: 7
