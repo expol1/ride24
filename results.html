@@ -235,6 +235,8 @@
     <script src="assets/helper/turnstileWidget.js?v=20261127a" defer></script>
 <link rel="stylesheet" href="assets/css/brand-logo.css?v=20261019b">
 <style>.ride24-turnstile{display:block;width:100%;min-height:65px;margin:12px auto 0 auto;}</style>
+<link rel="stylesheet" href="assets/css/password-visibility.css?v=20270102a">
+<script src="assets/helper/passwordVisibility.js?v=20270102a" defer></script>
 </head>
 <body>
 
@@ -284,7 +286,7 @@
         </div>
     </div>
 
-   <div id="authModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
+   <div id="authModal" data-r24-password-scope style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
     <div style="background:var(--blue); color:white; width:100%; max-width:400px; border-radius:30px; padding:40px; position:relative; box-shadow:0 25px 50px rgba(0,0,0,0.4);">
         <span onclick="closeAuth()" style="position:absolute; top:20px; right:20px; font-size:24px; cursor:pointer; color:white;">×</span>
         <h2 id="modalTitle" style="text-align:center; margin-bottom:25px; color:white;" data-pl="Logowanie" data-en="Login">Logowanie</h2>
@@ -292,7 +294,9 @@
         <div>
             <input type="text" id="reg-name" style="display:none; width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;" placeholder="Imię i nazwisko" data-pl="Imię i nazwisko" data-en="Full Name">
             <input type="email" id="auth-email" placeholder="Adres e-mail" data-pl="Adres e-mail" data-en="Email address" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
-            <input type="password" id="auth-password" placeholder="Hasło (min. 8 znaków)" data-pl="Hasło (min. 8 znaków)" data-en="Password (min. 8 characters)" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
+            <div class="r24-password-field" style="margin-bottom:12px;">
+                <input type="password" id="auth-password" placeholder="Hasło (min. 8 znaków)" data-pl="Hasło (min. 8 znaków)" data-en="Password (min. 8 characters)" style="width:100%; padding:14px; border:none; border-radius:12px; outline:none; color:#0F172A;" data-r24-password autocapitalize="none" spellcheck="false" autocorrect="off">
+            </div>
             
             <div id="reg-terms-group" style="display:none; margin-bottom: 15px;">
                 <label style="display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: #CBD5E1; cursor: pointer; line-height: 1.4; text-align: left;">
@@ -1559,6 +1563,7 @@ localStorage.setItem("bookingFlowVersion", "v2");
         }
 
         function toggleMode() {
+            window.Ride24PasswordVisibility?.mask(document.getElementById("authModal"));
             authMode = authMode === "login" ? "register" : "login";
             const isReg = authMode === "register";
             const lang = localStorage.getItem("lang") || "pl";

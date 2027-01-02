@@ -350,7 +350,7 @@
         #partnerEmailModal .form-group { margin-bottom:0; }
         #partnerEmailModal .modal-box { max-width:470px; }
         #partnerEmailModal .modal-body { display:flex; flex-direction:column; gap:12px; }
-        #partnerEmailModal input[type="email"], #partnerEmailModal input[type="password"] { width:100%; padding:10px 12px; border:1px solid #CBD5E1; border-radius:8px; background:white; }
+        #partnerEmailModal input[type="email"], #partnerEmailModal input[data-r24-password] { width:100%; padding:10px 12px; border:1px solid #CBD5E1; border-radius:8px; background:white; }
         #partnerEmailModal [hidden] { display:none !important; }
         #partnerEmailStatus:not(:empty) { padding:10px; background:white; border-radius:8px; font-size:13px; line-height:1.5; }
         @media(max-width:480px) { .r24-email-inline { flex-wrap:wrap; } #partnerEmailModal .modal-box { max-width:100%; } }
@@ -1318,6 +1318,8 @@ async>
 <link rel="stylesheet" href="assets/css/partner-bookings-ux.css?v=20261115dashclock3">
 <link rel="stylesheet" href="assets/css/partner-fleet-locations-ux.css?v=20261118simple1">
 <link rel="stylesheet" href="assets/css/partner-android-showcase.css?v=20261029a">
+<link rel="stylesheet" href="assets/css/password-visibility.css?v=20270102a">
+<script src="assets/helper/passwordVisibility.js?v=20270102a" defer></script>
 </head>
 <body>
 
@@ -2279,7 +2281,7 @@ Dodaj opinię o Partnerze
     </div>
 
    
-<div id="passwordModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(2,6,23,0.8); backdrop-filter:blur(8px); align-items:center; justify-content:center; padding: 20px;">
+<div id="passwordModal" data-r24-password-scope style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(2,6,23,0.8); backdrop-filter:blur(8px); align-items:center; justify-content:center; padding: 20px;">
         <div style="background:white; width:100%; max-width:400px; border-radius:16px; overflow:hidden; display:flex; flex-direction:column; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);">
             <div style="padding: 20px 30px; border-bottom: 1px solid var(--border); background: #F8FAFC;">
                 <h2 id="pwdModalTitle" style="font-size: 18px; font-weight: 800; color: var(--text);" data-pl="Bezpieczeństwo – Zmiana hasła" data-en="Security – Change Password">Security – Change Password</h2>
@@ -2288,11 +2290,15 @@ Dodaj opinię o Partnerze
             <div style="padding: 30px; display: flex; flex-direction: column; gap: 15px;">
                 <div class="form-group" style="margin-bottom:0;">
                     <label style="display:block; font-size: 12px; font-weight: 700; margin-bottom: 5px;" data-pl="Nowe hasło" data-en="New Password">New Password</label>
-                    <input type="password" id="new-partner-pwd" placeholder="Min. 8 characters" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px;" data-pl="Min. 8 znaków" data-en="Min. 8 characters">
+                    <div class="r24-password-field">
+                        <input type="password" id="new-partner-pwd" placeholder="Min. 8 characters" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px;" data-pl="Min. 8 znaków" data-en="Min. 8 characters" autocomplete="new-password" data-r24-password autocapitalize="none" spellcheck="false" autocorrect="off">
+                    </div>
                 </div>
                 <div class="form-group" style="margin-bottom:0;">
                     <label style="display:block; font-size: 12px; font-weight: 700; margin-bottom: 5px;" data-pl="Potwierdź nowe hasło" data-en="Confirm New Password">Confirm New Password</label>
-                    <input type="password" id="confirm-partner-pwd" placeholder="Repeat password" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px;" data-pl="Powtórz hasło" data-en="Repeat password">
+                    <div class="r24-password-field">
+                        <input type="password" id="confirm-partner-pwd" placeholder="Repeat password" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px;" data-pl="Powtórz hasło" data-en="Repeat password" autocomplete="new-password" data-r24-password autocapitalize="none" spellcheck="false" autocorrect="off">
+                    </div>
                 </div>
 
                 <div id="force-terms-group" style="display: none; margin-top: 5px;">
@@ -2312,7 +2318,7 @@ Dodaj opinię o Partnerze
         </div>
     </div>
 
-<div class="modal-overlay" id="partnerEmailModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="partnerEmailModalTitle">
+<div class="modal-overlay" id="partnerEmailModal" data-r24-password-scope role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="partnerEmailModalTitle">
   <div class="modal-box">
     <div class="modal-header">
       <h2 id="partnerEmailModalTitle" data-pl="Zmiana e-maila" data-en="Change email">Change email</h2>
@@ -2334,11 +2340,13 @@ Dodaj opinię o Partnerze
         <label for="partnerEmailNew" data-pl="Nowy adres e-mail" data-en="New email address">New email address</label>
         <input type="email" id="partnerEmailNew" maxlength="254" autocomplete="off" inputmode="email">
       </div>
-      <div id="partnerEmailLoginOptions" hidden style="display:flex;flex-direction:column;gap:12px;">
+      <div id="partnerEmailLoginOptions" data-r24-password-scope hidden style="display:flex;flex-direction:column;gap:12px;">
         <p style="margin:0;font-size:13px;color:#475569;"><span data-pl="Aktualny login" data-en="Current sign-in email">Current sign-in email</span>: <strong id="partnerEmailCurrentLogin">—</strong></p>
         <div class="form-group">
           <label for="partnerEmailPassword" data-pl="Aktualne hasło" data-en="Current password">Current password</label>
-          <input type="password" id="partnerEmailPassword" autocomplete="current-password">
+          <div class="r24-password-field">
+              <input type="password" id="partnerEmailPassword" autocomplete="current-password" data-r24-password autocapitalize="none" spellcheck="false" autocorrect="off">
+          </div>
         </div>
         <div>
           <div style="font-size:12px;font-weight:700;margin-bottom:6px;" data-pl="Weryfikacja bezpieczeństwa" data-en="Security check">Security check</div>
