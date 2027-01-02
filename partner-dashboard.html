@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="assets/css/partner-languages.css?v=20261023a">
-    <script src="assets/i18n/partner-panel.js?v=20261118locscope1"></script>
+    <script src="assets/i18n/partner-panel.js?v=20270102privateagreement1"></script>
     <script src="assets/helper/partnerI18n.js?v=20261024fr1"></script>
 
     <title>Partner Panel - Ride24</title>
@@ -2874,7 +2874,6 @@ async function executeDelete() {
         profile_completed,
         account_status,
         agreement_accepted,
-        agreement_snapshot,
         currency,
         custom_agreement_pending,
         company_name,
@@ -3260,7 +3259,7 @@ const updateData = {
                     .from("partners")
                     .update(updateData)
                     .eq("user_id", session.user.id)
-                    .select();
+                    .select("id");
 
                 if(error) throw error;
                 if(!data || data.length === 0) throw new Error(partnerText("Błąd zapisu do bazy.", "Database save failed."));
@@ -3293,7 +3292,7 @@ const updateData = {
                 const { data, error } = await db.from("partners")
                     .update({ active: isActive })
                     .eq("user_id", session.user.id)
-                    .select();
+                    .select("id");
                 
                 if (error) throw error;
                 if (!data || data.length === 0) throw new Error(partnerText("Brak uprawnień do zmiany statusu!", "You are not allowed to change this status."));
@@ -6150,13 +6149,24 @@ async function signAgreement() {
 }
 
 // Funkcja otwierająca podgląd
-function showSignedAgreement() {
-    if (partnerData && partnerData.agreement_snapshot) {
-        try {
+async function showSignedAgreement() {
+    if (!partnerData?.id) {
+        alert(partnerText("Brak danych partnera. Odśwież stronę.", "Partner data is missing. Refresh the page."));
+        return;
+    }
+    const requestedPartnerId = partnerData.id;
+    try {
+        const { data, error } = await db.rpc("ride24_get_partner_private_agreement", { p_partner_id: requestedPartnerId });
+        if (error || !data || data.partner_id !== requestedPartnerId) {
+            alert(partnerText("Nie udało się pobrać umowy. Spróbuj ponownie.", "Could not retrieve the agreement. Please try again."));
+            return;
+        }
+        if (partnerData?.id !== requestedPartnerId) return;
+        if (data.agreement_snapshot) {
             // 2. DETEKCJA JĘZYKA W PODGLĄDZIE POPRZEZ PARSOWANIE JSON
-            const snapshot = JSON.parse(partnerData.agreement_snapshot);
+            const snapshot = typeof data.agreement_snapshot === "string" ? JSON.parse(data.agreement_snapshot) : data.agreement_snapshot;
             if (snapshot?.source === "custom_pdf") {
-                window.Ride24CustomAgreement.showSigned(
+                await window.Ride24CustomAgreement.showSigned(
                     snapshot, partnerData.custom_agreement_document, db,
                     getPartnerLang() === "pl" ? "pl" : "en");
                 return;
@@ -6172,13 +6182,11 @@ function showSignedAgreement() {
             partnerLabel(document.getElementById("view-ag-close"), "Zamknij", "Close");
 
             document.getElementById("view-agreement-modal").style.display = "flex";
-        } catch (e) {
-            console.error("Błąd parsowania snapshotu", e);
-            alert(partnerText("Nie można odczytać formatu umowy. Skontaktuj się z administratorem.", "The agreement format cannot be read. Contact the administrator."));
+        } else {
+            alert(partnerText("Brak przypisanej umowy w systemie.", "Agreement not found in database."));
         }
-    } else {
-        const isEn = getPartnerLang() !== "pl";
-        alert(partnerText("Brak przypisanej umowy w systemie.", "Agreement not found in database."));
+    } catch (e) {
+        alert(partnerText("Nie można odczytać umowy. Spróbuj ponownie lub skontaktuj się z administratorem.", "The agreement cannot be read. Try again or contact the administrator."));
     }
 }
 

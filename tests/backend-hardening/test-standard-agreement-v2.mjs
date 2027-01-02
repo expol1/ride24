@@ -16,12 +16,12 @@ function extract(name){
  }
  throw Error(name);
 }
-function fixture(extra={}){
+function fixture(extra={}, privateAgreement={data:null}){
  const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://example.test'}),w=dom.window;
  const partner={id:'test-only',company_name:'Fixture & Company',address:'Fixture street',country:'Poland',region:'Test region',currency:'EUR',email:'fixture@example.test',phone:'123',representative_name:'Test',representative_surname:'Representative',discount_percent:0,...extra};
  const calls=[];
  w.__partner=partner;
- w.__db={auth:{getSession:async()=>({data:{session:{user:{id:'test-user'}}}})},rpc:async(name,args)=>{calls.push({name,args});return {data:true};}};
+ w.__db={auth:{getSession:async()=>({data:{session:{user:{id:'test-user'}}}})},rpc:async(name,args)=>{calls.push({name,args});return name==='ride24_get_partner_private_agreement'?privateAgreement:{data:true};}};
  w.alert=()=>{};w.fetch=async()=>({json:async()=>({ip:'192.0.2.1'})});w.setTimeout=()=>0;w.showToast=()=>{};
  w.eval(`let partnerData=window.__partner; const db=window.__db; let currentAgLang='en';
  function getPartnerLang(){return 'en'}
@@ -73,8 +73,20 @@ test('custom agreements bypass standard rendering and signing; pending or failed
   }finally{f.dom.window.close()}
  }
 });
-test('signed v1.3 preview uses its original snapshot unchanged',()=>{
+test('signed v1.3 preview retrieves its original snapshot through the private RPC',async()=>{
  const snapshot=JSON.stringify({version:'v1.3',lang:'en',content:'<p>Original signed v1.3 terms</p>'});
- const f=fixture({agreement_accepted:true,agreement_snapshot:snapshot});
- try{f.w.showSignedAgreement();assert.equal(f.w.document.getElementById('signed-agreement-content').innerHTML,JSON.parse(snapshot).content);assert.equal(f.partner.agreement_snapshot,snapshot);assert.equal(f.calls.length,0)}finally{f.dom.window.close()}
+ const f=fixture({agreement_accepted:true},{data:{partner_id:'test-only',agreement_snapshot:snapshot}});
+ try{await f.w.showSignedAgreement();assert.equal(f.w.document.getElementById('signed-agreement-content').innerHTML,JSON.parse(snapshot).content);assert.equal(f.partner.agreement_snapshot,undefined);assert.equal(f.calls.length,1);assert.equal(f.calls[0].name,'ride24_get_partner_private_agreement');assert.equal(f.calls[0].args.p_partner_id,'test-only')}finally{f.dom.window.close()}
+});
+test('private preview rejects missing, unauthorized or mismatched snapshots',async()=>{
+ for(const response of [{error:{code:'42501'}},{data:null},{data:{partner_id:'other',agreement_snapshot:'{"content":"wrong"}'}},{data:{partner_id:'test-only',agreement_snapshot:null}}]){
+  const f=fixture({agreement_accepted:true,agreement_snapshot:'{"content":"stale"}'},response);let alerts=0;f.w.alert=()=>alerts++;
+  try{await f.w.showSignedAgreement();assert.equal(alerts,1);assert.notEqual(f.w.document.getElementById('view-agreement-modal').style.display,'flex');assert.equal(f.calls.length,1)}finally{f.dom.window.close()}
+ }
+});
+test('private preview delegates custom PDFs to the original renderer',async()=>{
+ const doc={sha256:'test'};const snapshot={source:'custom_pdf',lang:'en'};
+ const f=fixture({agreement_accepted:true,custom_agreement_document:doc},{data:{partner_id:'test-only',agreement_snapshot:JSON.stringify(snapshot)}});let called=0;
+ f.w.Ride24CustomAgreement={showSigned:async(s,d)=>{called++;assert.equal(s.source,'custom_pdf');assert.equal(d,doc)}};
+ try{await f.w.showSignedAgreement();assert.equal(called,1)}finally{f.dom.window.close()}
 });

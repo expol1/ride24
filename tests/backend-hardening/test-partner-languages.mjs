@@ -417,7 +417,7 @@ test('guide follows the panel language unless its own language was explicitly ch
     } finally {s.dom.window.close();}
 });
 
-test('standard v2.0 stays English while panel labels localize and signed snapshots remain original', () => {
+test('standard v2.0 stays English while panel labels localize and signed snapshots remain original', async () => {
     const s=setup({stored:'el'});
     try {
         s.w.renderAgreement('el');
@@ -428,7 +428,16 @@ test('standard v2.0 stays English while panel labels localize and signed snapsho
         assert.equal(s.d.getElementById('ag-content').innerHTML,english);
         assert.match(s.d.getElementById('ag-title').textContent,/Αποδοχή/);
         const signedHTML='<h2>Original signed agreement</h2><p>Terms in English.</p>';
-        s.w.__setPartnerData({agreement_snapshot:JSON.stringify({lang:'en',content:signedHTML})});s.w.showSignedAgreement();
+        s.w.__setPartnerData({id:'test-partner'});
+        let rpcCalls=0;
+        s.w.__testDB.rpc=async (name,args)=>{
+            rpcCalls++;
+            assert.equal(name,'ride24_get_partner_private_agreement');
+            assert.equal(args.p_partner_id,'test-partner');
+            return {data:{partner_id:'test-partner',agreement_snapshot:JSON.stringify({lang:'en',content:signedHTML})},error:null};
+        };
+        await s.w.showSignedAgreement();
+        assert.equal(rpcCalls,1);
         assert.equal(s.d.getElementById('signed-agreement-content').innerHTML,signedHTML);
         assert.match(s.d.getElementById('view-ag-title').textContent,/υπογεγραμμένη/);
         assert.equal(s.writes.length,0);

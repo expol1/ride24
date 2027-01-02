@@ -1,6 +1,8 @@
 /* Partner panel UI only. Original PL/EN strings and five additional locales. */
 window.Ride24PartnerLocales = Object.freeze({
   "source": {
+      "Could not retrieve the agreement. Please try again.": "Nie udało się pobrać umowy. Spróbuj ponownie.",
+      "The agreement cannot be read. Try again or contact the administrator.": "Nie można odczytać umowy. Spróbuj ponownie lub skontaktuj się z administratorem.",
       "Vehicle pickup and return locations": "Lokalizacje odbioru i zwrotu pojazdu",
       "All active partner locations": "Wszystkie aktywne lokalizacje partnera",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Dla skuterów / ATV (grupa 0) wybierz co najmniej jedną lokalizację. Odbiór i zwrot będą możliwe tylko w zaznaczonych punktach.",
@@ -644,6 +646,8 @@ window.Ride24PartnerLocales = Object.freeze({
   },
   "languages": {
     "es": {
+      "Could not retrieve the agreement. Please try again.": "No se ha podido obtener el contrato. Inténtalo de nuevo.",
+      "The agreement cannot be read. Try again or contact the administrator.": "No se puede leer el contrato. Inténtalo de nuevo o contacta con el administrador.",
       "Vehicle pickup and return locations": "Lugares de recogida y devolución del vehículo",
       "All active partner locations": "Todos los puntos activos del socio",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Para scooters / ATV (grupo 0), selecciona al menos un lugar. La recogida y devolución solo son posibles en los lugares seleccionados.",
@@ -1286,6 +1290,8 @@ window.Ride24PartnerLocales = Object.freeze({
       "You are not allowed to change this status.": "No tienes permiso para cambiar este estado."
     },
     "el": {
+      "Could not retrieve the agreement. Please try again.": "Δεν ήταν δυνατή η ανάκτηση της σύμβασης. Δοκιμάστε ξανά.",
+      "The agreement cannot be read. Try again or contact the administrator.": "Δεν είναι δυνατή η ανάγνωση της σύμβασης. Δοκιμάστε ξανά ή επικοινωνήστε με τον διαχειριστή.",
       "Vehicle pickup and return locations": "Τοποθεσίες παραλαβής και επιστροφής οχήματος",
       "All active partner locations": "Όλες οι ενεργές τοποθεσίες του συνεργάτη",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Για σκούτερ / ATV (ομάδα 0), επιλέξτε τουλάχιστον μία τοποθεσία. Παραλαβή και επιστροφή επιτρέπονται μόνο στα επιλεγμένα σημεία.",
@@ -1928,6 +1934,8 @@ window.Ride24PartnerLocales = Object.freeze({
       "You are not allowed to change this status.": "Δεν έχετε δικαίωμα να αλλάξετε αυτή την κατάσταση."
     },
     "it": {
+      "Could not retrieve the agreement. Please try again.": "Impossibile recuperare il contratto. Riprova.",
+      "The agreement cannot be read. Try again or contact the administrator.": "Impossibile leggere il contratto. Riprova o contatta l'amministratore.",
       "Vehicle pickup and return locations": "Località di ritiro e riconsegna del veicolo",
       "All active partner locations": "Tutte le sedi attive del partner",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Per scooter / ATV (gruppo 0), seleziona almeno una sede. Ritiro e riconsegna sono consentiti solo nelle sedi selezionate.",
@@ -2570,6 +2578,8 @@ window.Ride24PartnerLocales = Object.freeze({
       "You are not allowed to change this status.": "Non hai i permessi per cambiare questo stato."
     },
     "de": {
+      "Could not retrieve the agreement. Please try again.": "Die Vereinbarung konnte nicht abgerufen werden. Bitte erneut versuchen.",
+      "The agreement cannot be read. Try again or contact the administrator.": "Die Vereinbarung kann nicht gelesen werden. Versuchen Sie es erneut oder wenden Sie sich an den Administrator.",
       "Vehicle pickup and return locations": "Abhol- und Rückgabeorte des Fahrzeugs",
       "All active partner locations": "Alle aktiven Standorte des Partners",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Für Roller / ATV (Gruppe 0) mindestens einen Standort auswählen. Abholung und Rückgabe sind nur an den ausgewählten Standorten möglich.",
@@ -3212,6 +3222,8 @@ window.Ride24PartnerLocales = Object.freeze({
       "You are not allowed to change this status.": "Sie sind nicht berechtigt, diesen Status zu ändern."
     },
     "ru": {
+      "Could not retrieve the agreement. Please try again.": "Не удалось получить договор. Попробуйте снова.",
+      "The agreement cannot be read. Try again or contact the administrator.": "Не удалось прочитать договор. Попробуйте снова или обратитесь к администратору.",
       "Vehicle pickup and return locations": "Места получения и возврата транспорта",
       "All active partner locations": "Все действующие пункты партнёра",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Для скутеров / квадроциклов (группа 0) выберите хотя бы один пункт. Получение и возврат возможны только в выбранных пунктах.",
@@ -3854,6 +3866,8 @@ window.Ride24PartnerLocales = Object.freeze({
       "You are not allowed to change this status.": "У вас нет прав для изменения этого статуса."
     },
     "fr": {
+      "Could not retrieve the agreement. Please try again.": "Impossible de récupérer le contrat. Veuillez réessayer.",
+      "The agreement cannot be read. Try again or contact the administrator.": "Impossible de lire le contrat. Réessayez ou contactez l’administrateur.",
       "Vehicle pickup and return locations": "Lieux de prise en charge et de restitution du véhicule",
       "All active partner locations": "Tous les lieux actifs du partenaire",
       "For scooters / ATV (group 0), select at least one location. Pickup and return are permitted only at the selected locations.": "Pour les scooters / quads (groupe 0), choisissez au moins un lieu. La prise en charge et la restitution ne sont possibles que dans les lieux sélectionnés.",
