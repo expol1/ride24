@@ -3579,6 +3579,8 @@ body .world-explorer .world-explorer-globe { color: #123e92; }
     }
 }
 </style>
+<link rel="stylesheet" href="assets/css/password-visibility.css?v=20270102a">
+<script src="assets/helper/passwordVisibility.js?v=20270102a" defer></script>
 </head>
 <body>
     <div id="toast-container"></div>
@@ -4883,7 +4885,7 @@ window.closeLegal = function() {
 };
 </script>
 
-<div id="authModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
+<div id="authModal" data-r24-password-scope style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
     <div style="background:var(--blue); color:white; width:100%; max-width:420px; border-radius:30px; padding:40px; position:relative; box-shadow:0 25px 50px rgba(0,0,0,0.4);">
         <span onclick="closeAuth()" style="position:absolute; top:20px; right:20px; font-size:24px; cursor:pointer; color:white;">×</span>
         <h2 id="modalTitle" style="text-align:center; margin-bottom:25px; color:white;" data-pl="Logowanie" data-en="Login">Logowanie</h2>
@@ -4891,7 +4893,9 @@ window.closeLegal = function() {
         <div>
             <input type="text" id="reg-name" class="hidden" placeholder="Imię i nazwisko" data-pl="Imię i nazwisko" data-en="Full Name" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
             <input type="email" id="auth-email" placeholder="Adres e-mail" data-pl="Adres e-mail" data-en="Email address" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
-            <input type="password" id="auth-password" placeholder="Hasło (min. 8 znaków)" data-pl="Hasło (min. 8 znaków)" data-en="Password (min. 8 characters)" style="width:100%; padding:14px; margin-bottom:12px; border:none; border-radius:12px; outline:none; color:#0F172A;">
+            <div class="r24-password-field" style="margin-bottom:12px;">
+                <input type="password" id="auth-password" placeholder="Hasło (min. 8 znaków)" data-pl="Hasło (min. 8 znaków)" data-en="Password (min. 8 characters)" style="width:100%; padding:14px; border:none; border-radius:12px; outline:none; color:#0F172A;" data-r24-password autocapitalize="none" spellcheck="false" autocorrect="off">
+            </div>
             
             <div id="forgot-password-group" style="text-align: right; margin-top: -8px; margin-bottom: 15px;">
                 <a href="javascript:void(0)" onclick="handlePasswordReset(event)" style="color: #CBD5E1; font-size: 13px; text-decoration: underline; font-weight: 600; cursor: pointer; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#CBD5E1'" data-pl="Zapomniałeś hasła?" data-en="Forgot password?">Zapomniałeś hasła?</a>
@@ -4929,13 +4933,15 @@ window.closeLegal = function() {
     </div>
 </div>
 
-<div id="partnerModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
+<div id="partnerModal" data-r24-password-scope style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.6); backdrop-filter:blur(8px); align-items:center; justify-content:center;">
     <div style="background:var(--green); color:white; width:100%; max-width:420px; border-radius:30px; padding:24px 40px; position:relative; box-shadow:0 25px 50px rgba(0,0,0,0.4); max-height:90vh; overflow-y:auto; box-sizing:border-box;">
         <span onclick="closePartnerAuth()" style="position:absolute; top:20px; right:20px; font-size:24px; cursor:pointer; color:white;">×</span>
         <h2 style="text-align:center; margin-bottom:16px; color:white;" data-pl="Panel Partnera" data-en="Partner Panel">Panel Partnera</h2>
         
         <input type="email" id="partner-email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="Email partnera" data-pl="Email partnera" data-en="Partner email" style="width:100%; padding:14px; margin-bottom:8px; border:none; border-radius:12px; outline:none; color:#0F172A;">
-        <input type="password" id="partner-password" autocomplete="current-password" placeholder="Hasło" data-pl="Hasło" data-en="Password" style="width:100%; padding:14px; margin-bottom:8px; border:none; border-radius:12px; outline:none; color:#0F172A;">
+        <div class="r24-password-field" style="margin-bottom:8px;">
+            <input type="password" id="partner-password" autocomplete="current-password" placeholder="Hasło" data-pl="Hasło" data-en="Password" style="width:100%; padding:14px; border:none; border-radius:12px; outline:none; color:#0F172A;" data-r24-password autocapitalize="none" spellcheck="false" autocorrect="off">
+        </div>
         
         <div style="text-align: right; margin-top: -4px; margin-bottom: 8px;">
             <a href="javascript:void(0)" onclick="handlePartnerPasswordReset(event)" style="color: #F1FCE3; font-size: 13px; text-decoration: underline; font-weight: 600; cursor: pointer;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#F1FCE3'" data-pl="Zapomniałeś hasła?" data-en="Forgot password?">
@@ -5036,6 +5042,7 @@ async function handlePartnerPasswordReset(e) {
 }
 
 function toggleMode() {
+    window.Ride24PasswordVisibility?.mask(document.getElementById("authModal"));
     mode = mode === "login" ? "register" : "login";
     const isReg = mode === "register";
     document.getElementById("reg-name").classList.toggle("hidden", !isReg);

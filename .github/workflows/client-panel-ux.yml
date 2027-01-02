@@ -4,6 +4,13 @@ on:
     branches: [main]
     paths:
       - 'klient.html'
+      - 'index.html'
+      - 'results.html'
+      - 'partner-dashboard.html'
+      - 'reset-password.html'
+      - 'assets/css/password-visibility.css'
+      - 'assets/helper/passwordVisibility.js'
+      - 'tests/backend-hardening/test-password-visibility.mjs'
       - 'assets/css/client-panel-ux.css'
       - 'assets/css/client-android-showcase.css'
       - 'assets/app-promo/client-app-screen-20261029.svg'
@@ -17,6 +24,13 @@ on:
   pull_request:
     paths:
       - 'klient.html'
+      - 'index.html'
+      - 'results.html'
+      - 'partner-dashboard.html'
+      - 'reset-password.html'
+      - 'assets/css/password-visibility.css'
+      - 'assets/helper/passwordVisibility.js'
+      - 'tests/backend-hardening/test-password-visibility.mjs'
       - 'assets/css/client-panel-ux.css'
       - 'assets/css/client-android-showcase.css'
       - 'assets/app-promo/client-app-screen-20261029.svg'
@@ -38,4 +52,4 @@ jobs:
       - name: Install isolated test dependencies
         run: npm ci --prefix tests/backend-hardening
       - name: Ensure responsive client views retain every booking and payment function
-        run: node --test tests/backend-hardening/test-client-panel-ux.mjs tests/backend-hardening/test-client-profile-required.mjs tests/backend-hardening/test-receipt-hardening.mjs
+        run: node --test tests/backend-hardening/test-client-panel-ux.mjs tests/backend-hardening/test-client-profile-required.mjs tests/backend-hardening/test-receipt-hardening.mjs tests/backend-hardening/test-password-visibility.mjs
